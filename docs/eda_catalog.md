@@ -363,7 +363,7 @@ number quoted in A1-A3 below changed.
 | B3 | Minutes level, volatility, trend (previous 10 games) | Unstable roles make lines less reliable | Wider margin spread; under lean for bench players | **done 2026-11-15, see B3 below** |
 | B4 | Teammate out (top-usage teammate DNP) | Usage moves to whoever is left | Positive margin if lines adjust late or too little | partly: minutes side covered in B9 (hindsight on absences adds little); usage shift not tested |
 | B5 | Spread / blowout risk | Big favourites' starters sit late | Under lean for starters when abs(spread) is large | partly: enters the B9 projection (blowout risk costs a 34-minute player about 1 minute per 10 points of spread); not tested against margin directly |
-| B6 | Game total | Higher total, more possessions | Mostly priced in; little left vs margin | partly: the closing total prices the whole postseason scoring drop (B10); not tested against prop margin |
+| B6 | Game total | Higher total, more possessions | Mostly priced in; little left vs margin | **done 2026-11-17, see B6 below** |
 | B7 | Rest / back-to-back | Tired legs, rest days for stars | Small under lean on the second night | partly: enters the B9 projection (long rest -1.2 minutes); not tested against margin directly |
 | B8 | Recent form vs line (last 5 minus line) | Books overreact or underreact to hot streaks | Unknown; test both directions | **done 2026-11-15, see B8 below** |
 
@@ -579,6 +579,69 @@ number quoted in A1-A3 below changed.
   correcting (see Observed).
 
 ---
+
+### B6. The prop line against the team's expected scoring
+- **Script:** `eda/08_line_vs_team_total.py`. Close snapshot, six markets, postseason
+  with the regular season as a control. Follow-up to B10, which found the closing game
+  total prices the whole postseason scoring drop.
+- **Definitions:**
+  - *Player average:* mean of the stat over the player's regular-season games played
+    this season before the game (the whole regular season for a postseason game, season
+    to date for a regular-season game). At least 20 games and an average of at least 1.
+  - *Team's implied points:* (closing total minus the team's closing spread) / 2, medians
+    across books. *Team average:* the team's regular-season points per game before the
+    game, at least 20 games.
+  - *Line change* = log(line / player average). *Team change* = log(implied points / team
+    average). *Shortfall* = line change minus team change; above 0 = the line came down
+    less than the team's expected scoring did.
+  - *Groups (shortfall):* 15%+ more, 5-15% more, within 5%, 5-15% less, 15%+ less, read
+    as "the line fell ... than the team's expected scoring". Each includes its lower edge.
+  - *Heavy-minutes cut:* players averaging 30+ regular-season minutes, whose role changes
+    least between phases. Chosen before looking at its results, to separate the effect
+    from playoff minutes cuts.
+  - 212,673 player-game-markets (23,038 postseason).
+- **Expected (written before building):** postseason lines drop 2 to 4 points less than
+  the team's implied scoring on average; the under lean grows with the shortfall, from
+  -1 to -2 where the line fell as much as the team to -5 to -6 where it fell 15+ less;
+  same sign but weaker in the regular season; standard errors near 2, so suggestive.
+- **Figure:** `b6_line_vs_team_total_gap.html` (all players)
+- **Observed (2026-11-17):**
+  - *Averages, all players: wrong.* Postseason lines fall more than the team's implied
+    scoring, not less: points line -9.7% against team -8.2% (actual points -9.0%, actual
+    team scoring -8.0%). Assists line -13.5% (actual -15.8%), threes line -16.2% (actual
+    -12.5%). The all-player average is dominated by bench players whose minutes are cut.
+  - *Averages, 30+ minute players:* the line barely moves and the result falls further.
+    Points: line -2.3%, actual -3.8%. Pts+Reb+Ast: line -0.8%, actual -3.4%. Assists:
+    line -7.0%, actual -10.8%. Rebounds: line +1.9%, actual +3.1% (no shortfall, and no
+    under lean). Their gap is -4.3 for points and -6.1 for assists in the postseason,
+    against -2.0 and +0.6 in the regular season.
+  - *By group, all players: direction as expected, size inside the noise.* In the
+    postseason the most negative group is "15%+ less" in five of six markets: points
+    -5.7 against -2.8 within 5% (se 1.9), Pts+Reb+Ast -5.9 against -3.7, assists -8.9
+    against -6.3, Pts+Reb -4.1 against -1.9, rebounds -3.3 against -1.2. Each difference
+    is about one standard error; the markets share player-games.
+  - *By group, 30+ minute players:* points -9.3 at "15%+ less" (se 2.9, n 285) against
+    -3.4 within 5%; Pts+Reb+Ast -8.1 (se 2.8, n 307) against -2.7; Pts+Reb -6.5 (se 2.7).
+    The regular season shows nothing in the same group (-0.5, -0.1, -1.0).
+  - *Regular-season control:* flat for points, assists and the combined markets. Rebounds
+    and threes slope down in the regular season too (-4.5 and -3.5 at "15%+ less"), which
+    is the B8 result (line above the player's average leans under), not a postseason one.
+- **Reading (interpretation, not measured):** books cut bench players' lines hard for the
+  playoffs and get those about right. For the players who keep their role, the line stays
+  close to the regular-season average while the team's expected scoring is 8% lower, and
+  the extra minutes do not make up the difference. The lean is largest exactly where the
+  line ignored the lower total.
+- **Caveats:** the 30+ minute, "15%+ less" groups are about 300 player-games over four
+  postseasons, and the difference from the middle group is about 6 points with a standard
+  error near 3.7. Under returns were not computed; a gap of -9 would clear the vig (about
+  3.4 points needed), a gap of -5 barely. Shortfall is noisy for low averages (assists,
+  threes).
+- **Decision:**
+  - Team's implied points relative to the team's average: **include** as a model input,
+    with the postseason indicator and the player's minutes role.
+  - Shortfall for 30+ minute players in the postseason: **revisit** as a lead. It needs
+    under returns at sportsbook prices and a check that it holds in each postseason
+    before it counts as a result.
 
 ### B10. Why output per minute drops in the postseason: pace, usage or efficiency
 - **Script:** `eda/07_postseason_output.py`. Follow-up to A6 and the B9 price test, which
