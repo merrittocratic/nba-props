@@ -369,6 +369,40 @@ line. Result (2026-11-29, test seasons):
   +1.9% pooled against -3.1% for every under at those rungs. One test period, mostly one
   book, and the model leans under by construction, so this is a lead to retest.
 
+### Skew-normal model and the ladder lead
+
+`python -m nbaprops.skewnormal` refits points and the two combined markets with a
+skew-normal shape (the skew is fitted, not tied to the spread), then reruns the ladder
+test with three models side by side: the negative binomial, the free skew-normal, and a
+*pinned* skew-normal whose price at the main line is set to the market's closing price
+with the under lean removed. Pinned, the model can only disagree with a sportsbook about
+shape, or because that sportsbook is out of step with the market.
+
+```sh
+uv run --group model python -m nbaprops.skewnormal        # add --mlflow to log to Databricks
+```
+
+Result (2026-11-29, test seasons, rungs off the main line, bet when expected return > 5%):
+
+| | Bets | Share unders | Return | se |
+|---|---|---|---|---|
+| Negative binomial | 56,926 | 99% | +1.8% | 1.2% |
+| Skew-normal, free | 31,534 | 88% | +3.7% | 1.4% |
+| Skew-normal, pinned | 9,482 | 86% | +8.9% | 2.2% |
+| Pinned, book's main line = market's line | 2,418 | 100% | +2.7% | 3.9% |
+| Pinned, book's main line higher (bets are unders) | 5,705 | 100% | +9.4% | 2.9% |
+| Pinned, book's main line lower (bets are overs) | 1,359 | 3% | +17.6% | 5.4% |
+
+- The skew-normal fixes the overall shape (50% of results below its median, 90% below its
+  90% point) but the free fit is still wrong by line size, which is why the pinned
+  version exists.
+- The ladder lead did not go away when the shape was fixed. It is mostly not about shape:
+  three quarters of the pinned model's bets are at a sportsbook whose own main line
+  differs from the market's most common closing line, and those bets carry the return.
+- 95% of the bets are at Bovada. Quotes are from the same closing snapshot as the market
+  line (about an hour before tip) and are under 6 minutes old in 99% of cases, so this is
+  not a stale-quote artefact. Still one test period and one sportsbook.
+
 `--mlflow` logs parameters, metrics and the fitted model to the Databricks workspace named
 in `~/.databrickscfg` (profile `DEFAULT`), experiment `/Shared/nba-props-baseline`.
 Training runs on this machine, so it uses no Databricks compute. The tidy tables and the

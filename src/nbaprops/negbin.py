@@ -82,6 +82,9 @@ class Fit:
         alpha = np.exp(self._inputs(df, self.disp_cols) @ self.gamma)
         return mu, np.maximum(alpha, MIN_ALPHA)
 
+    def over(self, params: tuple, line: np.ndarray) -> np.ndarray:
+        return prob_over(*params, line)
+
     def coefficients(self) -> dict:
         def named(cols: list[str], values: np.ndarray) -> dict:
             return dict(zip(["intercept", *cols], values.round(4).tolist(), strict=True))
@@ -186,7 +189,8 @@ def ladder_rungs(tidy: Path) -> pd.DataFrame:
     po["over"] = (po.result == "over").astype(int)
     po["over_profit"], po["under_profit"] = profit(po.over_price), profit(po.under_price)
     po["step"] = po.point - po.book_main
-    keep = ["book", *PG, "point", "step", "p_over", "over", "over_profit", "under_profit"]
+    keep = ["book", *PG, "point", "book_main", "step", "p_over", "over", "over_profit",
+            "under_profit"]  # fmt: skip
     return po[keep].rename(columns={"p_over": "p_rung"})
 
 
@@ -214,21 +218,27 @@ def score_market(test: pd.DataFrame, fits: dict[str, Fit]) -> dict:
     return row
 
 
-def ladder_test(rungs: pd.DataFrame, test: pd.DataFrame, fits: dict[str, Fit]) -> pd.DataFrame:
-    """Anchored model against the books' own prices at rungs off the main line."""
+def rung_probs(rungs: pd.DataFrame, test: pd.DataFrame, fits: dict) -> pd.DataFrame:
+    """Each market's fitted over probability (q) at every rung of that market."""
     edges, labels = LADDER_STEPS
     parts = []
     for market, model in fits.items():
         rows = test[test.market == market]
-        mu, alpha = model.params(rows)
-        scored = rows[PG].assign(mu=mu, alpha=alpha)
-        r = rungs.merge(scored, on=PG)
-        r["q"] = prob_over(r.mu.to_numpy(), r.alpha.to_numpy(), r.point.to_numpy())
-        parts.append(r)
-    r = pd.concat(parts)
+        params = model.params(rows)
+        names = [f"param{i}" for i in range(len(params))]
+        r = rungs.merge(rows[PG].assign(**dict(zip(names, params, strict=True))), on=PG)
+        r["q"] = model.over(tuple(r[n].to_numpy() for n in names), r.point.to_numpy())
+        parts.append(r.drop(columns=names))
+    r = pd.concat(parts, ignore_index=True)
     r["market_name"] = r.market.map(MARKET_NAMES)
     r["rung"] = pd.cut(r.step, [-np.inf, *edges, np.inf], labels=labels, right=False)
     r["off"] = (r.q - r.p_rung).abs()
+    return r
+
+
+def ladder_test(rungs: pd.DataFrame, test: pd.DataFrame, fits: dict[str, Fit]) -> pd.DataFrame:
+    """Anchored model against the books' own prices at rungs off the main line."""
+    r = rung_probs(rungs, test, fits)
     table = r.groupby(["market_name", "rung"], observed=True).agg(
         n=("over", "size"),
         over_rate=("over", "mean"),
