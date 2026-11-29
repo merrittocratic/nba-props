@@ -4,14 +4,36 @@ Written 2026-11-29. A high-level map of the repo: how the scripts fit together, 
 EDA found, which models exist, and how they were trained and tested. Detail lives in
 `README.md` (how to run things) and `docs/eda_catalog.md` (every EDA entry).
 
-## The one-paragraph version
+## Objective
 
-The repo captures NBA player-prop lines and prices, joins them to what the player
-actually did, and asks whether anything predicts the result better than the sportsbooks'
-closing price. So far the answer is no at the main line: the closing price beats every
-feature we have. One lead is open: at ladder rungs, a model pinned to the market price
-returned +8.9% (se 2.2%) in the test seasons, almost all at Bovada. A simple no-model
-version of that idea (A9) does not pay, so the lead is unconfirmed.
+Build the best possible prediction of what a player will actually do: his points,
+rebounds, assists, threes and the combined totals. Then, as a second step, look at how
+that prediction sits against the betting lines.
+
+The sportsbooks' closing line is a yardstick for how good the prediction is. It is not
+the target and not a test a feature has to pass.
+
+## Where the work stands against that objective
+
+Most of the modelling so far answered a different question: can anything beat the
+closing price? That put the line inside the models and judged features by whether they
+explain the result beyond the line. It is second-step work done first.
+
+- **The one model that matches the objective** is the "features only" negative binomial,
+  which never sees the line. It was built as a side comparison with 10 inputs and no
+  tuning. Its average miss against the line's:
+
+  | | Points | Rebounds | Assists | Threes | Pts+Reb | Pts+Reb+Ast |
+  |---|---|---|---|---|---|---|
+  | Our model | 5.09 | 2.04 | 1.56 | 1.12 | 6.07 | 6.50 |
+  | Closing line | 4.84 | 1.99 | 1.54 | 1.13 | 5.74 | 6.10 |
+
+- **Second-step results so far:** at the main line the closing price beats every model
+  that uses it. One lead is open at ladder rungs (+8.9%, se 2.2%, almost all at Bovada);
+  a simple no-model version of it (A9) does not pay.
+- **To revisit under the objective:** features excluded because the line already knew
+  them (B2, B4, B5), and inputs never built (nothing about the opponent is in the
+  feature table).
 
 ## How the scripts fit together
 
