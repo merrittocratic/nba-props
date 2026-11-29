@@ -358,13 +358,13 @@ number quoted in A1-A3 below changed.
 
 | ID | Feature | Hypothesis | Expected vs `margin` | Status |
 |---|---|---|---|---|
-| B1 | 3PA share of FGA (season to date) | Three-heavy scorers have wider outcome spread | No mean shift; larger variance, so ladder/alt lines mispriced | not started |
-| B2 | FT rate (FTA/FGA) | Free throws are steady, self-created points | Lower variance of points margin | not started |
+| B1 | 3PA share of FGA (previous 20 games) | Three-heavy scorers have wider outcome spread | No mean shift; larger variance, so ladder/alt lines mispriced | **done 2026-11-29, see B1, B2, B4, B5, B7 below** |
+| B2 | FT rate (FTA/FGA) | Free throws are steady, self-created points | Lower variance of points margin | **done 2026-11-29** |
 | B3 | Minutes level, volatility, trend (previous 10 games) | Unstable roles make lines less reliable | Wider margin spread; under lean for bench players | **done 2026-11-15, see B3 below** |
-| B4 | Teammate out (top-usage teammate DNP) | Usage moves to whoever is left | Positive margin if lines adjust late or too little | partly: minutes side covered in B9 (hindsight on absences adds little); usage shift not tested |
-| B5 | Spread / blowout risk | Big favourites' starters sit late | Under lean for starters when abs(spread) is large | partly: enters the B9 projection (blowout risk costs a 34-minute player about 1 minute per 10 points of spread); not tested against margin directly |
+| B4 | Teammate out (top-usage teammate DNP) | Usage moves to whoever is left | Positive margin if lines adjust late or too little | **done 2026-11-29** (minutes side in B9) |
+| B5 | Spread / blowout risk | Big favourites' starters sit late | Under lean for starters when abs(spread) is large | **done 2026-11-29** (minutes side in B9) |
 | B6 | Game total | Higher total, more possessions | Mostly priced in; little left vs margin | **done 2026-11-17, see B6 below** |
-| B7 | Rest / back-to-back | Tired legs, rest days for stars | Small under lean on the second night | partly: enters the B9 projection (long rest -1.2 minutes); not tested against margin directly |
+| B7 | Rest / back-to-back | Tired legs, rest days for stars | Small under lean on the second night | **done 2026-11-29** (minutes side in B9) |
 | B8 | Recent form vs line (last 5 minus line) | Books overreact or underreact to hot streaks | Unknown; test both directions | **done 2026-11-15, see B8 below** |
 
 ### B3. Minutes: level, volatility and trend
@@ -666,6 +666,75 @@ number quoted in A1-A3 below changed.
     (scoring markets). As a standalone bet it stays a lead: positive in each of three
     postseasons at sportsbook prices, but found and measured on the same data. Record the
     rule now and score it on the 2027 postseason before treating it as a result.
+
+### B1, B2, B4, B5, B7. The remaining Part B candidates against the price
+- **Script:** `eda/09_part_b_remaining.py`. Regular season, close snapshot, six markets,
+  293,040 player-game-markets. Baseline gap -1.2 (over rate minus no-vig over probability).
+- **Definitions:**
+  - *3-point share (B1):* 3-point attempts / field-goal attempts over the player's previous
+    20 games played (at least 10 games and 50 attempts; never the game itself). Groups:
+    under 20%, 20 to <35%, 35 to <50%, 50 to <65%, 65%+.
+  - *Free-throw rate (B2):* free-throw attempts / field-goal attempts, same window. Groups:
+    under 0.15, 0.15 to <0.25, 0.25 to <0.35, 0.35 to <0.50, 0.50+.
+  - *Top-usage teammate (B4):* the player with the most possessions used per game (FGA +
+    0.44 x FTA + turnovers) over the team's previous 10 games this season, among players
+    in at least 3 of them. Groups for his teammates: playing; out, played the game before;
+    out, also missed the game before. "Out" is read from tonight's box score, so this is
+    hindsight: the most an injury report could be worth. His own lines are left out.
+  - *Team spread (B5):* the team's closing point spread, median across books. Groups:
+    favoured by 9.5+, favoured by 3.5 to 9, within 3, underdog by 3.5 to 9, underdog by 9.5+.
+  - *Rest (B7):* days since the player's own previous game. Groups: back-to-back (under
+    1.5 days), 1 day off, 2 days off, 3 to 6 days off, 7+ days off (mostly injury returns).
+    Gaps over 30 days (the off-season) are left out.
+  - *Role (B5, B7):* average minutes over the previous 10 games played, under 30 or 30+.
+  - *Line vs average:* consensus close line / the player's 10-game average of that stat - 1.
+- **Expected (written before running):** B1 gap flat, points margin 5-10% wider for
+  three-heavy scorers at the same line level. B2 gap flat, margin about 5% narrower at
+  high free-throw rates. B4 line 5-10% above the 10-game average with the top-usage
+  teammate out, overs 1-2 points worse on the first game he misses. B5 30+ minute players
+  on teams favoured by 9.5+ lean under 1-2 points more than in close games. B7
+  back-to-backs within 1 point of one day off.
+- **Figures:** `b1_three_share_gap.html`, `b2_ft_rate_gap.html`,
+  `b1_b2_points_spread.html`, `b4_top_usage_teammate_gap.html`, `b5_spread_gap.html`,
+  `b7_rest_gap.html`
+- **Observed (2026-11-29):**
+  - *B1, as expected.* Gap flat for points (-0.3 to -1.6 across groups). At the same
+    points line the margin is wider for three-heavy scorers: sd 5.6 (under 20%) against
+    6.3 (50 to <65%) at lines of 10 to <15; 6.7 against 7.2 at 15 to <20; 7.4 against 8.0
+    at 20 to <25; 8.3 against 9.3 at 25+ (n 336). That is 7 to 13% wider.
+  - *B2, not confirmed.* Gap flat. No steady narrowing of the points margin with
+    free-throw rate: 6.2 to 5.6 at lines of 10 to <15, flat at 15 to <25, 8.8 to 7.7 at
+    25+ (300 to 470 player-games in the end groups).
+  - *B4, lines adjust and get it right.* With the top-usage teammate out, the line sits 19%
+    above the player's 10-game average on the first game missed and 14% above when he also
+    missed the game before (-1% when he plays). Gap: -0.8 on the first game missed, -1.8
+    (se 0.3) when the absence is ongoing, -1.1 when he plays. The first-game guess was
+    wrong: nothing there. Ongoing absences are 0.7 worse than baseline, largest for threes
+    (-3.1) and rebounds (-2.6). Even with hindsight on who sat there is no edge.
+  - *B5, no blowout effect.* 30+ minute players on teams favoured by 9.5+: points -1.9
+    against -2.6 within 3; Pts+Reb -3.3 against -2.5; Pts+Reb+Ast -2.8 against -2.2 (se
+    0.9 each). Big underdogs are no different either, except threes (-4.7, se 1.1).
+  - *B7, about as expected.* Back-to-backs run about 1 point worse than one day off in
+    most markets and both roles (30+ minutes: points -2.5 against -2.1, Pts+Reb+Ast -3.0
+    against -1.8, threes -3.8 against -2.4; under 30: points -1.3 against -0.4, rebounds
+    -3.1 against -2.1, assists -2.3 against -0.3). Each difference is about one standard
+    error. 30+ minute players miss the Pts+Reb+Ast line by 0.61 on back-to-backs against
+    0.25 after a day off.
+- **Caveats:** the six markets share player-games, so agreement across markets is not
+  independent. Five features and several groups each is many comparisons. A traded
+  top-usage player counts as "out" for his old team until he leaves the 10-game window.
+- **Decision:**
+  - B1 3-point share: **include** as an input to the spread of the predicted distribution
+    (points and the combined markets). Nothing for the mean.
+  - B2 free-throw rate: **exclude**. No effect on gap or spread.
+  - B4 top-usage teammate out: **exclude** as a price signal; the line carries it. Days
+    since the absence began is a **revisit** if injury-report data is ever added.
+  - B5 spread: **exclude** as a direct input against the price; it stays in the minutes
+    projection (B9) and in the team's implied points (B6).
+  - B7 back-to-back: **include** as a model input, low priority (about 1 point, inside
+    the vig).
+- **Part B is closed.** Every effect found in Part B is 1 to 4 points of probability
+  against a break-even of about 3.4; the one lead that clears it is B6's postseason group.
 
 ### B10. Why output per minute drops in the postseason: pace, usage or efficiency
 - **Script:** `eda/07_postseason_output.py`. Follow-up to A6 and the B9 price test, which
