@@ -245,7 +245,9 @@ def build(tidy: Path) -> pd.DataFrame:
     f["market_name"] = f.market.map({k: v[0] for k, v in MARKETS.items()})
     keys = ["espn_game_id", "event_id", "player_key", "team", "tip_utc", "season"]
     outcome = ["market", "market_name", "actual", "over", "p_market", "over_profit", "under_profit"]
-    return f[[*keys, *outcome, *FEATURES]].sort_values("tip_utc").reset_index(drop=True)
+    # Levels behind the ratio features, for models that do not see the line (negbin).
+    levels = ["avg10", "season_avg", "team_implied"]
+    return f[[*keys, *outcome, *FEATURES, *levels]].sort_values("tip_utc").reset_index(drop=True)
 
 
 def main() -> None:

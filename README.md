@@ -338,6 +338,37 @@ The baseline asks one question: does anything beat the closing price? It trains 
 Result (2026-11-29): nothing beats the close. The boosted model's only input that matters
 is the price itself. This is the benchmark later models and features are measured against.
 
+### Negative binomial model
+
+`python -m nbaprops.negbin` models the whole distribution of the stat, one fit per market:
+a mean and a dispersion (variance = mean + dispersion x mean squared), fitted together by
+maximum likelihood. One fit gives the probability of going over any line, so it prices
+the main line and every ladder rung. Same train/test split as the baseline.
+
+```sh
+uv run --group model python -m nbaprops.negbin            # add --mlflow to log to Databricks
+```
+
+Two versions: *anchored* sees the closing line and price; *features only* never sees the
+line. Result (2026-11-29, test seasons):
+
+| | Points | Rebounds | Assists | Threes | Pts+Reb | Pts+Reb+Ast |
+|---|---|---|---|---|---|---|
+| Average miss, closing line | 4.84 | 1.99 | 1.54 | 1.13 | 5.74 | 6.10 |
+| Average miss, features only | 5.09 | 2.04 | 1.56 | 1.12 | 6.07 | 6.50 |
+| Log loss at the main line, market | 0.6920 | 0.6882 | 0.6832 | 0.6751 | 0.6926 | 0.6924 |
+| Log loss at the main line, anchored | 0.6934 | 0.6885 | 0.6851 | 0.6769 | 0.6935 | 0.6933 |
+| Log loss at the main line, features only | 0.7206 | 0.7114 | 0.7056 | 0.6852 | 0.7249 | 0.7300 |
+
+- The line knows about 5% more than our features do for the scoring markets.
+- The negative binomial shape fits rebounds, assists and threes and is too skewed for
+  points and the combined markets: 47% of results fall below the model's median, and it
+  puts the over at 46% where 49% went over.
+- At ladder rungs off the main line (Bovada and BetRivers), the anchored model's log loss
+  is level with the books' own prices. The rungs it selects (almost all unders) returned
+  +1.9% pooled against -3.1% for every under at those rungs. One test period, mostly one
+  book, and the model leans under by construction, so this is a lead to retest.
+
 `--mlflow` logs parameters, metrics and the fitted model to the Databricks workspace named
 in `~/.databrickscfg` (profile `DEFAULT`), experiment `/Shared/nba-props-baseline`.
 Training runs on this machine, so it uses no Databricks compute. The tidy tables and the
