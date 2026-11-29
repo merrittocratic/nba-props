@@ -313,6 +313,39 @@ absent players) for a quick check after each rebuild. On a two-day sample, 100% 
 events and 95.5% of lines matched. The rest were absent players, and box-score points
 matched final scores in all 19 games.
 
+## Play-by-play table
+
+`python -m nbaprops.plays` turns the play-by-play inside each ESPN game summary into
+`plays.parquet`: one row per play, in game order. It is separate from `nbaprops.tidy`
+so it can be rebuilt (about 30 seconds) without re-reading the prop lines.
+
+```sh
+uv run python -m nbaprops.plays --data-dir data/mini --data-dir data --out-dir data/tidy_mini
+```
+
+| Columns | What they hold |
+|---|---|
+| `period`, `clock_seconds`, `game_seconds`, `wallclock` | When: time left in the period, game time played, and the UTC time the play happened (lines up with odds snapshots) |
+| `category`, `type`, `text` | What: one of 12 categories (shot, free_throw, rebound, turnover, foul, substitution, ...), ESPN's own label, and the description |
+| `team`, `home`, `player_id`, `assist_id`, `block_id`, `steal_id`, `sub_out_id` | Who: ESPN athlete ids, which join to `box_scores.espn_player_id`. `player_id` is the shooter, rebounder, fouler, player who lost the ball, or player coming in |
+| `made`, `points_attempted`, `x`, `y`, `shot_distance`, `text_distance` | Shots: every shot has a court location. `x` runs 0 to 50 feet across the court, `y` is feet out from the basket; the basket is at (25, 0) |
+| `home_score`, `away_score`, `score_value` | Score after the play |
+
+Built 2026-11-29: 2,132,048 plays from all 4,473 games (794,645 shots). The run prints a
+check of each player's totals rebuilt from the plays against his box score: every stat
+is exact in at least 99.3% of player-games, and the last play carries the final score
+in 99.3% of games.
+
+Things to know:
+- Rows are ordered by period, then clock, then ESPN's sequence number. The sequence
+  number alone is wrong: late corrections are numbered after "End of Game".
+- From 2025-26 a missed end-of-period heave counts as a team attempt, not the
+  shooter's. The plays still show the shooter; the check leaves those rows out.
+- The score on a row that is not a scoring play can be one basket stale (about 0.1% of
+  rows). Add up `score_value` by team for a running score.
+- There is no "who is on the floor" column yet. Substitutions are in the table, but
+  ESPN does not log changes made between periods, so lineups have to be inferred.
+
 ## Feature table and baseline model
 
 `python -m nbaprops.features` builds `features_close.parquet` in the tidy dir: one row per

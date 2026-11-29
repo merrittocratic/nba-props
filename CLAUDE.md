@@ -68,8 +68,9 @@ the models built, and the train/test split. `docs/eda_catalog.md` has every EDA 
 Most modelling to date was step 2 work done first (models that see the line). The one
 model that matches the objective is the "features only" version in `nbaprops.negbin`:
 10 inputs, untuned, about 5% behind the closing line on points. Known gaps for step 1:
-no opponent features, training rows limited to player-games that had a prop line, and
-no tidy play-by-play table.
+no opponent features, and training rows limited to player-games that had a prop line.
+Play-by-play is tidy (`nbaprops.plays`, 2.1M plays with shot locations); who is on the
+floor is not yet derived from it.
 
 ## Production and data
 

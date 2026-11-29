@@ -82,8 +82,10 @@ Mini's data to the laptop, where they sit in `data/tidy_mini/`:
 | `game_lines` | 369,496 | One sportsbook's spread, total or moneyline |
 | `prop_lines` | 43.1M | One sportsbook's price on one line for one player at one snapshot |
 | `prop_outcomes` | 43.1M | The same row with the actual result attached |
+| `plays` | 2.1M | One play in a game: who, what, when, and where on the court for shots (built by `nbaprops.plays`) |
 
-The same tables are loaded in Databricks under `themerrittocracytest.nba_props`.
+The same tables, except `plays`, are loaded in Databricks under
+`themerrittocracytest.nba_props`.
 
 ### 4. EDA (`eda/`, one script per group of catalog entries)
 
