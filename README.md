@@ -343,8 +343,30 @@ Things to know:
   shooter's. The plays still show the shooter; the check leaves those rows out.
 - The score on a row that is not a scoring play can be one basket stale (about 0.1% of
   rows). Add up `score_value` by team for a running score.
-- There is no "who is on the floor" column yet. Substitutions are in the table, but
-  ESPN does not log changes made between periods, so lineups have to be inferred.
+
+### Who is on the floor
+
+The same run writes `stints.parquet`: one row per stretch of a game with the same ten
+players (a new stint starts at every substitution and every period). `plays.stint`
+joins a play to its stint.
+
+| Columns | What they hold |
+|---|---|
+| `espn_game_id`, `stint`, `period` | Which stint; numbered in game order |
+| `start_seconds`, `end_seconds`, `seconds` | Game time played at the start and end, and the length |
+| `home_players`, `away_players` | The five ESPN athlete ids on the floor for each team |
+| `home_points`, `away_points` | Points each team scored in the stint |
+| `guessed` | True where a period's starting five could not be read off the plays |
+
+How the five are worked out is in `nbaprops.lineups`: the first period starts with the
+box score's starters, later periods with whoever appears before checking in, and
+substitutions update the five from there.
+
+Built 2026-11-29: 139,616 stints, about 31 a game, median length 72 seconds. Both teams
+have exactly five players in every stint. Seconds on the floor are within one minute of
+box-score minutes for 99.6% of 98,680 player-games (average miss 0.25 minutes; ESPN's
+box score rounds to whole minutes). Only 61 stints needed a guess. The 142 player-games
+that miss by more than a minute sit in 46 games, the All-Star game among them.
 
 ## Feature table and baseline model
 

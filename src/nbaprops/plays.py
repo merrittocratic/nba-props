@@ -1,7 +1,8 @@
 """Entry point: python -m nbaprops.plays [--data-dir data] [--out-dir DIR]
 
 Turns the play-by-play inside each raw ESPN game summary into one table,
-<out-dir>/plays.parquet: one row per play, in game order.
+<out-dir>/plays.parquet: one row per play, in game order. Also writes
+<out-dir>/stints.parquet: one row per stretch of a game with the same ten players.
 
     when      period, clock_seconds (left in the period), game_seconds (played so far),
               wallclock (UTC time the play happened; this is what lines up with odds
@@ -16,6 +17,8 @@ Turns the play-by-play inside each raw ESPN game summary into one table,
               x runs 0 to 50 feet across the court, y is feet out from the basket
               toward half court; the basket is at (25, 0).
     score     home_score, away_score after the play, score_value
+    lineup    stint: joins to stints.parquet, which has the five players on the floor
+              for each team (see nbaprops.lineups)
 
 Rows are in game order: period, then clock running down, then ESPN's sequence number.
 
@@ -44,7 +47,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from nbaprops import outcomes
+from nbaprops import lineups, outcomes
 from nbaprops.storage import Manifest
 from nbaprops.tidy import local_path, parse_summary, team_name
 
@@ -272,10 +275,12 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     out_dir = args.out_dir or data_dirs[0] / "tidy"
     out_dir.mkdir(parents=True, exist_ok=True)
+    plays["stint"], stints = lineups.build(plays, box)
     plays.to_parquet(out_dir / "plays.parquet", index=False)
+    stints.to_parquet(out_dir / "stints.parquet", index=False)
     print(f"\n=== {len(plays):,} plays in {out_dir / 'plays.parquet'} ===")
     print(plays.category.value_counts().to_string())
-    for line in check(plays, games, box):
+    for line in [*check(plays, games, box), *lineups.check(stints, box)]:
         print(line)
     return 0
 
