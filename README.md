@@ -313,6 +313,36 @@ absent players) for a quick check after each rebuild. On a two-day sample, 100% 
 events and 95.5% of lines matched. The rest were absent players, and box-score points
 matched final scores in all 19 games.
 
+## Feature table and baseline model
+
+`python -m nbaprops.features` builds `features_close.parquet` in the tidy dir: one row per
+player-game-market at the close (316,066 rows), with the sportsbooks' most common closing
+line, its no-vig price, the result, and the inputs the EDA catalog
+(`docs/eda_catalog.md`) marked "include". Every input is known before tip-off.
+
+```sh
+uv run python -m nbaprops.features --tidy-dir data/tidy_mini
+uv run --group model python -m nbaprops.baseline            # train and score locally
+uv run --group model python -m nbaprops.baseline --mlflow   # also log the run to Databricks
+```
+
+The baseline asks one question: does anything beat the closing price? It trains through
+2024-25 and scores 2025-26 onward (113,098 player-game-markets, 1,398 games).
+
+| Model | Test log loss | Bets it selects (expected return over 2%) |
+|---|---|---|
+| Market: the no-vig closing price | 0.68745 | none by definition |
+| Recalibrated: price, market, postseason flag | 0.68715 | 1,152 bets, all unders, +1.4% (se 2.7%) |
+| Boosted trees on all 22 inputs | 0.68744 | 4,859 bets, -2.4% (se 1.9%) |
+
+Result (2026-11-29): nothing beats the close. The boosted model's only input that matters
+is the price itself. This is the benchmark later models and features are measured against.
+
+`--mlflow` logs parameters, metrics and the fitted model to the Databricks workspace named
+in `~/.databrickscfg` (profile `DEFAULT`), experiment `/Shared/nba-props-baseline`.
+Training runs on this machine, so it uses no Databricks compute. The tidy tables and the
+feature table are also loaded in Unity Catalog under `themerrittocracytest.nba_props`.
+
 ## Pulling Mini data to the laptop
 
 The Mini is where data accumulates; models are built on the laptop. `data/` isn't in

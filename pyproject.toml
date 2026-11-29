@@ -17,6 +17,11 @@ dev = [
 eda = [
     "plotly>=7.1.0",
 ]
+model = [
+    "databricks-sdk>=0.171.0",
+    "mlflow>=3.18.0",
+    "scikit-learn>=1.9.1",
+]
 
 [build-system]
 requires = ["uv_build>=0.9.24,<0.10"]
