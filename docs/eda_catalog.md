@@ -352,6 +352,65 @@ number quoted in A1-A3 below changed.
   problem; (b) use the intraday and near-tip path to ask how early the move is visible;
   (c) repeat for the count markets, where price carries almost all the movement.
 
+### A9. One sportsbook's line against the other sportsbooks' line
+- **Question:** when a sportsbook's closing line differs from the line most other
+  sportsbooks have, does betting toward the others pay at that sportsbook's price? Asked
+  because the pinned skew-normal model (README, "Skew-normal model and the ladder lead")
+  made +8.9% at ladder rungs, almost all at Bovada when its main line was off the market.
+- **Script:** `eda/10_book_vs_market.py`. No model and nothing fitted, so every season is
+  used. Close snapshot, sportsbooks only, pushes left out.
+- **Definitions:**
+  - *Market line:* the most common main line among the other sportsbooks for that player
+    and market; needs at least 3 others and one line that is clearly the most common.
+  - *Toward the market:* the sportsbook's line is higher than the market line, so bet the
+    under there; lower, bet the over. Always at that sportsbook's own price.
+  - *Blind:* cases where the sportsbook has the market line, average of betting the over
+    and betting the under.
+  - *Alternate rungs:* the separate alternate markets (points, rebounds, assists, threes),
+    every rung priced between 15% and 85%. Overs when the sportsbook's main line is lower
+    than the market line, unders when it is higher. Only FanDuel, and DraftKings on 7% of
+    rungs, price alternate unders.
+- **Expected (written before running):** a main line differs from the market line in
+  15-25% of cases. Toward the market beats blind (about -4.5%) everywhere but stays
+  between -3% and 0% at DraftKings, FanDuel, BetMGM and Caesars, and is +2% to +6% at
+  Bovada and the other offshore sportsbooks. A bigger gap does better. Alternate overs
+  return -8% to -12% in general and -5% to 0% toward the market at DraftKings and FanDuel.
+  FanDuel alternate unders toward the market return -3% to +2%.
+- **Figures:** `a9_main_line_toward_market.html`, `a9_alternate_toward_market.html`
+- **Observed (2026-11-29, 1,585,258 sportsbook main lines with a clear market line):**
+  - A main line differs from the market line in 13.1% of cases (Caesars 7%, FanDuel and
+    BetRivers 18%).
+  - Toward the market returns -3.7% (se 0.3%) on 206,195 bets against -6.4% blind. Better
+    than blind at every sportsbook, profitable at none: DraftKings -3.8%, FanDuel -5.0%,
+    BetMGM -2.5%, Caesars -4.7%, BetRivers -4.0%, Bovada -2.0%, BetOnline -3.9%.
+  - Both sides improve by about 3 points and neither gets to zero. Unders where the line
+    is higher return -0.9% (se 0.5%) against -3.4% for unders at the market line; overs
+    where the line is lower return -6.4% against -9.5%. The 6-point difference between
+    unders and overs is the under lean from A2.
+  - Gap size matters. A gap of one stat unit (95% of the bets) returns -3% to -5% in
+    every market. A gap of 1.5 or more returns +5.6% (se 3.1%) for points, +4.5% (se 2.4%)
+    for points+rebounds and +4.6% (se 2.2%) for points+rebounds+assists, on 4,627 bets.
+  - Checks: unchanged with quotes at most 10 minutes old (99.5% of them), with 3 in 4
+    other sportsbooks on the market line (-3.5%), and with one bet per player and game
+    (-3.2%). By season -5.1%, -3.6%, -2.4% for 2023-24 to 2025-26.
+  - Alternate overs are expensive: -15.9% with no selection, -12.1% toward the market
+    (DraftKings -7.4%, Bovada -8.0%, BetRivers -7.6%, FanDuel -11.3%). Toward the market
+    at a rung below the market line: -7.3%.
+  - FanDuel alternate unders: -1.4% (se 1.4%) toward the market against -4.4% with no
+    selection.
+- **Against the expectation:** wrong on the blind level (-6.4%, not -4.5%), wrong on
+  Bovada and the offshore sportsbooks (negative, not positive), wrong on alternate overs
+  (far worse than guessed). Right that toward the market beats blind, that a bigger gap
+  does better, and on FanDuel alternate unders.
+- **What it means for the model result:** a line that differs from the market's is not an
+  edge by itself, at Bovada or anywhere else. The sportsbook's price mostly makes up for
+  the line. The pinned model's bets are the smaller set where line and price together
+  are off by more than 5%, which this rule cannot see because it ignores the price.
+- **Decision:** exclude "line differs from the market line" as a betting rule. Revisit as
+  a model input in price-adjusted form (A8's adjusted line: the sportsbook's adjusted
+  line minus the market's). Next test: run the pinned model against every sportsbook's
+  main line and alternate rungs, not just the two that post ladders.
+
 ---
 
 ## Part B: candidates from box scores and game lines (data in hand)
