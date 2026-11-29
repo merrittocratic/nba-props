@@ -599,12 +599,15 @@ number quoted in A1-A3 below changed.
   - *Heavy-minutes cut:* players averaging 30+ regular-season minutes, whose role changes
     least between phases. Chosen before looking at its results, to separate the effect
     from playoff minutes cuts.
-  - 212,673 player-game-markets (23,038 postseason).
+  - 212,673 player-game-markets (23,038 postseason). The postseasons are 2024, 2025 and
+    2026: the data starts in May 2023, so the 2023 playoffs have no regular season to
+    compare with.
 - **Expected (written before building):** postseason lines drop 2 to 4 points less than
   the team's implied scoring on average; the under lean grows with the shortfall, from
   -1 to -2 where the line fell as much as the team to -5 to -6 where it fell 15+ less;
   same sign but weaker in the regular season; standard errors near 2, so suggestive.
-- **Figure:** `b6_line_vs_team_total_gap.html` (all players)
+- **Figures:** `b6_line_vs_team_total_gap.html` (all players),
+  `b6_lead_under_return_by_year.html` (the lead group's under returns)
 - **Observed (2026-11-17):**
   - *Averages, all players: wrong.* Postseason lines fall more than the team's implied
     scoring, not less: points line -9.7% against team -8.2% (actual points -9.0%, actual
@@ -631,17 +634,38 @@ number quoted in A1-A3 below changed.
   close to the regular-season average while the team's expected scoring is 8% lower, and
   the extra minutes do not make up the difference. The lean is largest exactly where the
   line ignored the lower total.
-- **Caveats:** the 30+ minute, "15%+ less" groups are about 300 player-games over four
-  postseasons, and the difference from the middle group is about 6 points with a standard
-  error near 3.7. Under returns were not computed; a gap of -9 would clear the vig (about
-  3.4 points needed), a gap of -5 barely. Shortfall is noisy for low averages (assists,
-  threes).
+- **Under returns for the lead group (same day, second pass):**
+  - *Group, fixed from the first pass:* postseason, 30+ regular-season minutes, shortfall
+    "15%+ less". *Under return* = profit per 1 staked on the under at each sportsbook's
+    closing price, averaged over the sportsbooks pricing that player-game-market; push =
+    0; DFS sites left out.
+  - *Expected (written before running):* +8 to +12% pooled in points and the combined
+    markets (se 5 to 6%); positive in most years with at least one near zero; the lead
+    dies if one year carries it.
+  - *Observed:* points +11.2% (se 5.4%, n 285, unders won 59.5%); by year +12.2% (2024),
+    +13.6% (2025), +4.3% (2026). Pts+Reb+Ast +8.9% (se 5.2%): +8.0%, +7.2%, +14.1%.
+    Pts+Reb +5.9% (se 5.0%): +10.1%, +0.1%, +5.3%. Taking one row per player-game (mean
+    of the three scoring markets): +10.4% (se 4.4%, n 379): +11.4%, +7.1%, +13.6%. No
+    year carries it.
+  - *Controls:* the same group in the regular season returned -5.7% (points). The same
+    players in every other postseason band returned -2.2%, -3.3% and +4.4% by year
+    (points). Rebounds +0.1% and threes 0.0% in the lead group; assists +9.5% but uneven
+    (+11.3%, +29.5%, -11.4%) and assists unders did well in every postseason band.
+  - *Concentration:* 379 player-games from 65 players; one player has 31 of them. The
+    standard errors treat player-games as independent, so they are too small.
+- **Caveats:** three postseasons and about 300 player-games per market. Each year's
+  interval includes 0; only the pooled figure is about 2 standard errors from it. The
+  group was picked on the gap in this same data, so the return is not an out-of-sample
+  test; the 2027 postseason will be the first one. Closing prices: no check yet that the
+  same holds at prices available earlier in the day. Shortfall is noisy for low averages
+  (assists, threes).
 - **Decision:**
   - Team's implied points relative to the team's average: **include** as a model input,
     with the postseason indicator and the player's minutes role.
-  - Shortfall for 30+ minute players in the postseason: **revisit** as a lead. It needs
-    under returns at sportsbook prices and a check that it holds in each postseason
-    before it counts as a result.
+  - Shortfall for 30+ minute players in the postseason: **include** as a model input
+    (scoring markets). As a standalone bet it stays a lead: positive in each of three
+    postseasons at sportsbook prices, but found and measured on the same data. Record the
+    rule now and score it on the 2027 postseason before treating it as a result.
 
 ### B10. Why output per minute drops in the postseason: pace, usage or efficiency
 - **Script:** `eda/07_postseason_output.py`. Follow-up to A6 and the B9 price test, which
