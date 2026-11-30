@@ -15,25 +15,28 @@ the target and not a test a feature has to pass.
 
 ## Where the work stands against that objective
 
-Most of the modelling so far answered a different question: can anything beat the
-closing price? That put the line inside the models and judged features by whether they
-explain the result beyond the line. It is second-step work done first.
+The early modelling answered a different question: can anything beat the closing
+price? That put the line inside the models. It was second-step work done first.
 
-- **The one model that matches the objective** is the "features only" negative binomial,
-  which never sees the line. It was built as a side comparison with 10 inputs and no
-  tuning. Its average miss against the line's:
+- **The stat model** (`nbaprops.wide` and `nbaprops.statmodel`, built 2026-11-29) is the
+  model that matches the objective: 707 features, no prop line, four model families
+  compared. Against the closing line on test player-games that had one:
 
-  | | Points | Rebounds | Assists | Threes | Pts+Reb | Pts+Reb+Ast |
+  | Average miss, test seasons | Points | Rebounds | Assists | Threes | Pts+Reb | Pts+Reb+Ast |
   |---|---|---|---|---|---|---|
-  | Our model | 5.09 | 2.04 | 1.56 | 1.12 | 6.07 | 6.50 |
   | Closing line | 4.84 | 1.99 | 1.54 | 1.13 | 5.74 | 6.10 |
+  | Stat model, every feature | 5.01 | 2.01 | 1.56 | 1.13 | 5.93 | 6.30 |
+  | Stat model, earlier games only | 5.11 | 2.03 | 1.57 | 1.14 | 6.07 | 6.48 |
+
+  It is 3.5% behind the line on points, about 3.3% on the combined totals, and within
+  1.5% on rebounds, assists and threes. "Earlier games only"
+  drops who is out tonight and the game total, which are known shortly before tip-off.
 
 - **Second-step results so far:** at the main line the closing price beats every model
   that uses it. One lead is open at ladder rungs (+8.9%, se 2.2%, almost all at Bovada);
   a simple no-model version of it (A9) does not pay.
-- **To revisit under the objective:** features excluded because the line already knew
-  them (B2, B4, B5), and inputs never built (nothing about the opponent is in the
-  feature table).
+- **What the stat model has not tried yet:** tracking data (Part C), a better range
+  for points, pruning the 707 features, and neural or sequence models.
 
 ## How the scripts fit together
 
@@ -112,6 +115,8 @@ regenerate) and prints the numbers quoted in the catalog.
 | Module | What it does |
 |---|---|
 | `features` | Builds `features_close.parquet`: one row per player, game and market at the close, 22 model inputs, 316,066 rows |
+| `wide` | Builds `features_wide.parquet` for the stat model: one row per player-game played, 707 inputs, 90,072 rows, and `docs/feature_dictionary.md` |
+| `statmodel` | The main model: predicts minutes, points, rebounds, assists and threes with no prop line; four model families side by side |
 | `baseline` | Over/under at the main line: market price, recalibrated price, boosted trees |
 | `negbin` | Full distribution of the stat (negative binomial), all six markets, plus the ladder test |
 | `skewnormal` | Better-shaped distribution for points and the two combined markets, plus a version pinned to the market price |
@@ -163,6 +168,13 @@ Shot location, defender distance, self-creation. No data pulled yet.
 ## Models built so far
 
 All figures are on the test seasons.
+
+### Stat model (`wide`, `statmodel`): the main model
+
+Predicts the stat itself. See the table at the top and the README section "Stat model"
+for the family comparison and the feature-group test. Its split is three-way: train on
+the 2023 playoffs and 2023-24, compare on 2024-25, score once on 2025-26 onward. The
+models below are second-step work and use the two-way split described further down.
 
 ### Baseline (`baseline`): over or under at the main line
 
@@ -241,6 +253,8 @@ Two limits to keep in mind:
 - Running the pinned model against every sportsbook's main line and alternate rungs.
 - A model of the *earlier* price (open or morning), where the EDA says information is
   not yet priced in.
-- Part C tracking features.
+- Part C tracking features (shot locations are already in hand from the plays table).
+- For the stat model: pruning features, a better-shaped range for points, PyTorch and
+  sequence models on play-by-play.
 - Running any of this inside Databricks (thin notebooks, a table loader, a job).
 - Monte Carlo for combined markets; a hierarchical (MCMC) model.

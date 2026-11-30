@@ -368,6 +368,76 @@ box-score minutes for 99.6% of 98,680 player-games (average miss 0.25 minutes; E
 box score rounds to whole minutes). Only 61 stints needed a guess. The 142 player-games
 that miss by more than a minute sit in 46 games, the All-Star game among them.
 
+## Stat model (the main model)
+
+Predicts what a player does: minutes, points, rebounds, assists, threes, and the combined
+totals. No player-prop line goes in. Two steps:
+
+```sh
+uv run --group model python -m nbaprops.wide         # feature table, about 10 seconds
+uv run --group model python -m nbaprops.statmodel    # --skip-groups: about 8 minutes
+```
+
+`nbaprops.wide` writes `features_wide.parquet`: 90,072 player-games (every regular-season
+and postseason game played since May 2023) and 707 features in 10 groups. Every feature
+is listed with its meaning in [docs/feature_dictionary.md](docs/feature_dictionary.md),
+which the build regenerates.
+
+| Group | Features | What it holds |
+|---|---|---|
+| form | 193 | His box-score stats averaged over his previous 3, 5, 10 and 20 games, the season and his career, plus spread, peaks and trends |
+| rates | 100 | Per-36-minute rates and shooting efficiency |
+| role | 17 | Starting, rest, games in the last week, games missed |
+| shots | 27 | Where his shots come from (rim, short, mid, corner three, above-the-break three), from the plays table |
+| on floor | 44 | His share of the team's shots, rebounds and assists while on the floor, from the stints table |
+| team | 148 | His team's scoring, pace, ratings and shot mix |
+| opponent | 148 | The same for tonight's opponent, including what it allows |
+| availability | 17 | Rotation players out tonight and whether he starts |
+| context | 7 | Home, postseason, rest for both teams |
+| game market | 6 | Closing game total and spread (not a player prop) |
+
+All groups use earlier games only, except availability and game market, which are known
+shortly before tip-off. Availability is read from tonight's box score. A test alters a
+game and checks that its own features do not change.
+
+`nbaprops.statmodel` trains four model families side by side, split by time: train on
+the 2023 playoffs and 2023-24, compare on 2024-25, then refit the best family for each
+stat on both and score once on 2025-26 onward.
+
+Result (2026-11-29). Average miss on the validation season:
+
+| | Minutes | Points | Rebounds | Assists | Threes |
+|---|---|---|---|---|---|
+| 10-game average | 5.27 | 4.73 | 1.97 | 1.37 | 0.91 |
+| Ridge regression | 4.83 | 4.59 | 1.97 | 1.39 | 0.93 |
+| Boosted trees | 4.52 | 4.50 | 1.88 | 1.32 | 0.90 |
+| Minutes x rate (boosted) | 4.52 | 4.49 | 1.86 | 1.32 | 0.89 |
+
+Against the closing prop line, on the 17,500 to 20,000 test player-games that had one.
+The model's prediction is first turned into its own half-point line, so the comparison
+is like for like:
+
+| Average miss, test seasons | Points | Rebounds | Assists | Threes | Pts+Reb | Pts+Reb+Ast |
+|---|---|---|---|---|---|---|
+| Closing line | 4.84 | 1.99 | 1.54 | 1.13 | 5.74 | 6.10 |
+| Stat model, every feature | 5.01 | 2.01 | 1.56 | 1.13 | 5.93 | 6.30 |
+| Stat model, earlier games only | 5.11 | 2.03 | 1.57 | 1.14 | 6.07 | 6.48 |
+
+- With every feature the model is 3.5% behind the line on points, 1.1% on rebounds, 1.5%
+  on assists and level on threes. The 10-input model in `nbaprops.negbin` was 5% behind
+  on points.
+- About 2 points of that gap is information from the hour before tip-off. Without the
+  availability and game market groups the model is 5.5% behind on points.
+- Leaving one group out at a time, only availability moves the score much (minutes 8%
+  worse without it, the stats 1-2%). Form and role matter a little (under 0.5%). Shots,
+  on floor, team and opponent each change the score by less than 0.3% in either
+  direction: they overlap with what form already says.
+- Ranges: 79-80% of results land inside the model's 80% range. The points range leans
+  low (13.5% of results fall below its 10% point), the same shape problem seen in
+  `nbaprops.negbin`.
+
+Predictions for the test seasons are saved to `statmodel_predictions.parquet`.
+
 ## Feature table and baseline model
 
 `python -m nbaprops.features` builds `features_close.parquet` in the tidy dir: one row per
