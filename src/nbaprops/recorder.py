@@ -7,6 +7,7 @@ import time
 import urllib.error
 from collections.abc import Callable
 from datetime import UTC, datetime
+from http.client import HTTPException
 
 from nbaprops.http import Http, Response
 from nbaprops.storage import Manifest, RawStore
@@ -84,7 +85,9 @@ class Recorder:
             fetched_at = self.clock()
             try:
                 resp = send()
-            except (urllib.error.URLError, TimeoutError, OSError) as e:
+            # HTTPException covers a connection dropped part-way through the body
+            # (http.client.IncompleteRead), which is not an OSError.
+            except (urllib.error.URLError, TimeoutError, OSError, HTTPException) as e:
                 status, resp = f"error: {type(e).__name__}", None
                 log.error(
                     "[%s] %s failed (attempt %d): %s", source, request, attempt, self.clean(str(e))

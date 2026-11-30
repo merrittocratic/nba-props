@@ -54,3 +54,24 @@ def test_missing_key_skips_odds_but_runs_others(tmp_path, monkeypatch, clock):
     code = capture.main(["--data-dir", str(tmp_path)], http=all_routes(), clock=clock)
     assert code == 1
     assert {p.name for p in (tmp_path / "raw").iterdir()} == {"kalshi", "polymarket"}
+
+
+def test_dropped_connection_is_retried(make_recorder):
+    """A body cut off part-way (IncompleteRead) is retried, not raised."""
+    from http.client import IncompleteRead
+
+    from nbaprops.http import Response
+
+    attempts = []
+
+    def send():
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise IncompleteRead(b"partial")
+        return Response(200, b'{"events": []}')
+
+    rec = make_recorder(None)
+    resp = rec.fetch("espn", "GET scoreboard dates=20200101", send, count_rows=lambda b: 0)
+    assert resp is not None and resp.ok
+    assert len(attempts) == 2
+    assert rec.failures == 0

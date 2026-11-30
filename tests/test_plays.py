@@ -111,3 +111,56 @@ def test_load_orders_by_clock_and_check_matches_box(tmp_path):
     totals = plays.player_totals(table_).set_index("espn_player_id").loc[pid]
     assert totals.fgm == fgm and totals.pts == 2 * fgm and totals.reb == 1
     assert any("games with plays: 1 of 1" in line for line in plays.check(table_, games, box_df))
+
+
+def test_shot_value_when_espn_leaves_it_off():
+    """2021-22 summaries have no pointsAttempted on most shots."""
+    value = plays.shot_value
+    assert value({"pointsAttempted": 3}, "shot", False, "misses jumper", 25, 5) == 3
+    assert value({}, "free_throw", True, "makes free throw 1 of 2", None, None) == 1
+    assert value({"scoreValue": 3}, "shot", True, "makes 25-foot jumper", 25, 5) == 3
+    assert value({}, "shot", False, "misses 26-foot three point jumper", None, None) == 3
+    assert value({}, "shot", False, "misses 27-foot step back jumpshot", 25, 26) == 3
+    assert value({}, "shot", False, "misses jumper", 2, 3) == 3  # corner three
+    assert value({}, "shot", False, "misses 12-foot jumper", 25, 12) == 2
+    assert value({}, "shot", False, "misses jumper", None, None) is None
+
+
+def test_older_season_quirks():
+    """A substitution split over two rows, and a made free throw scored as 0."""
+    base = {
+        "header": {
+            "id": "1",
+            "competitions": [
+                {
+                    "competitors": [
+                        {"team": {"id": "10", "displayName": "Home Team"}, "homeAway": "home"},
+                        {"team": {"id": "20", "displayName": "Away Team"}, "homeAway": "away"},
+                    ]
+                }
+            ],
+        },
+        "plays": [],
+    }
+
+    def play(n, kind, text, ids, **extra):
+        return {
+            "id": str(n),
+            "sequenceNumber": str(n),
+            "type": {"text": kind},
+            "text": text,
+            "period": {"number": 1},
+            "clock": {"displayValue": "10:00"},
+            "team": {"id": "10"},
+            "participants": [{"athlete": {"id": i}} for i in ids],
+        } | extra
+
+    base["plays"] = [
+        play(1, "Substitution", "A enters the game for", ["a"]),
+        play(2, "Substitution", "enters the game for B", ["b"]),
+        play(3, "Free Throw - 1 of 1", "A makes free throw 1 of 1", ["a"], scoringPlay=True),
+    ]
+    rows = [dict(zip(plays.COLUMNS, r, strict=True)) for r in plays.parse_plays(base)]
+    assert (rows[0]["player_id"], rows[0]["sub_out_id"]) == ("a", None)
+    assert (rows[1]["player_id"], rows[1]["sub_out_id"]) == (None, "b")
+    assert rows[2]["score_value"] == 1

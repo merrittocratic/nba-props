@@ -374,12 +374,27 @@ Predicts what a player does: minutes, points, rebounds, assists, threes, and the
 totals. No player-prop line goes in. Two steps:
 
 ```sh
-uv run --group model python -m nbaprops.wide         # feature table, about 10 seconds
-uv run --group model python -m nbaprops.statmodel    # --skip-groups: about 8 minutes
+uv run --group model python -m nbaprops.wide --tidy-dir data/tidy_long
+uv run --group model python -m nbaprops.statmodel --tidy-dir data/tidy_long
 ```
 
-`nbaprops.wide` writes `features_wide.parquet`: 90,072 player-games (every regular-season
-and postseason game played since May 2023) and 707 features in 10 groups. Every feature
+The first takes about 15 seconds; the second is quicker with `--skip-groups`.
+
+`data/tidy_long/` holds nine seasons. The prop lines only go back to May 2023, but the
+stat model needs no prop line, so on 2026-11-30 box scores and play-by-play for 2018-19
+through 2022-23 were pulled from ESPN into the laptop's `data/` (no Odds API credits):
+
+```sh
+uv run python -m nbaprops.outcomes --start 2018-09-25 --end 2023-05-02 --data-dir data
+uv run python -m nbaprops.plays --data-dir data/mini --data-dir data --out-dir data/tidy_long
+```
+
+`games.parquet` and `box_scores.parquet` in that folder come from
+`nbaprops.tidy.load_box_scores` over the same two data dirs; the prop and game-line
+tables are links to `data/tidy_mini/`. Game total and spread are blank before May 2023.
+
+`nbaprops.wide` writes `features_wide.parquet`: 222,030 player-games (every regular-season
+and postseason game played since October 2018) and 707 features in 10 groups. Every feature
 is listed with its meaning in [docs/feature_dictionary.md](docs/feature_dictionary.md),
 which the build regenerates.
 
@@ -401,17 +416,17 @@ shortly before tip-off. Availability is read from tonight's box score. A test al
 game and checks that its own features do not change.
 
 `nbaprops.statmodel` trains four model families side by side, split by time: train on
-the 2023 playoffs and 2023-24, compare on 2024-25, then refit the best family for each
-stat on both and score once on 2025-26 onward.
+2018-19 through 2023-24 (160,915 player-games), compare on 2024-25, then refit the best
+family for each stat on both and score once on 2025-26 onward.
 
-Result (2026-11-29). Average miss on the validation season:
+Result (2026-11-30, nine seasons). Average miss on the validation season:
 
 | | Minutes | Points | Rebounds | Assists | Threes |
 |---|---|---|---|---|---|
-| 10-game average | 5.27 | 4.73 | 1.97 | 1.37 | 0.91 |
-| Ridge regression | 4.83 | 4.59 | 1.97 | 1.39 | 0.93 |
-| Boosted trees | 4.52 | 4.50 | 1.88 | 1.32 | 0.90 |
-| Minutes x rate (boosted) | 4.52 | 4.49 | 1.86 | 1.32 | 0.89 |
+| 10-game average | 5.28 | 4.73 | 1.97 | 1.37 | 0.91 |
+| Ridge regression | 4.56 | 4.44 | 1.86 | 1.30 | 0.89 |
+| Boosted trees | 4.37 | 4.42 | 1.84 | 1.29 | 0.88 |
+| Minutes x rate (boosted) | 4.37 | 4.41 | 1.84 | 1.29 | 0.88 |
 
 Against the closing prop line, on the 17,500 to 20,000 test player-games that had one.
 The model's prediction is first turned into its own half-point line, so the comparison
@@ -420,21 +435,27 @@ is like for like:
 | Average miss, test seasons | Points | Rebounds | Assists | Threes | Pts+Reb | Pts+Reb+Ast |
 |---|---|---|---|---|---|---|
 | Closing line | 4.84 | 1.99 | 1.54 | 1.13 | 5.74 | 6.10 |
-| Stat model, every feature | 5.01 | 2.01 | 1.56 | 1.13 | 5.93 | 6.30 |
-| Stat model, earlier games only | 5.11 | 2.03 | 1.57 | 1.14 | 6.07 | 6.48 |
+| Stat model, every feature | 4.98 | 2.00 | 1.55 | 1.13 | 5.88 | 6.26 |
+| Stat model, earlier games only | 5.09 | 2.02 | 1.57 | 1.13 | 6.04 | 6.45 |
+| Same, trained from May 2023 only: every feature | 5.01 | 2.01 | 1.56 | 1.13 | 5.93 | 6.30 |
 
-- With every feature the model is 3.5% behind the line on points, 1.1% on rebounds, 1.5%
+- With every feature the model is 2.8% behind the line on points, 0.7% on rebounds, 1.1%
   on assists and level on threes. The 10-input model in `nbaprops.negbin` was 5% behind
   on points.
-- About 2 points of that gap is information from the hour before tip-off. Without the
-  availability and game market groups the model is 5.5% behind on points.
-- Leaving one group out at a time, only availability moves the score much (minutes 8%
-  worse without it, the stats 1-2%). Form and role matter a little (under 0.5%). Shots,
-  on floor, team and opponent each change the score by less than 0.3% in either
-  direction: they overlap with what form already says.
-- Ranges: 79-80% of results land inside the model's 80% range. The points range leans
-  low (13.5% of results fall below its 10% point), the same shape problem seen in
+- The five extra seasons of training data moved points from 3.5% behind to 2.8%. They
+  helped ridge regression most (points miss 4.59 to 4.44 on validation), so the families
+  are now close: boosted trees lead ridge by under 1% on points, rebounds and assists.
+- About 2.3 points of the gap is information from the hour before tip-off. Without the
+  availability and game market groups the model is 5.2% behind on points.
+- Leaving one group out at a time, only availability moves the score much (minutes 9%
+  worse without it, the stats 1-2.4%). Form and role matter a little (under 1%). Shots,
+  on floor, team and opponent each change the score by about 0.1% or less, except that
+  removing opponent makes threes 0.7% better.
+- Ranges: 78-80% of results land inside the model's 80% range. The points range leans
+  low (13.2% of results fall below its 10% point), the same shape problem seen in
   `nbaprops.negbin`.
+- Older play-by-play has gaps: in 2018-19 and 2019-20 about 1.5% of stints do not show
+  five a side, because ESPN logs who left the floor but not who came on.
 
 Predictions for the test seasons are saved to `statmodel_predictions.parquet`.
 

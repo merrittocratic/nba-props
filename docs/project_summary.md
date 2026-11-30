@@ -1,6 +1,6 @@
 # nba-props: where things stand
 
-Written 2026-11-29. A high-level map of the repo: how the scripts fit together, what the
+Written 2026-11-29, stat model figures updated 2026-11-30. A high-level map of the repo: how the scripts fit together, what the
 EDA found, which models exist, and how they were trained and tested. Detail lives in
 `README.md` (how to run things) and `docs/eda_catalog.md` (every EDA entry).
 
@@ -25,12 +25,15 @@ price? That put the line inside the models. It was second-step work done first.
   | Average miss, test seasons | Points | Rebounds | Assists | Threes | Pts+Reb | Pts+Reb+Ast |
   |---|---|---|---|---|---|---|
   | Closing line | 4.84 | 1.99 | 1.54 | 1.13 | 5.74 | 6.10 |
-  | Stat model, every feature | 5.01 | 2.01 | 1.56 | 1.13 | 5.93 | 6.30 |
-  | Stat model, earlier games only | 5.11 | 2.03 | 1.57 | 1.14 | 6.07 | 6.48 |
+  | Stat model, every feature | 4.98 | 2.00 | 1.55 | 1.13 | 5.88 | 6.26 |
+  | Stat model, earlier games only | 5.09 | 2.02 | 1.57 | 1.13 | 6.04 | 6.45 |
 
-  It is 3.5% behind the line on points, about 3.3% on the combined totals, and within
-  1.5% on rebounds, assists and threes. "Earlier games only"
+  It is 2.8% behind the line on points, about 2.6% on the combined totals, and within
+  1.1% on rebounds, assists and threes. "Earlier games only"
   drops who is out tonight and the game total, which are known shortly before tip-off.
+  It trains on nine seasons: box scores and play-by-play back to 2018-19 were pulled
+  from ESPN on 2026-11-30 (`data/tidy_long/`). On the seasons since May 2023 alone it
+  was 3.5% behind on points.
 
 - **Second-step results so far:** at the main line the closing price beats every model
   that uses it. One lead is open at ladder rungs (+8.9%, se 2.2%, almost all at Bovada);
@@ -115,7 +118,7 @@ regenerate) and prints the numbers quoted in the catalog.
 | Module | What it does |
 |---|---|
 | `features` | Builds `features_close.parquet`: one row per player, game and market at the close, 22 model inputs, 316,066 rows |
-| `wide` | Builds `features_wide.parquet` for the stat model: one row per player-game played, 707 inputs, 90,072 rows, and `docs/feature_dictionary.md` |
+| `wide` | Builds `features_wide.parquet` for the stat model: one row per player-game played, 707 inputs, 222,030 rows over nine seasons, and `docs/feature_dictionary.md` |
 | `statmodel` | The main model: predicts minutes, points, rebounds, assists and threes with no prop line; four model families side by side |
 | `baseline` | Over/under at the main line: market price, recalibrated price, boosted trees |
 | `negbin` | Full distribution of the stat (negative binomial), all six markets, plus the ladder test |
@@ -173,7 +176,7 @@ All figures are on the test seasons.
 
 Predicts the stat itself. See the table at the top and the README section "Stat model"
 for the family comparison and the feature-group test. Its split is three-way: train on
-the 2023 playoffs and 2023-24, compare on 2024-25, score once on 2025-26 onward. The
+2018-19 through 2023-24, compare on 2024-25, score once on 2025-26 onward. The
 models below are second-step work and use the two-way split described further down.
 
 ### Baseline (`baseline`): over or under at the main line

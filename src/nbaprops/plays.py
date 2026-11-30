@@ -54,6 +54,8 @@ from nbaprops.tidy import local_path, parse_summary, team_name
 REGULATION_PERIODS, PERIOD_SECONDS, OVERTIME_SECONDS = 4, 720, 300
 HOOP_X = 25  # feet from the sideline; y is already measured from the basket
 HEAVE_RULE_SEASON = 2026  # ESPN season label for 2025-26
+# The three-point line: 23.75 feet from the basket, 22 feet in the corners.
+THREE_ARC_FEET, THREE_CORNER_FEET, CORNER_DEPTH_FEET = 23.75, 22, 14
 NO_COORDINATE = 1000  # ESPN marks "no location" with a huge negative number
 _FEET = re.compile(r"(\d+)-foot")
 
@@ -77,6 +79,29 @@ def clock_seconds(display: str) -> float:
     for part in display.split(":"):
         seconds = seconds * 60 + float(part)
     return seconds
+
+
+def shot_value(play: dict, cat: str, made: bool, text: str, x, y) -> int | None:
+    """Points a shot or free throw was worth if made.
+
+    ESPN gives pointsAttempted in most seasons but leaves it off nearly every shot in
+    2021-22. Then: a made shot is worth what it scored; a miss is a three if the text
+    says so or the shot location is behind the line (99.9% agreement with ESPN's own
+    value in the seasons that have it).
+    """
+    if play.get("pointsAttempted"):
+        return play["pointsAttempted"]
+    if cat == "free_throw":
+        return 1
+    if made and play.get("scoreValue") in (2, 3):
+        return play["scoreValue"]
+    if "three point" in text.lower():
+        return 3
+    if x is None:
+        return None
+    behind_arc = math.hypot(x - HOOP_X, y) >= THREE_ARC_FEET
+    in_corner = abs(x - HOOP_X) >= THREE_CORNER_FEET and y <= CORNER_DEPTH_FEET
+    return 3 if behind_arc or in_corner else 2
 
 
 def game_seconds(period: int, left: float) -> float:
@@ -129,6 +154,11 @@ def parse_plays(summary: dict) -> list[tuple]:
         who = [a["athlete"]["id"] for a in p.get("participants") or [] if a.get("athlete")]
         first = who[0] if who else None
         second = who[1] if len(who) > 1 else None
+        # Before 2020-21 ESPN sometimes splits a substitution into two rows, "X enters
+        # the game for" and "enters the game for Y"; in the second the one player
+        # named is the player going out.
+        if cat == "substitution" and second is None and text.lower().startswith("enters"):
+            first, second = None, first
         attempt = cat in ("shot", "free_throw")
         made = bool(p.get("scoringPlay")) if attempt else None
         team, side = teams.get((p.get("team") or {}).get("id"), (None, None))
@@ -158,10 +188,9 @@ def parse_plays(summary: dict) -> list[tuple]:
                 second if cat == "turnover" else None,
                 second if cat == "substitution" else None,
                 made,
-                p.get("pointsAttempted") or (1 if cat == "free_throw" else None)
-                if attempt
-                else None,
-                p.get("scoreValue") or 0,
+                shot_value(p, cat, made, text, x if located else None, y) if attempt else None,
+                # 2018-19 and part of 2019-20 give made free throws a scoreValue of 0.
+                p.get("scoreValue") or (1 if cat == "free_throw" and made else 0),
                 x if located else None,
                 y if located else None,
                 math.hypot(x - HOOP_X, y) if located else None,
@@ -207,7 +236,7 @@ def player_totals(plays: pd.DataFrame) -> pd.DataFrame:
     """Each player's box-score line rebuilt from the plays (CHECKED columns)."""
     shot = plays.category == "shot"
     made = plays.made.fillna(False).astype(bool)
-    three = plays.points_attempted == 3
+    three = (plays.points_attempted == 3).fillna(False).astype(bool)
     ft = plays.category == "free_throw"
     counts = {
         "pts": (plays.player_id, plays.score_value.where(shot | ft, 0)),
