@@ -13,16 +13,22 @@ side by side:
                        multiplied together
 
 Split by time:
-    train       2023 playoffs and 2023-24
+    train       2018-19 through 2023-24
     validation  2024-25: compare the families and the feature groups here
     test        2025-26 onward: scored once, by models refitted on train + validation
 
 The closing prop line is a yardstick only. On test player-games that had a line, the
 model's miss is set beside the line's miss. A line is a half-point number near the middle
 of the distribution, so the model is put in the same form first: the half-point number
-that splits its own predicted range most evenly (negative binomial range, fitted on
-validation). Comparing a decimal prediction with a half-point line flatters the model on
-low-count stats such as threes.
+that splits its own predicted range most evenly. Comparing a decimal prediction with a
+half-point line flatters the model on low-count stats such as threes.
+
+Every prediction gets a range. Three range shapes are compared for each stat (see
+range_cdf): fitted on the first half of the validation season, scored on the second half
+by log loss, and the winner is refitted on all of validation for the test seasons. A
+single negative binomial shape was used at first; for points and the combined totals its
+long high-side tail put the half-point line too low (13% of results fell below its 10%
+point).
 
 Two versions are scored against the line: every feature, and "earlier games only", which
 drops the availability and game market groups (known shortly before tip-off).
@@ -32,6 +38,14 @@ by 4.95-5.00 (line 4.84; the 10-input model in nbaprops.negbin 5.09), rebounds 2
 (line 1.99), assists about 1.55 (line 1.54), threes level with the line (1.13). Boosted
 trees beat ridge by 1-2%. Minutes x rate is about level with boosted. Form, role and
 availability carry most of it; shots and on-floor rates add under 0.5% each.
+
+Expected for the range shapes (written before the run, 2026-11-30): for points and the
+combined totals a shape other than the negative binomial wins, 9-11% of test results fall
+below its 10% point and 49-51% below its middle, and the points half-point miss on line
+rows drops from 4.98 to 4.92-4.94. Rebounds, assists and threes barely change.
+Outcome: skew-normal won for points, rebounds and both combined totals; 9.1-9.8% fell
+below the 10% point and 51-52% below the middle; the points miss dropped further than
+expected, to 4.91 (1.3% behind the line). Rebounds went from 2.001 to 2.005.
 """
 
 from __future__ import annotations
@@ -50,6 +64,7 @@ from sklearn.linear_model import Ridge
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
+from nbaprops import skewnormal
 from nbaprops.features import MARKETS
 
 STATS = ["pts", "reb", "ast", "fg3m"]
@@ -72,6 +87,9 @@ BOOSTED = dict(
 RIDGE_ALPHA = 300.0
 MIN_RATE_MINUTES = 4  # the per-36 rate is too noisy to learn from shorter appearances
 LATE_GROUPS = ["availability", "game market"]  # known shortly before tip-off
+RANGE_SHAPES = ["negative binomial", "skew-normal", "similar predictions"]
+SIMILAR_WINDOW = 1500  # calibration rows used per prediction by "similar predictions"
+MIN_PROB = 1e-6
 EXPERIMENT = "/Shared/nba-props-baseline"
 
 
@@ -152,47 +170,128 @@ def fit_spread(actual: np.ndarray, mean: np.ndarray) -> float:
     return float(np.exp(optimize.minimize_scalar(loss, bounds=(-8, 2), method="bounded").x))
 
 
-def spread_report(actual, mean, alpha: float, seed: int = 42) -> dict:
-    """Median of each predicted range, and where the results fell in it."""
+def range_cdf(shape, cal_actual, cal_mean, cal_minutes, mean, minutes, top: int) -> np.ndarray:
+    """P(result <= k) for k = 0..top, one row per prediction.
+
+    The shape is fitted on the calibration rows (results the model did not train on, with
+    its predictions for them) and applied to `mean` and `minutes`:
+
+    negative binomial    one dispersion number; a long tail on the high side
+    skew-normal          location, width and skew each depend on the predicted stat and
+                         the predicted minutes
+    similar predictions  no assumed shape: the results of the SIMILAR_WINDOW calibration
+                         rows whose prediction was closest, each moved by the gap between
+                         its prediction and this one
+    """
     mean = np.clip(np.asarray(mean, float), 0.05, None)
-    r = 1 / alpha
-    p = r / (r + mean)
-    u = np.random.default_rng(seed).uniform(size=len(mean))
-    position = stats.nbinom.cdf(actual - 1, r, p) + u * stats.nbinom.pmf(actual, r, p)
-    # The model's own half-point line: the k + 0.5 that splits its range most evenly.
-    median = stats.nbinom.ppf(0.5, r, p)
-    lower = np.clip(median - 1, 0, None)
-    even = np.abs(stats.nbinom.cdf(lower, r, p) - 0.5) < np.abs(
-        stats.nbinom.cdf(median, r, p) - 0.5
-    )
+    cal_mean = np.clip(np.asarray(cal_mean, float), 0.05, None)
+    grid = np.arange(top + 1)[None, :]
+    if shape == "negative binomial":
+        r = 1 / fit_spread(cal_actual, cal_mean)
+        return stats.nbinom.cdf(grid, r, (r / (r + mean))[:, None])
+    if shape == "skew-normal":
+
+        def frame(m, mins):
+            return pd.DataFrame({"log_pred": np.log(m), "log_min": np.log(np.clip(mins, 1, None))})
+
+        cols = ["log_pred", "log_min"]
+        model = skewnormal.fit(
+            frame(cal_mean, cal_minutes).assign(actual=cal_actual), cols, cols, cols
+        )
+        loc, width, skew = model.params(frame(mean, minutes))
+        return skewnormal.cdf(grid + 0.5, loc[:, None], width[:, None], skew[:, None])
+    order = np.argsort(cal_mean)
+    near_mean, near_actual = cal_mean[order], np.asarray(cal_actual, float)[order]
+    window = min(SIMILAR_WINDOW, len(order))
+    out = np.empty((len(mean), top + 1))
+    for lo in range(0, len(mean), 4000):  # in chunks, to keep memory down
+        m = mean[lo : lo + 4000]
+        start = np.clip(np.searchsorted(near_mean, m) - window // 2, 0, len(order) - window)
+        idx = start[:, None] + np.arange(window)[None, :]
+        results = np.clip(np.rint(near_actual[idx] - near_mean[idx] + m[:, None]), 0, None)
+        results.sort(axis=1)
+        for k in range(top + 1):
+            out[lo : lo + 4000, k] = (results <= k).mean(axis=1)
+    return out
+
+
+def range_report(actual, cdf: np.ndarray, seed: int = 42) -> dict:
+    """The half-point line of each predicted range, and where the results fell in it.
+
+    "log loss" is the average of -log(probability the range gave the actual result):
+    lower is better, and it scores the whole range, not only its middle.
+    """
+    top = cdf.shape[1] - 1
+    y = np.clip(np.asarray(actual).astype(int), 0, top)
+    rows = np.arange(len(y))
+    at_or_below = cdf[rows, y]
+    below = np.where(y > 0, cdf[rows, np.maximum(y - 1, 0)], 0.0)
+    u = np.random.default_rng(seed).uniform(size=len(y))
+    position = below + u * (at_or_below - below)
     return {
-        "median": np.where(even, lower, median) + 0.5,
+        # The half-point line: the k + 0.5 that splits the range most evenly.
+        "line": np.abs(cdf - 0.5).argmin(axis=1) + 0.5,
+        "low": (cdf >= 0.1).argmax(axis=1).astype(float),
+        "high": (cdf >= 0.9).argmax(axis=1).astype(float),
         "below 10%": float((position < 0.1).mean()),
         "below 50%": float((position < 0.5).mean()),
         "below 90%": float((position < 0.9).mean()),
         "inside 80% range": float(((position >= 0.1) & (position < 0.9)).mean()),
+        "log loss": float(-np.log(np.clip(at_or_below - below, MIN_PROB, None)).mean()),
     }
 
 
-def final_predictions(best, fit_all, valid, valid_preds, test, cols) -> tuple[dict, dict]:
+def compare_shapes(actual, mean, minutes, first_half: np.ndarray) -> pd.DataFrame:
+    """Each range shape fitted on the first half of the rows and scored on the second."""
+    actual, mean, minutes = (np.asarray(v, float) for v in (actual, mean, minutes))
+    a, b = first_half, ~first_half
+    top = int(actual.max()) + 2
+    rows = {}
+    for shape in RANGE_SHAPES:
+        cdf = range_cdf(shape, actual[a], mean[a], minutes[a], mean[b], minutes[b], top)
+        report = range_report(actual[b], cdf)
+        rows[shape] = {
+            "half-point miss": mae(actual[b], report["line"]),
+            **{k: v for k, v in report.items() if isinstance(v, float)},
+        }
+    return pd.DataFrame(rows).T
+
+
+def final_predictions(best, fit_all, valid, valid_preds, test, cols):
     """Best family per target refitted on train + validation, scored on test.
 
-    Returns ({"mean": ..., "median": ...} by stat, range report by stat). "median" holds
-    the model's own half-point line.
+    The range shape for each stat is chosen on validation (compare_shapes, lowest log
+    loss), then fitted on all of validation and applied to test.
+
+    Returns (predictions, range report by stat, shape comparison by stat, cdf by stat).
+    predictions["mean"] is the decimal prediction, ["median"] the half-point line, and
+    ["low"] / ["high"] the ends of the 80% range.
     """
-    pred, spreads = {"mean": {}, "median": {}}, {}
+    pred = {"mean": {}, "median": {}, "low": {}, "high": {}}
+    spreads, shapes, cdfs = {}, {}, {}
     for t in TARGETS:
         pred["mean"][t] = fit_predict(best[t], t, fit_all, test, cols)
     for combo, parts in COMBOS.items():
         pred["mean"][combo] = sum(pred["mean"][part] for part in parts)
+    first_half = (valid.tip_utc.rank(method="first") <= len(valid) / 2).to_numpy()
+    valid_minutes = valid_preds[(best["minutes"], "minutes")]
     for stat in [*STATS, *COMBOS]:
         parts = COMBOS.get(stat, [stat])
+        valid_actual = valid[parts].sum(axis=1).to_numpy()
         valid_mean = sum(valid_preds[(best[part], part)] for part in parts)
-        alpha = fit_spread(valid[parts].sum(axis=1).to_numpy(), valid_mean)
-        spread = spread_report(test[parts].sum(axis=1).to_numpy(), pred["mean"][stat], alpha)
-        pred["median"][stat] = spread.pop("median")
-        spreads[stat] = {"alpha": alpha, **spread}
-    return pred, spreads
+        actual = test[parts].sum(axis=1).to_numpy()
+        shapes[stat] = compare_shapes(valid_actual, valid_mean, valid_minutes, first_half)
+        shape = shapes[stat]["log loss"].idxmin()
+        top = int(max(valid_actual.max(), actual.max())) + 2
+        cdfs[stat] = range_cdf(
+            shape, valid_actual, valid_mean, valid_minutes,
+            pred["mean"][stat], pred["mean"]["minutes"], top,
+        )  # fmt: skip
+        report = range_report(actual, cdfs[stat])
+        pred["median"][stat] = report.pop("line")
+        pred["low"][stat], pred["high"][stat] = report.pop("low"), report.pop("high")
+        spreads[stat] = {"shape": shape, **report}
+    return pred, spreads, shapes, cdfs
 
 
 def line_yardstick(tidy: Path, test: pd.DataFrame, pred: dict) -> pd.DataFrame:
@@ -259,7 +358,7 @@ def run(tidy: Path, skip_groups: bool, use_mlflow: bool) -> None:
         print(groups.round(2).to_string())
 
     # Final models: the best family per target, refitted on train + validation.
-    pred, spreads = final_predictions(best, fit_all, valid, valid_preds, test, cols)
+    pred, spreads, shapes, cdfs = final_predictions(best, fit_all, valid, valid_preds, test, cols)
     report = {}
     for stat, values in pred["mean"].items():
         parts = COMBOS.get(stat, [stat])
@@ -274,13 +373,17 @@ def run(tidy: Path, skip_groups: bool, use_mlflow: bool) -> None:
     spreads = pd.DataFrame(spreads).T
     print("\nTest seasons (2025-26 onward), every player-game played")
     print(report.to_string(float_format=lambda v: f"{v:.3f}"))
-    print("\nTest: where results fell in the predicted range (negative binomial)")
-    print(spreads.round(3).to_string())
+    print("\nValidation: range shapes, fitted on the first half and scored on the second")
+    for stat, table in shapes.items():
+        print(f"{stat}:")
+        print(table.round(3).to_string())
+    print("\nTest: where results fell in the predicted range (shape chosen on validation)")
+    print(spreads.to_string(float_format=lambda v: f"{v:.3f}"))
     yard = line_yardstick(tidy, test, pred)
     print("\nTest: average miss on player-games that had a closing prop line (every feature)")
     print(yard.round(3).to_string())
     early_valid = {(best[t], t): fit_predict(best[t], t, train, valid, early) for t in TARGETS}
-    early_pred, _ = final_predictions(best, fit_all, valid, early_valid, test, early)
+    early_pred = final_predictions(best, fit_all, valid, early_valid, test, early)[0]
     early_yard = line_yardstick(tidy, test, early_pred)
     print("\nSame, earlier games only (no availability or game market features)")
     print(early_yard.round(3).to_string())
@@ -289,11 +392,14 @@ def run(tidy: Path, skip_groups: bool, use_mlflow: bool) -> None:
     out = test[[*keys, *TARGETS]].copy()
     for stat, values in pred["mean"].items():
         out[f"pred_{stat}"] = values
-    for stat, values in pred["median"].items():
-        out[f"median_{stat}"] = values
-    for stat, row in spreads.iterrows():
-        out[f"alpha_{stat}"] = row.alpha
+    for kind in ("median", "low", "high"):
+        for stat, values in pred[kind].items():
+            out[f"{kind}_{stat}"] = values
     out.to_parquet(tidy / "statmodel_predictions.parquet", index=False)
+    # The whole range for each stat: P(result <= k), rows in the same order as the table.
+    np.savez_compressed(
+        tidy / "statmodel_ranges.npz", **{k: v.astype("float32") for k, v in cdfs.items()}
+    )
     print(f"\nwrote {tidy / 'statmodel_predictions.parquet'} ({len(out):,} rows)")
 
     if use_mlflow:
@@ -308,6 +414,11 @@ def run(tidy: Path, skip_groups: bool, use_mlflow: bool) -> None:
             )
             for stat, row in report.iterrows():
                 mlflow.log_metric(f"test_miss_{stat}".replace("+", "_"), float(row["average miss"]))
+            for stat, row in spreads.iterrows():
+                tag = stat.replace("+", "_")
+                mlflow.log_param(f"range_{tag}", row["shape"])
+                mlflow.log_metric(f"range_below_10_{tag}", float(row["below 10%"]))
+                mlflow.log_metric(f"range_log_loss_{tag}", float(row["log loss"]))
             for name, row in yard.iterrows():
                 tag = name.replace("+", "_")
                 mlflow.log_metric(f"line_rows_model_{tag}", float(row["model (half-point)"]))

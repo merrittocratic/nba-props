@@ -435,29 +435,39 @@ is like for like:
 | Average miss, test seasons | Points | Rebounds | Assists | Threes | Pts+Reb | Pts+Reb+Ast |
 |---|---|---|---|---|---|---|
 | Closing line | 4.84 | 1.99 | 1.54 | 1.13 | 5.74 | 6.10 |
-| Stat model, every feature | 4.98 | 2.00 | 1.55 | 1.13 | 5.88 | 6.26 |
-| Stat model, earlier games only | 5.09 | 2.02 | 1.57 | 1.13 | 6.04 | 6.45 |
-| Same, trained from May 2023 only: every feature | 5.01 | 2.01 | 1.56 | 1.13 | 5.93 | 6.30 |
+| Stat model, every feature | 4.91 | 2.00 | 1.55 | 1.13 | 5.83 | 6.21 |
+| Stat model, earlier games only | 4.99 | 2.02 | 1.57 | 1.13 | 5.95 | 6.36 |
 
-- With every feature the model is 2.8% behind the line on points, 0.7% on rebounds, 1.1%
-  on assists and level on threes. The 10-input model in `nbaprops.negbin` was 5% behind
-  on points.
-- The five extra seasons of training data moved points from 3.5% behind to 2.8%. They
+- With every feature the model is 1.3% behind the line on points, 0.9% on rebounds, 1.1%
+  on assists, level on threes, and 1.6-1.8% on the combined totals. The 10-input model
+  in `nbaprops.negbin` was 5% behind on points.
+- How points got from 3.5% behind to 1.3%: five extra seasons of training data (3.5% to
+  2.8%), then a better range shape (2.8% to 1.3%; see Ranges below). The extra data
   helped ridge regression most (points miss 4.59 to 4.44 on validation), so the families
   are now close: boosted trees lead ridge by under 1% on points, rebounds and assists.
-- About 2.3 points of the gap is information from the hour before tip-off. Without the
-  availability and game market groups the model is 5.2% behind on points.
+- About 1.7 points of the gap is information from the hour before tip-off. Without the
+  availability and game market groups the model is 3.0% behind on points.
 - Leaving one group out at a time, only availability moves the score much (minutes 9%
   worse without it, the stats 1-2.4%). Form and role matter a little (under 1%). Shots,
   on floor, team and opponent each change the score by about 0.1% or less, except that
   removing opponent makes threes 0.7% better.
-- Ranges: 78-80% of results land inside the model's 80% range. The points range leans
-  low (13.2% of results fall below its 10% point), the same shape problem seen in
-  `nbaprops.negbin`.
+- Ranges: three shapes are compared for each stat on validation (fitted on its first
+  half, scored on its second by log loss) and the winner is refitted on all of it:
+  negative binomial, skew-normal (location, width and skew depend on the predicted stat
+  and predicted minutes), and "similar predictions" (no assumed shape: the results of the
+  1,500 validation player-games with the closest prediction). Skew-normal won for
+  points, rebounds and both combined totals, negative binomial for assists, similar
+  predictions for threes. On test, 9.1-10.5% of results fall below each range's 10%
+  point and 80-81% land inside the 80% range. The single negative binomial used at first
+  leaned low for points (13.2% below its 10% point), which put the half-point line too
+  low and cost 1.5 points of the gap to the closing line.
 - Older play-by-play has gaps: in 2018-19 and 2019-20 about 1.5% of stints do not show
   five a side, because ESPN logs who left the floor but not who came on.
 
-Predictions for the test seasons are saved to `statmodel_predictions.parquet`.
+Predictions for the test seasons are saved to `statmodel_predictions.parquet` (decimal
+prediction, half-point line and the ends of the 80% range for each stat). The whole
+range, P(result <= k) for every k, is in `statmodel_ranges.npz`, one array per stat with
+rows in the same order.
 
 ## Feature table and baseline model
 

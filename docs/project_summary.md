@@ -25,21 +25,23 @@ price? That put the line inside the models. It was second-step work done first.
   | Average miss, test seasons | Points | Rebounds | Assists | Threes | Pts+Reb | Pts+Reb+Ast |
   |---|---|---|---|---|---|---|
   | Closing line | 4.84 | 1.99 | 1.54 | 1.13 | 5.74 | 6.10 |
-  | Stat model, every feature | 4.98 | 2.00 | 1.55 | 1.13 | 5.88 | 6.26 |
-  | Stat model, earlier games only | 5.09 | 2.02 | 1.57 | 1.13 | 6.04 | 6.45 |
+  | Stat model, every feature | 4.91 | 2.00 | 1.55 | 1.13 | 5.83 | 6.21 |
+  | Stat model, earlier games only | 4.99 | 2.02 | 1.57 | 1.13 | 5.95 | 6.36 |
 
-  It is 2.8% behind the line on points, about 2.6% on the combined totals, and within
+  It is 1.3% behind the line on points, about 1.7% on the combined totals, and within
   1.1% on rebounds, assists and threes. "Earlier games only"
   drops who is out tonight and the game total, which are known shortly before tip-off.
   It trains on nine seasons: box scores and play-by-play back to 2018-19 were pulled
   from ESPN on 2026-11-30 (`data/tidy_long/`). On the seasons since May 2023 alone it
-  was 3.5% behind on points.
+  was 3.5% behind on points; nine seasons made it 2.8%, and a better-shaped range
+  (chosen per stat from three shapes on validation) made it 1.3%.
 
 - **Second-step results so far:** at the main line the closing price beats every model
   that uses it. One lead is open at ladder rungs (+8.9%, se 2.2%, almost all at Bovada);
   a simple no-model version of it (A9) does not pay.
-- **What the stat model has not tried yet:** tracking data (Part C), a better range
-  for points, pruning the 707 features, and neural or sequence models.
+- **What the stat model has not tried yet:** EDA on the play-by-play data and the
+  features that would come from it, tracking data (Part C), pruning the 707 features one
+  at a time, and neural or sequence models.
 
 ## How the scripts fit together
 
@@ -257,7 +259,7 @@ Two limits to keep in mind:
 - A model of the *earlier* price (open or morning), where the EDA says information is
   not yet priced in.
 - Part C tracking features (shot locations are already in hand from the plays table).
-- For the stat model: pruning features, a better-shaped range for points, PyTorch and
-  sequence models on play-by-play.
+- For the stat model: EDA on the play-by-play and stints tables, more features from
+  them, pruning feature by feature, PyTorch and sequence models on play-by-play.
 - Running any of this inside Databricks (thin notebooks, a table loader, a job).
 - Monte Carlo for combined markets; a hierarchical (MCMC) model.
