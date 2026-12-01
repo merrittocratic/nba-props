@@ -921,3 +921,105 @@ The goal: shot location, defender distance at the shot, and who creates space.
 shot. NBA.com once had a per-shot log with closest-defender distance
 (`playerdashptshotlog`), but it was pulled years ago. The best public substitute is
 the defender-distance groups above, pulled per game.
+
+---
+
+## Part D: play-by-play and who is on the floor (data in hand)
+
+From `plays.parquet` and `stints.parquet` (ESPN, nine seasons from 2018-19, in
+`data/tidy_long/`). The target here is the stat itself, not `margin`: these entries feed
+the stat model, which takes no prop line. The stat model's first 71 play-by-play features
+(the "shots" and "on floor" groups in `docs/feature_dictionary.md`) went in on
+2026-11-29 without entries; the entries below cover that ground as they are done.
+
+| ID | Question | Expected | Status |
+|---|---|---|---|
+| D1 | Do players who create their own shots score more steadily than players who rely on assists? | Assisted scorers vary more game to game and drop more when a playmaker is out | planned |
+| D2 | Does shot mix by zone predict next-game points beyond the scoring average? | Small effect; rim-heavy players steadier, three-heavy players swing more | planned |
+| D3 | How much output comes in garbage time (margin of 20 or more in the fourth quarter)? | Bench players gain, starters lose | planned |
+| D4 | Does early foul trouble cut minutes and output, and is it predictable by player? | Clear cut in minutes that night; a modest player tendency that carries over | planned |
+| D5 | How do a player's rates change with a given teammate off the floor? | Largest effect in the list; the second option gains most | **done 2026-11-30, see D5 below** |
+| D6 | Does a stable starting lineup make minutes more predictable? | Yes for minutes; little for per-minute rates | planned |
+| D7 | Does a lineup's pace differ from the team's average enough to matter? | Small but real for rebounds and assists | planned |
+| D8 | Does scoring by quarter show a pattern (fast starters, closers)? | Weak for full-game stats; more use for in-game models | planned |
+| D9 | Do rebound chances (missed shots while on the floor) predict rebounds better than rebounds? | Yes, modestly | planned |
+| D10 | Do potential assists (passes to shots, made or missed) predict assists better than assists? | Cannot be measured: ESPN names the passer on made shots only | gap, no data |
+
+### D5. A player's output with a given teammate off the floor
+- **Question:** when a teammate sits, how much do a player's points, shots, assists and
+  rebounds per 36 minutes change, who gains most, and does a change measured in earlier
+  games show up in games that teammate misses entirely? The stat model's most valuable
+  feature group is who is out tonight; it counts absences and does not know which
+  teammate matters to which player.
+- **Script:** `eda/11_teammate_on_off.py`. Nine seasons, regular season and postseason.
+- **Definitions:**
+  - *Per 36:* a player's count while on the floor, scaled to 36 minutes.
+  - *Together / apart:* within games both players appeared in, the player's floor time
+    with the teammate also on the floor, and with the teammate sitting.
+  - *Change:* per-36 rate apart minus per-36 rate together, for one pair in one
+    team-season. Pairs need 300+ minutes together and 100+ apart. Averages over pairs
+    are weighted by minutes apart.
+  - *Scoring option:* rank within the team-season by scoring attempts per game (shots +
+    0.44 x free throws), players with 20+ games. Groups: 1st, 2nd, 3rd, 4th or 5th, 6th
+    or lower. It uses the whole season, so it describes; it is not a pre-game feature.
+  - *Out:* a teammate who did not play tonight but played in at least 3 of the team's
+    previous 5 games, averaging 15+ minutes in them.
+  - *Carry-over test:* each pair's earlier games are split in two by alternating games.
+    The earlier change comes from one half and the baseline (rate together) from the
+    other, so no noisy number sits on both sides. Each half needs 250+ minutes together
+    and 75+ apart. The player needs 10+ minutes in the missed game.
+- **Expected (written before running):** with the 1st option off the floor, teammates
+  score 1.5-2.5 more points per 36 and take 1.5-2 more shots; with a 6th-or-lower option
+  off, about zero. The 2nd option gains most (2.5-3.5 points per 36); low-usage players
+  0.5-1. Assists rise 0.2-0.5; rebounds barely move. The earlier change carries over to
+  missed games at 30-50% of its size.
+- **Figures:** `d5_gain_by_option.html`, `d5_who_gains.html`, `d5_carry_over.html`
+- **Observed (2026-11-30, 20,334 pairs; 50,250 player-games with a rotation teammate
+  out):**
+  - Change per 36 with the teammate off the floor, by that teammate's scoring option:
+
+    | Teammate off the floor | Points | Shots | Assists | Rebounds | Pairs |
+    |---|---|---|---|---|---|
+    | 1st option | +2.21 | +1.92 | +0.52 | +0.32 | 2,072 |
+    | 2nd option | +1.72 | +1.42 | +0.31 | +0.23 | 1,959 |
+    | 3rd option | +1.26 | +0.99 | +0.23 | +0.10 | 1,960 |
+    | 4th or 5th | +0.51 | +0.38 | +0.01 | +0.05 | 3,655 |
+    | 6th or lower | -1.09 | -0.84 | -0.18 | -0.09 | 10,688 |
+
+    The negative last row is a lineup effect: a low option is usually off the floor when
+    the starters are on, and the player shares the ball with them.
+  - With the 1st option off the floor, by the player's own option (points per 36): 2nd
+    option +4.47, 3rd +3.41, 4th or 5th +2.63, 6th or lower +1.34.
+  - Rebounds: +0.51 per 36 when the team's top rebounder is off the floor, -0.05 for any
+    other teammate.
+  - Pairs differ widely. The middle half of pairs change by between -1.8 and +2.0 points
+    per 36; one in ten gains 4.0 or more. Largest gains with the 1st option sitting (400+
+    minutes apart): Tyrese Maxey without Joel Embiid in 2023-24 (+13.6), Lou Williams
+    without Kawhi Leonard in 2019-20 (+13.0), Khris Middleton without Giannis
+    Antetokounmpo in three separate seasons (+11.3 to +12.9).
+  - Carry-over to games the teammate misses (share of the earlier change that shows up;
+    standard errors treat rows as independent, so they are too small):
+
+    | | Average change in missed games | Share of earlier change carried over |
+    |---|---|---|
+    | Points per 36 | +1.34 | 0.32 (se 0.011) |
+    | Shots per 36 | +0.96 | 0.44 (se 0.009) |
+    | Assists per 36 | +0.35 | 0.34 (se 0.013) |
+    | Rebounds per 36 | +0.01 | 0.12 (se 0.014) |
+
+  - A full absence is worth more than sitting within a game. The same pairs average
+    +0.57 points per 36 when the teammate sits and +1.34 when he misses the game.
+- **Against the expectation:** right on the 1st-option effect, on assists and on the
+  carry-over share for points, shots and assists. Wrong on the 2nd option (gains 4.5, not
+  2.5-3.5) and on low-usage players (1.3, not 0.5-1). Wrong that a 6th-or-lower teammate
+  is neutral (-1.1, a lineup effect). Not expected: the top-rebounder effect, and a full
+  absence being worth more than twice the within-game change.
+- **Limits:** scoring option is defined on the whole season. The pair must have history,
+  so new teammates and early-season games are left out. "Out" is read from who played,
+  as in the stat model's availability group, so it includes coach's decisions. In
+  2018-19 and 2019-20 about 1.5% of stints do not show five a side.
+- **Decision:** include. Features for the stat model, all from earlier games only: for
+  each rotation teammate out tonight, the pair's per-36 change apart (points, shots,
+  assists, rebounds), shrunk toward the average for that teammate's scoring option when
+  the pair has little time apart; summed over the teammates out; plus the scoring option
+  and rebounding rank of each teammate out, computed from earlier games.

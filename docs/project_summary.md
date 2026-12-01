@@ -110,6 +110,7 @@ The same tables, except `plays`, are loaded in Databricks under
 | `08_line_vs_team_total.py` | B6: the line against the team's expected scoring |
 | `09_part_b_remaining.py` | B1, B2, B4, B5, B7 |
 | `10_book_vs_market.py` | A9: one sportsbook's line against the others' |
+| `11_teammate_on_off.py` | D5: a player's output with a given teammate off the floor |
 | `charts.py` | Shared chart styling |
 
 Each script writes Plotly HTML to `eda/figures/` (not in git; rerun the script to
