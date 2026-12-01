@@ -113,6 +113,13 @@ The same tables, except `plays`, are loaded in Databricks under
 | `11_teammate_on_off.py` | D5: a player's output with a given teammate off the floor |
 | `12_foul_trouble.py` | D4: early foul trouble |
 | `13_garbage_time.py` | D3: garbage time |
+| `14_rebound_chances.py` | D9: rebound chances |
+| `15_shot_creation.py` | D1: self-created against assisted scoring |
+| `16_shot_mix.py` | D2: shot mix by zone |
+| `17_lineup_stability.py` | D6: starting lineup stability |
+| `18_pace.py` | D7: pace by game and by lineup |
+| `19_scoring_by_quarter.py` | D8: scoring by quarter and the game so far |
+| `gameplay.py` | Shared loaders for the Part D scripts (nine-season tables) |
 | `charts.py` | Shared chart styling |
 
 Each script writes Plotly HTML to `eda/figures/` (not in git; rerun the script to

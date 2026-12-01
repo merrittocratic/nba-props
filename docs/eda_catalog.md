@@ -934,15 +934,15 @@ the stat model, which takes no prop line. The stat model's first 71 play-by-play
 
 | ID | Question | Expected | Status |
 |---|---|---|---|
-| D1 | Do players who create their own shots score more steadily than players who rely on assists? | Assisted scorers vary more game to game and drop more when a playmaker is out | planned |
-| D2 | Does shot mix by zone predict next-game points beyond the scoring average? | Small effect; rim-heavy players steadier, three-heavy players swing more | planned |
+| D1 | Do players who create their own shots score more steadily than players who rely on assists? | Assisted scorers vary more game to game and drop more when a playmaker is out | **done 2026-11-30, see D1 below** |
+| D2 | Does shot mix by zone predict next-game points beyond the scoring average? | Small effect; rim-heavy players steadier, three-heavy players swing more | **done 2026-11-30, see D2 below** |
 | D3 | How much output comes in garbage time (margin of 20 or more in the fourth quarter)? | Bench players gain, starters lose | **done 2026-11-30, see D3 below** |
 | D4 | Does early foul trouble cut minutes and output, and is it predictable by player? | Clear cut in minutes that night; a modest player tendency that carries over | **done 2026-11-30, see D4 below** |
 | D5 | How do a player's rates change with a given teammate off the floor? | Largest effect in the list; the second option gains most | **done 2026-11-30, see D5 below** |
-| D6 | Does a stable starting lineup make minutes more predictable? | Yes for minutes; little for per-minute rates | planned |
-| D7 | Does a lineup's pace differ from the team's average enough to matter? | Small but real for rebounds and assists | planned |
-| D8 | Does scoring by quarter show a pattern (fast starters, closers)? | Weak for full-game stats; more use for in-game models | planned |
-| D9 | Do rebound chances (missed shots while on the floor) predict rebounds better than rebounds? | Yes, modestly | planned |
+| D6 | Does a stable starting lineup make minutes more predictable? | Yes for minutes; little for per-minute rates | **done 2026-11-30, see D6 below** |
+| D7 | Does a lineup's pace differ from the team's average enough to matter? | Small but real for rebounds and assists | **done 2026-11-30, see D7 below** |
+| D8 | Does scoring by quarter show a pattern (fast starters, closers)? | Weak for full-game stats; more use for in-game models | **done 2026-11-30, see D8 below** |
+| D9 | Do rebound chances (missed shots while on the floor) predict rebounds better than rebounds? | Yes, modestly | **done 2026-11-30, see D9 below** |
 | D10 | Do potential assists (passes to shots, made or missed) predict assists better than assists? | Cannot be measured: ESPN names the passer on made shots only | gap, no data |
 
 ### D5. A player's output with a given teammate off the floor
@@ -1127,3 +1127,200 @@ the stat model, which takes no prop line. The stat model's first 71 play-by-play
   almost as well as other production. The strength gap is a weak predictor on its own;
   the closing spread (in the game market group, from May 2023) should do better and is
   worth testing in D3's place when the entry is revisited.
+
+### D9. Rebound chances
+- **Question:** is a player's share of the rebounds available while he is on the floor a
+  better predictor than his rebound count, and do games with more chances give him more
+  rebounds?
+- **Script:** `eda/14_rebound_chances.py`. Nine seasons.
+- **Definitions:**
+  - *Chance:* any rebound by either team while the player is on the floor (team rebounds
+    included). *Rebound share:* his rebounds divided by his chances.
+  - *Expected chances:* the average of the two teams' chances per 48 minutes over their
+    previous 20 games, scaled to 36 minutes.
+  - Three predictions of tonight's rebounds per 36, from his previous 10 games: his rate;
+    his share x league-average chances; his share x tonight's expected chances. Scored on
+    player-games of 10+ minutes, weighted by minutes.
+- **Expected (written before running):** share only is level with rate; share x chances
+  tonight is 1-2% better. Share is slightly steadier block to block (0.80 against 0.78).
+  The top fifth of expected chances gives about 5% more rebounds per 36 than usual, the
+  bottom fifth 4% fewer.
+- **Figure:** `d9_rebounds_by_expected_chances.html`
+- **Observed (2026-11-30, 181,936 player-games):**
+  - Average miss of rebounds per 36: rate 2.498, share only 2.495 (0.1% better), share x
+    chances tonight 2.492 (0.2% better).
+  - One 10-game block to the next: rebounds per 36 correlate 0.882, rebound share 0.889.
+  - Expected chances per 36 run from 70-76 in the lowest fifth to 80-86 in the highest.
+    Rebounds per 36 against usual: -0.5%, -0.5%, +0.2%, -0.2%, +0.1%.
+- **Against the expectation:** right that share is level with rate. Wrong that tonight's
+  chances help (0.2%, not 1-2%) and that high-chance games lift rebounds by 5%: games do
+  not differ enough in chances, and a player's rate already carries his share.
+- **Decision:** exclude as a new feature idea. The stat model's on-floor group already
+  holds rebound share; nothing more to add here.
+
+### D1. Self-created against assisted scoring
+- **Question:** do players who rely on assists score less steadily, and do they lose more
+  when the team's top playmaker is out?
+- **Script:** `eda/15_shot_creation.py`. Nine seasons.
+- **Definitions:**
+  - *Assisted share:* the share of a player's made field goals that were assisted, over
+    his previous 20 games (30+ makes). Thirds: 6-56%, 56-73%, 73-100%.
+  - *Regular:* previous 10 games average 20+ minutes. *Usual:* his 10-game points
+    average. *Miss:* the absolute difference between tonight's points and his usual.
+  - *Top playmaker:* the rotation player with the most assists per game over the team's
+    previous 20 games; out as defined in D5.
+- **Expected (written before running):** at the same scoring level the mostly-assisted
+  third misses by 3-6% more than the mostly-self-created third. With the top playmaker
+  out, self-creators gain about 1.5 points per 36 and mostly-assisted players about 0.3,
+  whose field goal percentage drops 1-2 points.
+- **Figures:** `d1_steadiness_by_assisted_share.html`, `d1_playmaker_out.html`
+- **Observed (2026-11-30, 132,105 regulars' games):**
+  - Average miss by usual points (self-created third, middle, assisted third): 5 to 10
+    points 4.51, 4.32, 4.30; 10 to 15: 5.36, 5.15, 5.09; 15 to 20: 6.01, 5.78, 5.71; 20
+    or more: 6.81, 6.49, 6.23. The mostly-assisted third is 4.5% to 8.5% steadier.
+  - With the top playmaker out, points per 36 against usual: +1.15, +1.18, +0.77 from the
+    self-created third to the assisted third; shots per 36 +1.04, +1.03, +0.77. Field
+    goal percentage falls about 0.8 points in every third.
+- **Against the expectation:** wrong on steadiness, and in the opposite direction:
+  self-creators are the less steady scorers. Right in direction on the playmaker being
+  out, but the gap is 0.4 points per 36, not 1.2, and accuracy falls equally for all.
+- **Limits:** within "20 or more" the self-created third also scores more, which widens
+  its miss; the bands only partly hold scoring level fixed.
+- **Decision:** include. Assisted share of makes (previous 20 games) as a feature for the
+  width of the range, and with the top playmaker out as a companion to the D5 pair
+  features.
+
+### D2. Shot mix by zone
+- **Question:** does where a player shoots from tell us anything beyond his scoring
+  average, about either the level or the steadiness of his points?
+- **Script:** `eda/16_shot_mix.py`. Nine seasons; every shot has a location.
+- **Definitions:**
+  - *Zones:* rim (within 4 feet), short (4 to 14 feet), mid-range (a two from 14 feet or
+    more), corner three, above-the-break three.
+  - *Shot mix:* the share of his shots from each zone over his previous 20 games (100+
+    shots). *Regular*, *usual* and *miss* as in D1.
+  - *Shot quality:* the points per shot his mix would give at the previous season's
+    league accuracy from each zone.
+- **Expected (written before running):** no shift in the average (within 0.2 points). At
+  the same scoring level the most three-heavy third misses by 3-6% more and the most
+  rim-heavy third by about 3% less. For tonight's points per shot, shot quality carries a
+  weight of 0.4-0.6 next to 0.2-0.4 for his own earlier points per shot.
+- **Figure:** `d2_steadiness_by_three_share.html`
+- **Observed (2026-11-30, 125,584 regulars' games; 1.96 million shots):**
+  - League by zone: rim 28% of shots, 66% made, 1.32 points per shot; short 22%, 43%,
+    0.86; mid-range 10%, 41%, 0.83; corner three 12%, 38%, 1.15; above-the-break three
+    28%, 35%, 1.05.
+  - No shift in the average: tonight minus usual is -0.22 to -0.28 in every third of
+    three share and of rim share.
+  - Three share (thirds 0-33%, 33-49%, 49-96%): the most three-heavy third misses by
+    5.0%, 6.7%, 8.0% and 8.9% more than the least, from the lowest scoring band to the
+    highest.
+  - Rim share (thirds 0-20%, 20-31%, 31-100%): the most rim-heavy third misses by 5.1% to
+    8.0% less.
+  - Points per shot tonight: weight 0.42 on his own earlier points per shot and 0.35 on
+    shot quality (0.48 on his own alone). Players differ about half as much in shot
+    quality (sd 0.054) as in points per shot (sd 0.115).
+- **Against the expectation:** right that the average does not move. The steadiness
+  effects are larger than guessed (5-9%, not 3-6%). Shot quality matters but carries
+  less weight than his own record, not more.
+- **Decision:** include. The zone shares are already in the stat model's shots group;
+  their use is for the width of the range, which the current range shapes do not take
+  from features. Add shot quality as a feature.
+
+### D6. Starting lineup stability
+- **Question:** are minutes easier to predict on a team with a settled starting five?
+- **Script:** `eda/17_lineup_stability.py`. Nine seasons; starters from the box score.
+- **Definitions:**
+  - *Starting lineups:* the number of different starting fives the team used in its
+    previous 10 games.
+  - *Rotation player:* previous 10 games average 15+ minutes.
+  - *Miss:* the absolute difference between tonight's minutes and his 10-game average;
+    for points per 36, against his previous 20 games on nights of 10+ minutes.
+  - *Starting role:* how many of his previous 10 games he started.
+- **Expected (written before running):** minutes miss about 4.0 with 1-2 lineups rising
+  to 5.5 with 7 or more; points-per-36 miss the same within 3%. Started all 10: about
+  4.2; part-time starters 6.0; bench 4.8.
+- **Figure:** `d6_miss_by_lineup_stability.html`
+- **Observed (2026-11-30, 165,860 rotation players' games):**
+  - Teams rarely stay settled: 17% of team-games follow 10 games with 1 or 2 starting
+    lineups, 39% with 3 or 4, 30% with 5 or 6, 14% with 7 or more. The same five start
+    consecutive games 53% of the time.
+  - Minutes miss by starting lineups: 4.63, 4.91, 5.23, 5.52. Points-per-36 miss: 5.74,
+    5.84, 5.90, 5.91 (3% apart).
+  - By the player's own role: started all 10, 4.33; started 1 to 9, 5.90; started none,
+    5.13. Lineup churn barely touches full-time starters (4.31 to 4.44) and hits the
+    bench hardest (4.73 to 5.70).
+  - If tonight's five is the same as last game the miss is 4.84, otherwise 5.29.
+- **Against the expectation:** right throughout; the settled-team figure is 4.6, not 4.0.
+- **Limits:** lineup churn is mostly injuries, which the availability group also sees.
+- **Decision:** include. Number of starting lineups in the team's previous 10 games, the
+  player's starts in his previous 10, and whether tonight's five matches the last game's
+  (a late feature, like availability). Mainly for minutes and its range.
+
+### D7. Pace, by game and by lineup
+- **Question:** does a faster game lift per-minute output, and does a player's own
+  lineups' pace matter beyond his team's?
+- **Script:** `eda/18_pace.py`. Nine seasons.
+- **Definitions:**
+  - *Possessions:* shots + turnovers + 0.44 x free throws - offensive rebounds; pace is
+    the two teams' average per 48 minutes (95.5 on this count, a little under official
+    figures).
+  - *Expected pace:* the average of the two teams' pace over their previous 20 games.
+    *Pace against usual:* expected pace divided by the player's own team's pace, minus 1.
+  - *On-floor pace:* pace in the player's stints over his previous 20 games minus his
+    team's over the same games (300+ minutes).
+- **Expected (written before running):** fastest fifth about +3% in points, rebounds and
+  assists per 36, slowest fifth -3%; 1% of pace worth about 0.8% in points per 36.
+  On-floor pace differs from the team's by 1.0-1.5 possessions (sd) and carries over
+  block to block at 0.3-0.4.
+- **Figure:** `d7_output_by_expected_pace.html`
+- **Observed (2026-11-30, 181,948 player-games):**
+  - Per-36 output against usual, slowest fifth of pace against usual (-6.0% to -1.4%) to
+    fastest (+1.4% to +6.9%): points -2.5%, -0.6%, +0.5%, +1.4%, +2.8%; rebounds -2.2% to
+    +2.5%; assists -1.9% to +3.4%.
+  - 1% more expected pace is worth 1.2% in points per 36, 1.0% in rebounds, 1.2% in
+    assists.
+  - On-floor pace against the team's: sd 1.0 possessions per 48; block-to-block
+    correlation 0.26.
+- **Against the expectation:** right on the size of the game effect and on on-floor
+  pace. The pace effect is stronger than one for one (1.2, not 0.8); fast opponents are
+  probably also weaker defences, which this does not separate.
+- **Decision:** include expected pace against the team's usual as an explicit feature
+  (the team and opponent groups hold pace separately; the model has to find the ratio).
+  Exclude the player's own on-floor pace: small and not persistent.
+
+### D8. Scoring by quarter and the game so far
+- **Question:** do players have a lasting pattern of scoring early or late, does it
+  matter for the full game, and how fast does the game so far settle the final total?
+- **Script:** `eda/19_scoring_by_quarter.py`. Nine seasons.
+- **Definitions:**
+  - *Quarter share:* the share of a player's points scored in a quarter over his previous
+    20 games (150+ points). *Regular* and *usual* as in D1.
+  - *In-game model:* a straight-line fit of points in the rest of the game on his usual,
+    his points so far and his minutes so far. Fitted on seasons through 2023-24, scored
+    on 2024-25 onward.
+- **Expected (written before running):** block-to-block correlation about 0.4 for
+  first-quarter share and 0.3 for fourth-quarter share; neither shifts tonight's points
+  by more than 0.2. In-game miss 4.7 before the game, 4.2 after one quarter, 3.3 at
+  half-time, 2.0 after three. Each point so far adds 0.15-0.3 to the rest of the game.
+- **Figure:** `d8_in_game_miss.html`
+- **Observed (2026-11-30, 116,808 regulars' games for the shares; in-game model fitted on
+  97,610 games and scored on 37,129):**
+  - Scoring is even by quarter: 25.2%, 25.1%, 25.1%, 24.1% of all points.
+  - First-quarter share: the middle 80% of regulars sit between 19% and 34%;
+    block-to-block correlation 0.37. Fourth-quarter share: 14% to 30%; correlation 0.39.
+  - Tonight minus usual by fifth of first-quarter share: -0.42 (lowest) to -0.11
+    (highest); by fourth-quarter share: -0.04 (lowest) to -0.50 (highest). A spread of
+    0.3 to 0.5 points.
+  - Average miss of final points: 5.41 before the game, 4.60 after one quarter, 3.68 at
+    half-time, 2.63 after three quarters.
+  - Each point already scored adds 0.10 to the rest of the game after one quarter, 0.09
+    at half-time and 0.05 after three. Each minute already played adds 0.11 and 0.15
+    points at the first two checkpoints.
+- **Against the expectation:** right on the persistence. Wrong on the size of the shift
+  (up to 0.5 points, not 0.2): high fourth-quarter scorers run below their usual. The
+  in-game misses are higher than guessed at every checkpoint, and a point already scored
+  says less about the rest of the game than guessed (0.05-0.10, not 0.15-0.3).
+- **Decision:** include first-quarter and fourth-quarter share as low-priority features
+  for the pregame model. The in-game result is the baseline any sequence model on live
+  action has to beat: 4.60, 3.68 and 2.63 at the three checkpoints.
