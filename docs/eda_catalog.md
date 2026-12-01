@@ -936,8 +936,8 @@ the stat model, which takes no prop line. The stat model's first 71 play-by-play
 |---|---|---|---|
 | D1 | Do players who create their own shots score more steadily than players who rely on assists? | Assisted scorers vary more game to game and drop more when a playmaker is out | planned |
 | D2 | Does shot mix by zone predict next-game points beyond the scoring average? | Small effect; rim-heavy players steadier, three-heavy players swing more | planned |
-| D3 | How much output comes in garbage time (margin of 20 or more in the fourth quarter)? | Bench players gain, starters lose | planned |
-| D4 | Does early foul trouble cut minutes and output, and is it predictable by player? | Clear cut in minutes that night; a modest player tendency that carries over | planned |
+| D3 | How much output comes in garbage time (margin of 20 or more in the fourth quarter)? | Bench players gain, starters lose | **done 2026-11-30, see D3 below** |
+| D4 | Does early foul trouble cut minutes and output, and is it predictable by player? | Clear cut in minutes that night; a modest player tendency that carries over | **done 2026-11-30, see D4 below** |
 | D5 | How do a player's rates change with a given teammate off the floor? | Largest effect in the list; the second option gains most | **done 2026-11-30, see D5 below** |
 | D6 | Does a stable starting lineup make minutes more predictable? | Yes for minutes; little for per-minute rates | planned |
 | D7 | Does a lineup's pace differ from the team's average enough to matter? | Small but real for rebounds and assists | planned |
@@ -1023,3 +1023,107 @@ the stat model, which takes no prop line. The stat model's first 71 play-by-play
   assists, rebounds), shrunk toward the average for that teammate's scoring option when
   the pair has little time apart; summed over the teammates out; plus the scoring option
   and rebounding rank of each teammate out, computed from earlier games.
+
+### D4. Early foul trouble
+- **Question:** how often do regulars get into early foul trouble, what does it cost them
+  that night, and can it be seen coming from the player's foul rate or the opponent?
+- **Script:** `eda/12_foul_trouble.py`. Nine seasons, regular season and postseason.
+  Personal fouls by period come from the plays table (technicals left out); they match
+  the box score's foul count exactly in 99.7% of player-games.
+- **Definitions:**
+  - *Regular:* a player whose previous 10 games average 24+ minutes.
+  - *Foul trouble:* 2 or more personal fouls in the first quarter, or 3 or more by
+    half-time.
+  - *Against his usual:* tonight's figure minus his average over his previous 10 games.
+  - *Earlier foul rate:* personal fouls per 36 minutes over his previous 20 games.
+  - *Opponent draws:* the opponent's free throw attempts per game over its previous 20.
+- **Expected (written before running):** foul trouble in 8-12% of regulars' games. That
+  night 3-4 fewer minutes than usual and 1.5-2.5 fewer points; points per 36 unchanged.
+  The highest fifth by earlier foul rate gets into foul trouble 2-3 times as often as the
+  lowest. A high foul rate does not lower minutes against his usual but widens their
+  spread by 10-15%. Opponents that draw more free throws raise the rate 1.2 times.
+- **Figures:** `d4_cost_of_first_half_fouls.html`, `d4_foul_trouble_predictable.html`
+- **Observed (2026-11-30, 104,884 regulars' games):**
+  - Foul trouble in 11.4% of games (2+ in the first quarter 7.4%, 3+ by half-time 6.7%).
+  - That night: 2.0 fewer minutes than usual and 0.9 fewer points, against 0.3 and 0.2
+    fewer without foul trouble. Points per 36 are the same either way.
+  - The cost starts at the third foul. Minutes against his usual by fouls at half-time:
+    1 foul -0.1, 2 fouls -0.1, 3 fouls -2.6, 4 or more -5.3 (210 games). Zero fouls shows
+    -0.9, which is cause running the other way: a player who left early had no time to
+    foul.
+  - By earlier foul rate, lowest fifth to highest (0.3-2.1 up to 3.4-6.5 fouls per 36):
+    foul trouble in 6.0%, 8.7%, 10.8%, 13.1%, 18.2% of games; fouled out in 0.4% up to
+    3.5%. Minutes against his usual are the same in every fifth (-0.4 to -0.6). The
+    spread of minutes is 6% wider in the highest fifth (6.4 against 6.0).
+  - By what the opponent draws, lowest fifth to highest (14-20 up to 25-31 free throws
+    per game): foul trouble in 10.2% up to 13.2% of games.
+  - Foul trouble explains little of the night-to-night miss in minutes: the 10-game
+    average misses by 4.9 minutes with foul trouble and 4.7 without.
+- **Against the expectation:** right on how often, on the per-36 rate, on predictability
+  (3 times) and on the opponent (1.3 times). Too high on the cost (2.0 minutes, not 3-4;
+  0.9 points, not 1.5-2.5) and on the spread (6% wider, not 10-15%).
+- **Limits:** big men foul more and play different minutes; position is not controlled.
+- **Decision:** include, low priority. For the stat model: the player's earlier
+  foul-trouble rate and fouls per 36 (previous 20 games), and the opponent's free throws
+  drawn. They should help the range of minutes more than its middle. Foul count is a
+  first-order input for in-game models: three fouls by half-time costs 2.6 minutes.
+
+### D3. Garbage time
+- **Question:** how much of the game is garbage time, who plays it, what does it do to
+  minutes, can it be seen coming, and do numbers put up in it say less about the next
+  game?
+- **Script:** `eda/13_garbage_time.py`. Nine seasons, regular season and postseason.
+- **Definitions:**
+  - *Garbage time:* fourth-quarter game time while the margin is 20 or more points.
+  - *Minutes rank:* a player's rank on his team that season by minutes per game (20+
+    games): top 5, 6th to 9th, 10th or lower. It uses the whole season, so it describes.
+  - *Against his usual:* tonight's minutes minus his average over his previous 10 games.
+  - *Strength gap:* the absolute difference between the two teams' average point margin
+    over their previous 20 games.
+- **Expected (written before running):** garbage time is 3-4% of all minutes; 15-20% of
+  games have 3+ minutes of it. The top 5 get about 1% of their points in it, players
+  ranked 10th or lower 15-25%. With 6+ garbage minutes the top 5 play 3-5 fewer minutes
+  than usual. The top fifth of strength gap has garbage time about three times as often
+  as the bottom fifth. Garbage-time points carry a weight of about 0.3 against 0.9 for
+  other points when predicting the next game.
+- **Figures:** `d3_share_in_garbage_time.html`, `d3_minutes_in_blowouts.html`,
+  `d3_garbage_time_by_strength_gap.html`
+- **Observed (2026-11-30, 10,430 games):**
+  - Garbage time is 4.9% of game time. 35% of games have some, 25% have 3+ minutes, 19%
+    have 6+ minutes. It is all or nothing: 1,360 games have 9-12 minutes, more than the
+    1,146 games with 3-9.
+  - Share of each group's totals that comes in garbage time:
+
+    | Minutes rank | Minutes | Points | Rebounds | Assists |
+    |---|---|---|---|---|
+    | Top 5 | 2.0% | 2.0% | 1.9% | 2.0% |
+    | 6th to 9th | 4.3% | 4.7% | 4.2% | 5.1% |
+    | 10th or lower | 10.8% | 12.5% | 10.9% | 13.1% |
+
+  - Minutes against his usual, by garbage minutes in the game:
+
+    | Minutes rank | None | Up to 3 | 3 to 6 | 6 to 9 | 9 to 12 |
+    |---|---|---|---|---|---|
+    | Top 5 | +1.5 | -0.3 | -1.5 | -2.5 | -4.5 |
+    | 6th to 9th | +0.5 | -0.2 | -0.4 | -0.6 | -1.0 |
+    | 10th or lower | -0.1 | -0.8 | -0.9 | -0.2 | +1.0 |
+
+    A top-5 player's 10-game average understates his minutes in a close game by 1.5.
+  - By strength gap, lowest fifth to highest (0-2 up to 10.6-27.6 points per game): 3+
+    garbage minutes in 23%, 21%, 22%, 26%, 32% of games.
+  - Weight on each 10-game average when predicting next-game points (outside garbage
+    time, in garbage time): top 5 0.86 and 0.95; 6th to 9th 0.71 and 0.64; 10th or lower
+    0.66 and 0.50. Rebounds and assists look the same. For minutes the garbage-time
+    weight drops to 0.41 for players ranked 10th or lower (0.71 outside).
+- **Against the expectation:** right that blowouts cost the top 5 three to five minutes
+  (at 9+ garbage minutes; 2.5 at 6-9). Wrong on almost everything else: there is more
+  garbage time than guessed (4.9%, a quarter of games); bench players get 12.5% of their
+  points in it, not 15-25%; the strength gap barely predicts it (1.4 times, not 3); and
+  garbage-time numbers are nearly as informative as the rest (0.50-0.95, not 0.3).
+- **Decision:** include the minutes side, exclude the discount. For the stat model: each
+  player's 10-game average of minutes outside garbage time, his garbage-time minutes per
+  game, and the share of his team's recent games with 3+ garbage minutes. Do not
+  down-weight garbage-time points, rebounds or assists: they predict the next game
+  almost as well as other production. The strength gap is a weak predictor on its own;
+  the closing spread (in the game market group, from May 2023) should do better and is
+  worth testing in D3's place when the entry is revisited.
