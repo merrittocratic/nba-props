@@ -9,17 +9,20 @@ The targets are what the player did: minutes, pts, reb, ast, fg3m. Nothing here 
 player-prop line. Preseason and exhibition games are left out altogether, both as rows
 and as history.
 
-Every feature is built from games BEFORE the one in the row ("prior" below), with two
+Every feature is built from games BEFORE the one in the row ("prior" below), with three
 groups that are known shortly before tip-off and are kept apart so a model can be run
 with or without them:
 
     availability   who is out tonight and whether the player starts. Announced on the
                    inactive list and with the starting lineups; read here from
                    tonight's box score.
+    teammates out  what the player has done before without the teammates who are out
+                   tonight (nbaprops.pairs). Same source for who is out.
     game market    the closing game total and point spread (not a player prop).
 
 Feature groups: form, rates, role, shots, on floor, team, opponent, availability,
-context, game market. Windows are counted in the player's (or team's) own games played.
+teammates out, context, game market. Windows are counted in the player's (or team's) own
+games played.
 """
 
 from __future__ import annotations
@@ -29,6 +32,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+from nbaprops import pairs
 
 TARGETS = ["minutes", "pts", "reb", "ast", "fg3m"]
 BOX = ["minutes", "pts", "reb", "ast", "fg3m", "fg3a", "fgm", "fga", "ftm", "fta", "oreb", "dreb",
@@ -435,14 +440,15 @@ def team_table(tg: pd.DataFrame, doc: Dictionary | None) -> pd.DataFrame:
     return pd.concat([tg[["espn_game_id", "team"]], pd.DataFrame(out, index=tg.index)], axis=1)
 
 
-def availability(p: pd.DataFrame, tg: pd.DataFrame) -> pd.DataFrame:
-    """Per team-game: rotation players who are out tonight, and who is back.
+def expected_rotation(p: pd.DataFrame) -> pd.DataFrame:
+    """Per team-game: the rotation players expected tonight, and whether each plays.
 
     A teammate is expected tonight if he played in one of the team's previous 5 games and
-    averaged 10+ minutes over his last 10. Read from tonight's box score, so this is
-    information from the inactive list, not from earlier games.
+    averaged 10+ minutes over his last 10. `playing` is read from tonight's box score, so
+    it is information from the inactive list, not from earlier games. The stat columns are
+    his averages over his last 10 games; `gap` is how many team games ago he last played.
     """
-    stats = ["minutes", "pts", "fga", "reb", "ast", "fg3a"]
+    stats = ["minutes", "pts", "fga", "fta", "reb", "ast", "fg3a"]
     recent = (
         p.groupby("espn_player_id", sort=False)[stats]
         .rolling(10, min_periods=1)
@@ -451,6 +457,7 @@ def availability(p: pd.DataFrame, tg: pd.DataFrame) -> pd.DataFrame:
         .reindex(p.index)
     )
     app = p[["team", "team_game_no", "espn_player_id"]].join(recent)
+    app["attempts"] = app.fga + 0.44 * app.fta
     app["starts"] = (
         p.assign(s=p.starter.astype(float))
         .groupby("espn_player_id", sort=False)
@@ -466,7 +473,11 @@ def availability(p: pd.DataFrame, tg: pd.DataFrame) -> pd.DataFrame:
     tonight = p[["team", "team_game_no", "espn_player_id"]].assign(playing=True)
     cands = cands.merge(tonight, on=["team", "team_game_no", "espn_player_id"], how="left")
     cands["playing"] = cands.playing.fillna(False).astype(bool)
-    rotation = cands[cands.minutes >= ROTATION_MINUTES]
+    return cands[cands.minutes >= ROTATION_MINUTES].reset_index(drop=True)
+
+
+def availability(rotation: pd.DataFrame, tg: pd.DataFrame) -> pd.DataFrame:
+    """Per team-game: rotation players who are out tonight, and who is back."""
     out = rotation[~rotation.playing]
     back = rotation[rotation.playing & (rotation.gap >= 2)]
     keys = ["team", "team_game_no"]
@@ -559,7 +570,8 @@ def build(tidy: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
         doc.add(f, f"opp_{c}", opp[c].to_numpy(), "opponent",
                 f"Tonight's opponent: {meaning[c]}")  # fmt: skip
 
-    avail = availability(p, tg)
+    rotation = expected_rotation(p)
+    avail = availability(rotation, tg)
     mine = p[["espn_game_id", "team"]].merge(avail, on=["espn_game_id", "team"], how="left")
     theirs = p[["espn_game_id", "opponent"]].merge(
         avail.rename(columns={"team": "opponent"}), on=["espn_game_id", "opponent"], how="left"
@@ -571,6 +583,10 @@ def build(tidy: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
                 f"Tonight's opponent: {AVAILABILITY_WORDS[c]}")  # fmt: skip
     doc.add(f, "starting", p.starter.astype(float), "availability",
             "He is in tonight's starting lineup (1 or 0)")  # fmt: skip
+
+    attempts = f["fga_avg10"] + 0.44 * f["fta_avg10"]
+    for name, (values, meaning) in pairs.features(p, rotation, plays, stints, attempts).items():
+        doc.add(f, name, values, pairs.GROUP, meaning)
 
     ctx = p[["espn_game_id", "team", "opponent"]].merge(
         tg[["espn_game_id", "team", "team_rest_days"]], on=["espn_game_id", "team"], how="left"
@@ -621,8 +637,8 @@ def write_dictionary(dictionary: pd.DataFrame, path: Path) -> None:
         "",
         "Generated by `python -m nbaprops.wide`; do not edit by hand. One line per feature in",
         '`features_wide.parquet`. "Previous N games" always means games before the one being',
-        "predicted. The availability and game market groups are known shortly before tip-off;",
-        "every other group uses earlier games only.",
+        "predicted. The availability, teammates out and game market groups are known shortly",
+        "before tip-off; every other group uses earlier games only.",
         "",
         f"{len(dictionary)} features in {dictionary.group.nunique()} groups.",
     ]

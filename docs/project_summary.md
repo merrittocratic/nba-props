@@ -19,7 +19,7 @@ The early modelling answered a different question: can anything beat the closing
 price? That put the line inside the models. It was second-step work done first.
 
 - **The stat model** (`nbaprops.wide` and `nbaprops.statmodel`, built 2026-11-29) is the
-  model that matches the objective: 707 features, no prop line, four model families
+  model that matches the objective: 765 features (707 when the scores below were run), no prop line, four model families
   compared. Against the closing line on test player-games that had one:
 
   | Average miss, test seasons | Points | Rebounds | Assists | Threes | Pts+Reb | Pts+Reb+Ast |
@@ -39,9 +39,9 @@ price? That put the line inside the models. It was second-step work done first.
 - **Second-step results so far:** at the main line the closing price beats every model
   that uses it. One lead is open at ladder rungs (+8.9%, se 2.2%, almost all at Bovada);
   a simple no-model version of it (A9) does not pay.
-- **What the stat model has not tried yet:** EDA on the play-by-play data and the
-  features that would come from it, tracking data (Part C), pruning the 707 features one
-  at a time, and neural or sequence models.
+- **What the stat model has not tried yet:** features from the play-by-play EDA other
+  than the teammate on/off ones, tracking data (Part C), pruning the 765 features one
+  at a time, hyperparameter tuning, and neural or sequence models.
 
 ## How the scripts fit together
 
@@ -119,6 +119,8 @@ The same tables, except `plays`, are loaded in Databricks under
 | `17_lineup_stability.py` | D6: starting lineup stability |
 | `18_pace.py` | D7: pace by game and by lineup |
 | `19_scoring_by_quarter.py` | D8: scoring by quarter and the game so far |
+| `20_feature_importance.py` | Charts of the permutation importances written by `nbaprops.importance` |
+| `21_half_life.py` | B11: how fast form fades, the best half-life by stat and tier of player |
 | `gameplay.py` | Shared loaders for the Part D scripts (nine-season tables) |
 | `charts.py` | Shared chart styling |
 
@@ -130,7 +132,9 @@ regenerate) and prints the numbers quoted in the catalog.
 | Module | What it does |
 |---|---|
 | `features` | Builds `features_close.parquet`: one row per player, game and market at the close, 22 model inputs, 316,066 rows |
-| `wide` | Builds `features_wide.parquet` for the stat model: one row per player-game played, 707 inputs, 222,030 rows over nine seasons, and `docs/feature_dictionary.md` |
+| `wide` | Builds `features_wide.parquet` for the stat model: one row per player-game played, 765 inputs, 222,030 rows over nine seasons, and `docs/feature_dictionary.md` |
+| `pairs` | The teammates out features for `wide`: what a player has done without the teammates who are out tonight |
+| `importance` | Permutation importance of every feature on the validation season |
 | `statmodel` | The main model: predicts minutes, points, rebounds, assists and threes with no prop line; four model families side by side |
 | `baseline` | Over/under at the main line: market price, recalibrated price, boosted trees |
 | `negbin` | Full distribution of the stat (negative binomial), all six markets, plus the ladder test |

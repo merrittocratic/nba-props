@@ -394,7 +394,7 @@ uv run python -m nbaprops.plays --data-dir data/mini --data-dir data --out-dir d
 tables are links to `data/tidy_mini/`. Game total and spread are blank before May 2023.
 
 `nbaprops.wide` writes `features_wide.parquet`: 222,030 player-games (every regular-season
-and postseason game played since October 2018) and 707 features in 10 groups. Every feature
+and postseason game played since October 2018) and 765 features in 11 groups. Every feature
 is listed with its meaning in [docs/feature_dictionary.md](docs/feature_dictionary.md),
 which the build regenerates.
 
@@ -408,12 +408,21 @@ which the build regenerates.
 | team | 148 | His team's scoring, pace, ratings and shot mix |
 | opponent | 148 | The same for tonight's opponent, including what it allows |
 | availability | 17 | Rotation players out tonight and whether he starts |
+| teammates out | 58 | What he has done before without the teammates who are out tonight: on/off changes and whole games they missed (`nbaprops.pairs`), and his place in the scoring order tonight |
 | context | 7 | Home, postseason, rest for both teams |
 | game market | 6 | Closing game total and spread (not a player prop) |
 
-All groups use earlier games only, except availability and game market, which are known
-shortly before tip-off. Availability is read from tonight's box score. A test alters a
+All groups use earlier games only, except availability, teammates out and game market,
+which are known shortly before tip-off. Who is out is read from tonight's box score. A test alters a
 game and checks that its own features do not change.
+
+The scores below are from the 707-feature table, before the teammates out group was
+added. With it, on the 2024-25 validation season only (test seasons not rescored), the
+boosted model's minutes miss went from 4.37 to 4.34 and points from 4.42 to 4.41;
+leaving the new group out costs 0.8% on minutes and 0.2% on points.
+`python -m nbaprops.statmodel --validation-only` stops before the test seasons, and
+`python -m nbaprops.importance` writes permutation importances for every feature
+(charts: `eda/20_feature_importance.py`).
 
 `nbaprops.statmodel` trains four model families side by side, split by time: train on
 2018-19 through 2023-24 (160,915 player-games), compare on 2024-25, then refit the best

@@ -857,6 +857,54 @@ number quoted in A1-A3 below changed.
   - Separate pace and efficiency inputs from box scores: **exclude for now**; the game
     total already summarises both.
 
+### B11. How fast form fades: the best half-life by stat and tier of player
+- **Question:** the recency-weighted average with a 5-game half-life is the model's most
+  important feature for every stat. Is 5 the right half-life, and does the right one
+  differ for stars, mid-level players, bench players and role players whose minutes have
+  just jumped? (Raised by Steve, 2026-12-01.)
+- **Script:** `eda/21_half_life.py`. Box scores only, nine seasons.
+- **Definitions:**
+  - *Recency-weighted average:* an average of all a player's earlier games in which a game
+    h games back counts half as much as the most recent one; h is the half-life. Half-lives
+    tried: 1, 2, 3, 5, 7, 10, 15, 20, 30, 50, and the plain career average.
+  - *Miss:* average absolute gap between that average and what he did tonight, on games
+    with 10+ earlier games.
+  - *Points per 36:* recency-weighted points over recency-weighted minutes; scored on
+    games of 10+ minutes, weighted by minutes.
+  - *Tiers, from the previous 20 games:* Star = 30+ minutes and 18+ points a game; Regular
+    = 24+ minutes, not a star; Mid-level = 14-24 minutes; Bench = under 14.
+  - *Elevated role player:* his previous 3 games average 6+ minutes above the 20 games
+    before those, from an earlier average under 24. A state, not a tier.
+- **Expected (written before running):** best half-life 3-5 games for minutes, 8-12 for
+  points, 10-15 for rebounds and assists, 15-25 for threes, 20+ for points per 36. Stars
+  longest (15+ for points), mid-level 5-8, elevated role players 2-3 for minutes. The
+  miss changes by under 1% across a doubling of half-life near the best. A short and a
+  long half-life fitted together beat the best single one by 0.5-1.5%.
+- **Figures:** `b11_half_life_by_stat.html`, `b11_half_life_by_tier.html`
+- **Observed (2026-12-02, 209,270 player-games):**
+  - Best half-life, all players (range within 1% of the best in brackets): minutes 2
+    (2-3), points 5 (3-10), rebounds 7 (5-15), assists 7 (5-20), threes 10 (5-30), points
+    per 36: 15 (7-50).
+  - By tier, minutes / points / rebounds / assists / threes: Star 7 / 15 / 20 / 10 / 20;
+    Regular 3 / 7 / 15 / 10 / 20; Mid-level 2 / 5 / 5 / 5 / 7; Bench 1 / 3 / 5 / 5 / 3;
+    Elevated role player 2 / 5 / 5 / 7 / 10. Points per 36 is 15-20 for every tier.
+  - Cost of a 5-game half-life for everyone, against each tier's own best. Minutes: Star
+    0.1%, Regular 1.0%, Mid-level 3.9%, Bench 4.6%, Elevated 7.6%. Every other stat:
+    1.5% or less in every tier.
+  - Two half-lives together (2 and 20), fitted through 2023-24 and scored after, against
+    the best single one: minutes +0.0%, points +0.2%, rebounds +0.3%, assists +0.1%,
+    threes -0.6% (worse).
+- **Against the expectation:** form fades faster than guessed for every stat (minutes 2,
+  not 3-5; points 5, not 8-12; threes 10, not 15-25). Right on the ordering of the stats,
+  on stars holding form longest and on points per 36 being slow and flat. Wrong on the
+  gain from two half-lives together: 0.3% at most. Minutes is the exception to the
+  flatness: only 2 and 3 are within 1% of the best.
+- **Decision:** include. Add recency-weighted averages at half-lives 2, 10 and 20 next to
+  the existing 5 for the box-score stats, and at 15 for the per-36 rates; add the tier
+  and the elevated flag so a model can choose between them. The case is strongest for
+  minutes at half-life 2 (the table has a 3-game average and the last game, but no
+  short recency-weighted one) and for long half-lives for stars.
+
 ## Part C: tracking and self-creation (NBA.com, not yet pulled)
 
 Source: NBA.com stats API via the `nba_api` package.
@@ -1023,6 +1071,17 @@ the stat model, which takes no prop line. The stat model's first 71 play-by-play
   assists, rebounds), shrunk toward the average for that teammate's scoring option when
   the pair has little time apart; summed over the teammates out; plus the scoring option
   and rebounding rank of each teammate out, computed from earlier games.
+
+- **In the model (2026-12-01):** built as the "teammates out" group, 58 features
+  (`nbaprops.pairs`): shrunk on/off changes and whole-game differences per teammate out,
+  summed and for the highest-scoring one, over all shared games and this season, plus the
+  player's place in the scoring order usually and tonight. Shrinkage is toward zero, not
+  toward the scoring-option average. Expected before the run: leaving the group out
+  worsens minutes by 0.5-1.5% and points by 0.3-0.8%. Observed on the 2024-25 validation
+  season (boosted model): minutes 0.79%, points 0.22%, rebounds 0.18%, assists 0.07%,
+  threes 0.03%. By permutation importance `option_rank_tonight` is 5th of 765 features
+  for minutes and 3rd for points; the pair-history features rank well below it, against
+  the expectation that "minutes without" would lead the group. Kept; nothing pruned.
 
 ### D4. Early foul trouble
 - **Question:** how often do regulars get into early foul trouble, what does it cost them

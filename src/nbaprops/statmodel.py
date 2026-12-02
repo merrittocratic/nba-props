@@ -86,7 +86,7 @@ BOOSTED = dict(
 )
 RIDGE_ALPHA = 300.0
 MIN_RATE_MINUTES = 4  # the per-36 rate is too noisy to learn from shorter appearances
-LATE_GROUPS = ["availability", "game market"]  # known shortly before tip-off
+LATE_GROUPS = ["availability", "teammates out", "game market"]  # known shortly before tip-off
 RANGE_SHAPES = ["negative binomial", "skew-normal", "similar predictions"]
 SIMILAR_WINDOW = 1500  # calibration rows used per prediction by "similar predictions"
 MIN_PROB = 1e-6
@@ -320,7 +320,7 @@ def line_yardstick(tidy: Path, test: pd.DataFrame, pred: dict) -> pd.DataFrame:
     return pd.DataFrame(rows).T
 
 
-def run(tidy: Path, skip_groups: bool, use_mlflow: bool) -> None:
+def run(tidy: Path, skip_groups: bool, use_mlflow: bool, validation_only: bool = False) -> None:
     df = pd.read_parquet(tidy / "features_wide.parquet")
     dictionary = pd.read_parquet(tidy / "features_wide_dictionary.parquet")
     cols = dictionary.name.tolist()
@@ -342,7 +342,7 @@ def run(tidy: Path, skip_groups: bool, use_mlflow: bool) -> None:
 
     late = {t: mae(valid[t], fit_predict("boosted", t, train, valid, early)) for t in TARGETS}
     with_late = families.loc["boosted", TARGETS]
-    print("\nValidation: boosted model without the two late groups (availability, game market)")
+    print("\nValidation: boosted model without the late groups (" + ", ".join(LATE_GROUPS) + ")")
     print(
         pd.DataFrame({"all features": with_late, "earlier games only": pd.Series(late)})
         .assign(change_pct=lambda d: (d["earlier games only"] / d["all features"] - 1) * 100)
@@ -356,6 +356,9 @@ def run(tidy: Path, skip_groups: bool, use_mlflow: bool) -> None:
         print("\nValidation: % change in average miss when one feature group is left out")
         print("(above zero = the group was helping)")
         print(groups.round(2).to_string())
+
+    if validation_only:
+        return
 
     # Final models: the best family per target, refitted on train + validation.
     pred, spreads, shapes, cdfs = final_predictions(best, fit_all, valid, valid_preds, test, cols)
@@ -437,9 +440,14 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--tidy-dir", type=Path, default=Path("data/tidy_mini"))
     ap.add_argument("--skip-groups", action="store_true", help="skip the leave-one-group-out test")
+    ap.add_argument(
+        "--validation-only",
+        action="store_true",
+        help="stop after the validation tables; the test seasons are not scored",
+    )
     ap.add_argument("--mlflow", action="store_true", help="log the run to Databricks MLflow")
     args = ap.parse_args()
-    run(args.tidy_dir, args.skip_groups, args.mlflow)
+    run(args.tidy_dir, args.skip_groups, args.mlflow, args.validation_only)
 
 
 if __name__ == "__main__":
