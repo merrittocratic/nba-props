@@ -33,6 +33,7 @@ GAME_STATS = ["minutes", "pts", "reb", "ast", "fg3m", "fga"]  # from the box sco
 SHRINK_MINUTES, SHRINK_GAMES = 150, 5
 SPANS = {"all": "all earlier games the two shared on this team", "season": "this season"}
 CHUNKS = 40
+LOOKBACK_GAMES = 5  # a teammate who played in one of the team's last 5 games is expected
 
 
 def on_floor(plays: pd.DataFrame, stints: pd.DataFrame) -> pd.DataFrame:
@@ -84,7 +85,14 @@ def shared_floor(on: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
 
 def pair_games(p: pd.DataFrame, floor=None) -> pd.DataFrame:
     """One row per player, teammate and game the player played while the teammate was with
-    the team (between the teammate's first and latest game for it).
+    the team: from the teammate's first game for it to LOOKBACK_GAMES after his latest.
+
+    The span must not end at the teammate's latest game in the data. A teammate who is out
+    tonight has missed the games since he last played, and those games would then count as
+    "games without him" only if he plays for the team again later, which is not known at
+    tip-off (found by the leak audit, 2026-12-02). He can only be listed as out if he
+    played in one of the team's previous LOOKBACK_GAMES games, so the extended span covers
+    every game a lookup needs whatever happens afterwards.
 
     Columns: n_wi / n_wo (the teammate played / did not), the player's box-score stats in
     each case (wi_*, wo_*), and, when `floor` is given, his on-floor seconds and stats
@@ -94,7 +102,8 @@ def pair_games(p: pd.DataFrame, floor=None) -> pd.DataFrame:
     for _, g in p.groupby("team", sort=False):
         span = g.groupby("espn_player_id").team_game_no.agg(["min", "max"])
         no = g.team_game_no.to_numpy()[:, None]
-        inside = (span["min"].to_numpy()[None, :] <= no) & (no <= span["max"].to_numpy()[None, :])
+        last = span["max"].to_numpy()[None, :] + LOOKBACK_GAMES
+        inside = (span["min"].to_numpy()[None, :] <= no) & (no <= last)
         r, c = np.nonzero(inside)
         parts.append(pd.DataFrame({"row": g.index.to_numpy()[r], "mate": span.index.to_numpy()[c]}))
     pg = pd.concat(parts, ignore_index=True)
@@ -226,7 +235,12 @@ def features(p: pd.DataFrame, rotation: pd.DataFrame, plays, stints, own_attempt
     rows = p[["espn_player_id", "team", "team_game_no", "season"]].assign(row=p.index)
     wanted = rows.merge(out, on=["team", "team_game_no"]).reset_index(drop=True)
     wanted["key"] = wanted.index
-    top = wanted.sort_values("mate_pts", ascending=False).drop_duplicates("row").key
+    # Ties on the points average go to the lower player id, so a rebuild picks the same one.
+    top = (
+        wanted.sort_values(["mate_pts", "mate"], ascending=[False, True], kind="stable")
+        .drop_duplicates("row")
+        .key
+    )
 
     result = option_features(p, rotation, own_attempts)
     stat_words = {s: f"{s} per 36 minutes" for s in ON_STATS}

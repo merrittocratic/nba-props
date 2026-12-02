@@ -21,8 +21,9 @@ with or without them:
     game market    the closing game total and point spread (not a player prop).
 
 Feature groups: form, rates, role, shots, on floor, team, opponent, availability,
-teammates out, context, game market. Windows are counted in the player's (or team's) own
-games played.
+teammates out, context, game market, game flow (nbaprops.gamefeatures: lineup stability,
+garbage time, pace, fouls, scoring by quarter; its late features sit in availability).
+Windows are counted in the player's (or team's) own games played.
 """
 
 from __future__ import annotations
@@ -33,7 +34,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from nbaprops import pairs
+from nbaprops import gamefeatures, pairs
+from nbaprops.rolling import prior, ratio
 
 TARGETS = ["minutes", "pts", "reb", "ast", "fg3m"]
 BOX = ["minutes", "pts", "reb", "ast", "fg3m", "fg3a", "fgm", "fga", "ftm", "fta", "oreb", "dreb",
@@ -51,7 +53,7 @@ RATE_HALF_LIVES = [5, 15]
 STAR_MINUTES, STAR_POINTS, REGULAR_MINUTES, MID_MINUTES = 30, 18, 24, 14  # tiers, B11
 ELEVATED_JUMP = 6  # minutes
 ROTATION_MINUTES = 10  # a teammate averaging at least this is "in the rotation"
-LOOKBACK_GAMES = 5  # a teammate who played in one of the team's last 5 games is expected
+LOOKBACK_GAMES = pairs.LOOKBACK_GAMES  # a teammate who played in one of the last 5 is expected
 RIM, SHORT = 4, 14  # feet
 ZONES = ["rim", "short", "mid", "corner3", "above3"]
 ONFLOOR = ["fga", "fgm", "fta", "tov", "oreb", "dreb", "pts"]
@@ -69,28 +71,6 @@ class Dictionary:
 
     def table(self) -> pd.DataFrame:
         return pd.DataFrame(self.rows)
-
-
-def prior(df, keys, cols, window=None, how="mean", min_periods=1, halflife=None) -> pd.DataFrame:
-    """A statistic over each group's earlier rows only (the row itself is never used).
-
-    window=None means every earlier row; halflife gives an exponentially weighted mean.
-    df must be sorted by time within each group.
-    """
-    shifted = df.groupby(keys, sort=False)[cols].shift(1)
-    grouped = shifted.groupby([df[k] for k in keys], sort=False)
-    if halflife is not None:
-        out = grouped.ewm(halflife=halflife, min_periods=min_periods).mean()
-    elif window is None:
-        out = grouped.expanding(min_periods).agg(how)
-    else:
-        out = grouped.rolling(window, min_periods=min_periods).agg(how)
-    return out.reset_index(level=list(range(len(keys))), drop=True).reindex(df.index)
-
-
-def ratio(top, bottom, floor: float = 0.0):
-    """top / bottom, blank where the bottom is not above the floor."""
-    return (top / bottom.where(bottom > floor)).astype(float)
 
 
 def window_name(window) -> str:
@@ -124,7 +104,7 @@ def load(tidy: Path):
     )
     lines = None
     if (tidy / "game_lines.parquet").exists():
-        cols = ["kind", "espn_game_id", "home_spread", "total"]
+        cols = ["kind", "espn_game_id", "snapshot_ts", "home_spread", "total"]
         lines = pd.read_parquet(tidy / "game_lines.parquet", columns=cols)
     return games, box, plays, stints, lines
 
@@ -135,6 +115,9 @@ def team_games(games: pd.DataFrame, box: pd.DataFrame) -> pd.DataFrame:
     sums = ["pts", "reb", "ast", "fg3m", "fg3a", "fgm", "fga", "ftm", "fta", "oreb", "dreb",
             "stl", "blk", "tov", "pf"]  # fmt: skip
     tg = played.groupby(["espn_game_id", "team"], as_index=False)[sums].sum()
+    # ESPN has no box-score numbers for the six 2021 play-in games (every stat blank).
+    # Left in, they count as games with zero possessions and drag the pace averages down.
+    tg = tg[tg.fga > 0]
     tg["poss"] = tg.fga + 0.44 * tg.fta - tg.oreb + tg.tov
     other = tg.rename(columns={c: f"opp_{c}" for c in [*sums, "poss"]})
     other = other.rename(columns={"team": "opponent"})
@@ -482,13 +465,33 @@ def team_table(tg: pd.DataFrame, doc: Dictionary | None) -> pd.DataFrame:
     return pd.concat([tg[["espn_game_id", "team"]], pd.DataFrame(out, index=tg.index)], axis=1)
 
 
-def expected_rotation(p: pd.DataFrame) -> pd.DataFrame:
-    """Per team-game: the rotation players expected tonight, and whether each plays.
+def dressed_tonight(box: pd.DataFrame, tg: pd.DataFrame) -> pd.DataFrame:
+    """Who is available tonight, per team-game: team, team_game_no, espn_player_id.
+
+    Available = on the box score and either played or sat for the whole game by coach's
+    decision. A healthy player the coach never used was not on the inactive list, and
+    whether he got in was decided during the game, so counting him as out would tell the
+    model something about tonight's game (found by the leak audit, 2026-12-02). Players
+    with a stated reason (injury, rest, suspension, not with team) or no box-score line are
+    out.
+    """
+    dressed = ~box.did_not_play
+    if "dnp_reason" in box:
+        dressed |= box.dnp_reason.fillna("").str.upper().str.contains("COACH")
+    keys = ["espn_game_id", "team"]
+    out = box.loc[dressed, [*keys, "espn_player_id"]].merge(tg[[*keys, "team_game_no"]], on=keys)
+    return out[["team", "team_game_no", "espn_player_id"]].drop_duplicates()
+
+
+def expected_rotation(p: pd.DataFrame, dressed: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Per team-game: the rotation players expected tonight, and whether each is available.
 
     A teammate is expected tonight if he played in one of the team's previous 5 games and
-    averaged 10+ minutes over his last 10. `playing` is read from tonight's box score, so
-    it is information from the inactive list, not from earlier games. The stat columns are
-    his averages over his last 10 games; `gap` is how many team games ago he last played.
+    averaged 10+ minutes over his last 10. `playing` means available tonight (see
+    dressed_tonight; without `dressed`, anyone who played). It is read from tonight's box
+    score, so it is information from the inactive list, not from earlier games. The stat
+    columns are his averages over his last 10 games; `gap` is how many team games ago he
+    last played.
     """
     stats = ["minutes", "pts", "fga", "fta", "reb", "ast", "fg3a"]
     recent = (
@@ -511,8 +514,13 @@ def expected_rotation(p: pd.DataFrame) -> pd.DataFrame:
     cands = pd.concat(
         [app.assign(team_game_no=app.team_game_no + k, gap=k) for k in range(1, LOOKBACK_GAMES + 1)]
     )
-    cands = cands.sort_values("gap").drop_duplicates(["team", "team_game_no", "espn_player_id"])
-    tonight = p[["team", "team_game_no", "espn_player_id"]].assign(playing=True)
+    # A full, stable sort: the row order feeds float sums in pairs, so it must not depend
+    # on how much data is in the build.
+    order = ["gap", "team", "team_game_no", "espn_player_id"]
+    cands = cands.sort_values(order, kind="stable").drop_duplicates(order[1:])
+    if dressed is None:
+        dressed = p[["team", "team_game_no", "espn_player_id"]]
+    tonight = dressed.assign(playing=True)
     cands = cands.merge(tonight, on=["team", "team_game_no", "espn_player_id"], how="left")
     cands["playing"] = cands.playing.fillna(False).astype(bool)
     return cands[cands.minutes >= ROTATION_MINUTES].reset_index(drop=True)
@@ -541,7 +549,7 @@ def availability(rotation: pd.DataFrame, tg: pd.DataFrame) -> pd.DataFrame:
 
 
 AVAILABILITY_WORDS = {
-    "out_n": "rotation players out tonight",
+    "out_n": "rotation players out tonight (not counting healthy players the coach did not use)",
     "out_minutes": "minutes per game of the rotation players out tonight",
     "out_pts": "points per game of the rotation players out tonight",
     "out_fga": "shots per game of the rotation players out tonight",
@@ -550,7 +558,7 @@ AVAILABILITY_WORDS = {
     "out_fg3a": "three-point attempts per game of the rotation players out tonight",
     "out_starters": "regular starters out tonight",
     "out_top_pts": "points per game of the highest-scoring player out tonight",
-    "back_n": "rotation players playing tonight who missed the team's previous game",
+    "back_n": "rotation players available tonight who missed the team's previous game",
     "back_minutes": "minutes per game of rotation players back tonight after missing the"
     " previous game",
 }
@@ -613,7 +621,8 @@ def build(tidy: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
         doc.add(f, f"opp_{c}", opp[c].to_numpy(), "opponent",
                 f"Tonight's opponent: {meaning[c]}")  # fmt: skip
 
-    rotation = expected_rotation(p)
+    dressed = dressed_tonight(box, tg)
+    rotation = expected_rotation(p, dressed)
     avail = availability(rotation, tg)
     mine = p[["espn_game_id", "team"]].merge(avail, on=["espn_game_id", "team"], how="left")
     theirs = p[["espn_game_id", "opponent"]].merge(
@@ -651,7 +660,16 @@ def build(tidy: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
     doc.add(f, "month", p.tip_utc.dt.month.astype(float), "context", "Calendar month of the game")
 
     if lines is not None:
-        close = lines[lines.kind == "close"].groupby("espn_game_id")[["home_spread", "total"]]
+        # The last snapshot taken before tip-off, median across sportsbooks. The "close"
+        # rows of a game span several snapshots, some taken after tip-off: those are
+        # in-game prices that follow the score (found by the leak audit, 2026-12-02).
+        close = lines[lines.kind == "close"].merge(
+            games[["espn_game_id", "tip_utc"]], on="espn_game_id"
+        )
+        close = close[close.snapshot_ts < close.tip_utc]
+        latest = close.groupby("espn_game_id").snapshot_ts.transform("max")
+        close = close[close.snapshot_ts == latest]
+        close = close.groupby("espn_game_id")[["home_spread", "total"]]
         m = p[["espn_game_id", "home"]].merge(close.median(), on="espn_game_id", how="left")
         spread = np.where(m.home, m.home_spread, -m.home_spread)
         doc.add(f, "game_total", m.total.to_numpy(), "game market",
@@ -666,6 +684,11 @@ def build(tidy: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
                 "Size of the point spread (how lopsided the game is expected to be)")  # fmt: skip
         doc.add(f, "implied_vs_avg", (m.total.to_numpy() - spread) / 2 - f["team_pts_avg_season"],
                 "game market", "Market-implied team points minus its season average")  # fmt: skip
+
+    for name, (values, meaning, group) in gamefeatures.features(
+        p, tg, plays, stints, f, dressed
+    ).items():
+        doc.add(f, name, values, group, meaning)
 
     keys = ["espn_game_id", "espn_player_id", "player_name", "player_key", "team", "opponent",
             "tip_utc", "season", "season_type"]  # fmt: skip
