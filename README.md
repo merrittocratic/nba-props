@@ -394,15 +394,15 @@ uv run python -m nbaprops.plays --data-dir data/mini --data-dir data --out-dir d
 tables are links to `data/tidy_mini/`. Game total and spread are blank before May 2023.
 
 `nbaprops.wide` writes `features_wide.parquet`: 222,030 player-games (every regular-season
-and postseason game played since October 2018) and 765 features in 11 groups. Every feature
+and postseason game played since October 2018) and 845 features in 11 groups. Every feature
 is listed with its meaning in [docs/feature_dictionary.md](docs/feature_dictionary.md),
 which the build regenerates.
 
 | Group | Features | What it holds |
 |---|---|---|
-| form | 193 | His box-score stats averaged over his previous 3, 5, 10 and 20 games, the season and his career, plus spread, peaks and trends |
-| rates | 100 | Per-36-minute rates and shooting efficiency |
-| role | 17 | Starting, rest, games in the last week, games missed |
+| form | 244 | His box-score stats averaged over his previous 3, 5, 10 and 20 games, the season and his career, recency-weighted averages at half-lives of 2, 5, 10 and 20 games, plus spread, peaks and trends |
+| rates | 126 | Per-36-minute rates and shooting efficiency, including recency-weighted rates at half-lives of 5 and 15 games |
+| role | 20 | Starting, rest, games in the last week, games missed, his tier (star, regular, mid-level, bench) and whether his minutes have just jumped |
 | shots | 27 | Where his shots come from (rim, short, mid, corner three, above-the-break three), from the plays table |
 | on floor | 44 | His share of the team's shots, rebounds and assists while on the floor, from the stints table |
 | team | 148 | His team's scoring, pace, ratings and shot mix |
@@ -416,8 +416,9 @@ All groups use earlier games only, except availability, teammates out and game m
 which are known shortly before tip-off. Who is out is read from tonight's box score. A test alters a
 game and checks that its own features do not change.
 
-The scores below are from the 707-feature table, before the teammates out group was
-added. With it, on the 2024-25 validation season only (test seasons not rescored), the
+The scores below are from the 707-feature table, before the teammates out group and the
+half-life features (catalog B11; not yet run through a model) were added. With the
+teammates out group, on the 2024-25 validation season only (test seasons not rescored), the
 boosted model's minutes miss went from 4.37 to 4.34 and points from 4.42 to 4.41;
 leaving the new group out costs 0.8% on minutes and 0.2% on points.
 `python -m nbaprops.statmodel --validation-only` stops before the test seasons, and

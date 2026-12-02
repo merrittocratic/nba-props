@@ -19,7 +19,7 @@ The early modelling answered a different question: can anything beat the closing
 price? That put the line inside the models. It was second-step work done first.
 
 - **The stat model** (`nbaprops.wide` and `nbaprops.statmodel`, built 2026-11-29) is the
-  model that matches the objective: 765 features (707 when the scores below were run), no prop line, four model families
+  model that matches the objective: 845 features (707 when the scores below were run), no prop line, four model families
   compared. Against the closing line on test player-games that had one:
 
   | Average miss, test seasons | Points | Rebounds | Assists | Threes | Pts+Reb | Pts+Reb+Ast |
@@ -40,7 +40,7 @@ price? That put the line inside the models. It was second-step work done first.
   that uses it. One lead is open at ladder rungs (+8.9%, se 2.2%, almost all at Bovada);
   a simple no-model version of it (A9) does not pay.
 - **What the stat model has not tried yet:** features from the play-by-play EDA other
-  than the teammate on/off ones, tracking data (Part C), pruning the 765 features one
+  than the teammate on/off ones, tracking data (Part C), pruning the 845 features one
   at a time, hyperparameter tuning, and neural or sequence models.
 
 ## How the scripts fit together
@@ -132,7 +132,7 @@ regenerate) and prints the numbers quoted in the catalog.
 | Module | What it does |
 |---|---|
 | `features` | Builds `features_close.parquet`: one row per player, game and market at the close, 22 model inputs, 316,066 rows |
-| `wide` | Builds `features_wide.parquet` for the stat model: one row per player-game played, 765 inputs, 222,030 rows over nine seasons, and `docs/feature_dictionary.md` |
+| `wide` | Builds `features_wide.parquet` for the stat model: one row per player-game played, 845 inputs, 222,030 rows over nine seasons, and `docs/feature_dictionary.md` |
 | `pairs` | The teammates out features for `wide`: what a player has done without the teammates who are out tonight |
 | `importance` | Permutation importance of every feature on the validation season |
 | `statmodel` | The main model: predicts minutes, points, rebounds, assists and threes with no prop line; four model families side by side |

@@ -46,6 +46,10 @@ TEAM_WINDOWS = [5, 10, 20]
 PLAYER, TEAM = ["espn_player_id"], ["team"]
 REAL_TEAM_GAMES = 100  # a club with fewer games in the data is an exhibition side
 SEASON_PHASES = (2, 3, 5)  # regular season, playoffs, play-in
+EXTRA_HALF_LIVES = [2, 10, 20]  # next to the original 5; EDA catalog B11
+RATE_HALF_LIVES = [5, 15]
+STAR_MINUTES, STAR_POINTS, REGULAR_MINUTES, MID_MINUTES = 30, 18, 24, 14  # tiers, B11
+ELEVATED_JUMP = 6  # minutes
 ROTATION_MINUTES = 10  # a teammate averaging at least this is "in the rotation"
 LOOKBACK_GAMES = 5  # a teammate who played in one of the team's last 5 games is expected
 RIM, SHORT = 4, 14  # feet
@@ -236,6 +240,12 @@ def form_features(p: pd.DataFrame, f: dict, doc: Dictionary) -> None:
         doc.add(f, f"{c}_last", last[c], "form", f"{c} in his previous game")
         doc.add(f, f"{c}_sd10", sd[c], "form", f"Standard deviation of {c}, {window_words(10)}")
         doc.add(f, f"{c}_max10", hi[c], "form", f"Highest {c} in {window_words(10)}")
+    for h in EXTRA_HALF_LIVES:
+        faded = prior(p, PLAYER, BOX, halflife=h)
+        for c in BOX:
+            doc.add(f, f"{c}_ewm{h}", faded[c], "form",
+                    f"Average {c} over earlier games, a game {h} back counting half as much as"
+                    " the latest")  # fmt: skip
     for c in ("pts", "minutes", "fga", "reb", "ast", "fg3a"):
         doc.add(f, f"{c}_trend_3v10", f[f"{c}_avg3"] - f[f"{c}_avg10"], "form",
                 f"Average {c} over his previous 3 games minus his previous 10")  # fmt: skip
@@ -286,8 +296,40 @@ def rate_features(p: pd.DataFrame, f: dict, doc: Dictionary) -> None:
                 f"Assists per turnover over {words}")  # fmt: skip
 
 
+def faded_rate_features(p: pd.DataFrame, f: dict, doc: Dictionary) -> None:
+    """Per-36 rates from recency-weighted sums (EDA catalog B11: rates fade slowly)."""
+    for h in RATE_HALF_LIVES:
+        s = prior(p, PLAYER, [*PER36, "minutes"], halflife=h, min_periods=2)
+        for c in PER36:
+            doc.add(f, f"{c}_per36_ewm{h}", ratio(s[c], s.minutes, 2) * 36, "rates",
+                    f"{c} per 36 minutes over earlier games, a game {h} back counting half as"
+                    " much as the latest")  # fmt: skip
+
+
 def role_features(p: pd.DataFrame, f: dict, doc: Dictionary) -> None:
     """Starting, availability, rest and experience."""
+    recent = prior(p, PLAYER, ["minutes", "pts"], 20, min_periods=10)
+    star = (recent.minutes >= STAR_MINUTES) & (recent.pts >= STAR_POINTS)
+    tier = np.select(
+        [star, recent.minutes >= REGULAR_MINUTES, recent.minutes >= MID_MINUTES,
+         recent.minutes.notna()],
+        [3.0, 2.0, 1.0, 0.0],
+        default=np.nan,
+    )  # fmt: skip
+    doc.add(f, "tier", tier, "role",
+            f"Tier from his previous 20 games: 3 = star ({STAR_MINUTES}+ minutes and"
+            f" {STAR_POINTS}+ points a game), 2 = regular ({REGULAR_MINUTES}+ minutes), 1 ="
+            f" mid-level ({MID_MINUTES}+ minutes), 0 = bench")  # fmt: skip
+    last3 = prior(p, PLAYER, ["minutes"], 3, min_periods=3).minutes
+    before = p.groupby("espn_player_id", sort=False).minutes.transform(
+        lambda m: m.shift(4).rolling(20, min_periods=10).mean()
+    )
+    doc.add(f, "minutes_jump_3v20", last3 - before, "role",
+            "Average minutes, his previous 3 games minus the 20 games before those")  # fmt: skip
+    elevated = ((last3 - before >= ELEVATED_JUMP) & (before < REGULAR_MINUTES)).astype(float)
+    doc.add(f, "elevated", elevated.where((last3 - before).notna()), "role",
+            f"Elevated role player (1 or 0): that jump is {ELEVATED_JUMP}+ minutes and the"
+            f" earlier 20-game average is under {REGULAR_MINUTES}")  # fmt: skip
     start = p.assign(started=p.starter.astype(float))
     doc.add(f, "started_last", prior(start, PLAYER, ["started"], 1).started, "role",
             "Started his previous game (1 or 0)")  # fmt: skip
@@ -550,6 +592,7 @@ def build(tidy: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
     f: dict = {}  # feature name -> values, in p's row order
     form_features(p, f, doc)
     rate_features(p, f, doc)
+    faded_rate_features(p, f, doc)
     role_features(p, f, doc)
     if plays is not None:
         shot_features(p, f, doc)

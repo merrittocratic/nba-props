@@ -905,6 +905,11 @@ number quoted in A1-A3 below changed.
   minutes at half-life 2 (the table has a 3-game average and the last game, but no
   short recency-weighted one) and for long half-lives for stars.
 
+- **In the table (2026-12-02):** built in `nbaprops.wide`: recency-weighted averages at
+  half-lives 2, 10 and 20 for the 17 box-score stats (form, 51 features), per-36 rates
+  at half-lives 5 and 15 (rates, 26), and `tier`, `minutes_jump_3v20` and `elevated`
+  (role, 3). Not yet run through a model.
+
 ## Part C: tracking and self-creation (NBA.com, not yet pulled)
 
 Source: NBA.com stats API via the `nba_api` package.
