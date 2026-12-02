@@ -93,8 +93,50 @@ MIN_PROB = 1e-6
 EXPERIMENT = "/Shared/nba-props-baseline"
 
 
-def boosted(loss: str = "poisson") -> HistGradientBoostingRegressor:
-    return HistGradientBoostingRegressor(loss=loss, **BOOSTED)
+TUNED: dict = {}  # model name -> settings from the tuning search (see load_tuned)
+
+
+def boosted(loss: str = "poisson", name: str | None = None) -> HistGradientBoostingRegressor:
+    """The boosted model at the fixed setting, or at the tuned setting for `name` if loaded."""
+    return HistGradientBoostingRegressor(loss=loss, **(BOOSTED | TUNED.get(name, {})))
+
+
+def model_name(target: str, rate: bool = False) -> str:
+    """minutes, rate_<stat> (the per-36 model inside minutes x rate) or onestep_<stat>."""
+    if target == "minutes":
+        return "minutes"
+    return f"rate_{target}" if rate else f"onestep_{target}"
+
+
+def cols_for(cols, name: str) -> list[str]:
+    """`cols` is one feature list for every model, or a dict of lists keyed by model name."""
+    return cols[name] if isinstance(cols, dict) else cols
+
+
+def load_kept(tidy: Path, dictionary: pd.DataFrame) -> dict[str, list[str]]:
+    """Feature lists per model from kept_features_<model>.txt (written by nbaprops.prune).
+
+    The one-step model for a stat gets the union of the minutes list and that stat's rate
+    list, in dictionary order.
+    """
+    order = dictionary.name.tolist()
+
+    def read(name: str) -> set[str]:
+        return set((tidy / f"kept_features_{name}.txt").read_text().split())
+
+    minutes = read("minutes")
+    kept = {"minutes": [c for c in order if c in minutes]}
+    for stat in STATS:
+        rate = read(f"rate_{stat}")
+        kept[f"rate_{stat}"] = [c for c in order if c in rate]
+        kept[f"onestep_{stat}"] = [c for c in order if c in rate | minutes]
+    return kept
+
+
+def load_tuned(path: Path) -> None:
+    """Read tuned settings ({model name: {"best_params": {...}}}) into TUNED."""
+    for name, entry in json.loads(path.read_text()).items():
+        TUNED[name] = dict(entry["best_params"])
 
 
 def fit_predict(family: str, target: str, train: pd.DataFrame, score: pd.DataFrame, cols):
@@ -102,21 +144,26 @@ def fit_predict(family: str, target: str, train: pd.DataFrame, score: pd.DataFra
     if family == "10-game average":
         recent = score[[f"{target}_avg10", f"{target}_season", f"{target}_career"]].astype(float)
         return recent.bfill(axis=1).iloc[:, 0].fillna(train[target].mean()).to_numpy()
+    one = cols_for(cols, model_name(target))
     if family == "ridge":
+        alpha = TUNED.get(f"ridge_{target}", {}).get("alpha", RIDGE_ALPHA)
         model = make_pipeline(
-            SimpleImputer(strategy="median"), StandardScaler(), Ridge(alpha=RIDGE_ALPHA)
+            SimpleImputer(strategy="median"), StandardScaler(), Ridge(alpha=alpha)
         )
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")  # columns that are entirely blank in a small fit
-            model.fit(train[cols], train[target])
-        return np.clip(model.predict(score[cols]), 0, None)
+            model.fit(train[one], train[target])
+        return np.clip(model.predict(score[one]), 0, None)
     if family == "boosted" or target == "minutes":
-        return boosted().fit(train[cols], train[target]).predict(score[cols])
+        return boosted(name=model_name(target)).fit(train[one], train[target]).predict(score[one])
     # minutes x rate
-    minutes = boosted().fit(train[cols], train.minutes).predict(score[cols])
+    mins, per36 = cols_for(cols, "minutes"), cols_for(cols, model_name(target, rate=True))
+    minutes = boosted(name="minutes").fit(train[mins], train.minutes).predict(score[mins])
     long = train[train.minutes >= MIN_RATE_MINUTES]
-    rate = boosted().fit(long[cols], long[target] / long.minutes * 36, sample_weight=long.minutes)
-    return rate.predict(score[cols]) / 36 * minutes
+    rate = boosted(name=model_name(target, rate=True)).fit(
+        long[per36], long[target] / long.minutes * 36, sample_weight=long.minutes
+    )
+    return rate.predict(score[per36]) / 36 * minutes
 
 
 def mae(actual, predicted) -> float:
@@ -141,17 +188,25 @@ def compare_families(train, score, cols) -> tuple[pd.DataFrame, dict]:
     return pd.DataFrame(table).T, preds
 
 
-def group_test(train, score, dictionary: pd.DataFrame) -> pd.DataFrame:
+def without(cols, names) -> list[str] | dict[str, list[str]]:
+    """`cols` (a list, or a dict of lists) with the given feature names taken out."""
+    names = set(names)
+    if isinstance(cols, dict):
+        return {k: [c for c in v if c not in names] for k, v in cols.items()}
+    return [c for c in cols if c not in names]
+
+
+def group_test(train, score, dictionary: pd.DataFrame, cols=None) -> pd.DataFrame:
     """Boosted model refitted with one feature group left out at a time.
 
     The figure is the percentage change in average miss on the validation season: above
     zero means the model got worse without the group, so the group was helping.
     """
-    cols = dictionary.name.tolist()
+    cols = dictionary.name.tolist() if cols is None else cols
     base = {t: mae(score[t], fit_predict("boosted", t, train, score, cols)) for t in TARGETS}
     rows = {}
     for group, names in dictionary.groupby("group", sort=False).name:
-        kept = [c for c in cols if c not in set(names)]
+        kept = without(cols, names)
         rows[f"{group} ({len(names)})"] = {
             t: (mae(score[t], fit_predict("boosted", t, train, score, kept)) / base[t] - 1) * 100
             for t in TARGETS
@@ -320,18 +375,31 @@ def line_yardstick(tidy: Path, test: pd.DataFrame, pred: dict) -> pd.DataFrame:
     return pd.DataFrame(rows).T
 
 
-def run(tidy: Path, skip_groups: bool, use_mlflow: bool, validation_only: bool = False) -> None:
+def run(
+    tidy: Path,
+    skip_groups: bool,
+    use_mlflow: bool,
+    validation_only: bool = False,
+    kept: bool = False,
+    tuned: Path | None = None,
+) -> None:
     df = pd.read_parquet(tidy / "features_wide.parquet")
     dictionary = pd.read_parquet(tidy / "features_wide_dictionary.parquet")
     cols = dictionary.name.tolist()
-    early = dictionary[~dictionary.group.isin(LATE_GROUPS)].name.tolist()
+    if kept:
+        cols = load_kept(tidy, dictionary)
+        print("pruned feature lists:", {k: len(v) for k, v in cols.items()})
+    if tuned is not None:
+        load_tuned(tuned)
+        print("tuned settings for:", sorted(TUNED))
+    early = without(cols, dictionary[dictionary.group.isin(LATE_GROUPS)].name)
     train = df[df.season <= TRAIN_THROUGH]
     valid = df[df.season == VALIDATION]
     fit_all = df[df.season <= VALIDATION]
     test = df[df.season > VALIDATION].reset_index(drop=True)
     print(
-        f"{len(cols)} features | train {len(train):,} player-games, validation {len(valid):,},"
-        f" test {len(test):,}"
+        f"{len(dictionary)} features in the table | train {len(train):,} player-games,"
+        f" validation {len(valid):,}, test {len(test):,}"
     )
 
     families, valid_preds = compare_families(train, valid, cols)
@@ -352,7 +420,7 @@ def run(tidy: Path, skip_groups: bool, use_mlflow: bool, validation_only: bool =
 
     groups = None
     if not skip_groups:
-        groups = group_test(train, valid, dictionary)
+        groups = group_test(train, valid, dictionary, cols)
         print("\nValidation: % change in average miss when one feature group is left out")
         print("(above zero = the group was helping)")
         print(groups.round(2).to_string())
@@ -412,7 +480,8 @@ def run(tidy: Path, skip_groups: bool, use_mlflow: bool, validation_only: bool =
         mlflow.set_experiment(EXPERIMENT)
         with mlflow.start_run(run_name="statmodel-wide"):
             mlflow.log_params(
-                {"features": len(cols), "train_through": TRAIN_THROUGH, "validation": VALIDATION}
+                {"features": len(dictionary), "train_through": TRAIN_THROUGH}
+                | {"validation": VALIDATION}
                 | {f"best_{t}": best[t] for t in TARGETS}
             )
             for stat, row in report.iterrows():
@@ -446,8 +515,14 @@ def main() -> None:
         help="stop after the validation tables; the test seasons are not scored",
     )
     ap.add_argument("--mlflow", action="store_true", help="log the run to Databricks MLflow")
+    ap.add_argument(
+        "--kept",
+        action="store_true",
+        help="use the pruned feature lists (kept_features_<model>.txt in --tidy-dir)",
+    )
+    ap.add_argument("--tuned", type=Path, help="JSON of tuned settings per model")
     args = ap.parse_args()
-    run(args.tidy_dir, args.skip_groups, args.mlflow, args.validation_only)
+    run(args.tidy_dir, args.skip_groups, args.mlflow, args.validation_only, args.kept, args.tuned)
 
 
 if __name__ == "__main__":
