@@ -1,0 +1,38 @@
+{
+  "run_name": "nba-props tuning smoke",
+  "tasks": [
+    {
+      "task_key": "smoke",
+      "spark_python_task": {
+        "python_file": "/Workspace/Shared/nba-props/tune.py",
+        "parameters": [
+          "--model",
+          "minutes",
+          "--smoke",
+          "--timeout-minutes",
+          "5"
+        ]
+      },
+      "environment_key": "default",
+      "timeout_seconds": 1200,
+      "max_retries": 0
+    }
+  ],
+  "environments": [
+    {
+      "environment_key": "default",
+      "spec": {
+        "environment_version": "4",
+        "dependencies": [
+          "scikit-learn==1.9.1",
+          "pandas==3.1.0",
+          "pyarrow==26.0.0",
+          "optuna==5.1.0",
+          "mlflow==3.18.0"
+        ]
+      }
+    }
+  ],
+  "timeout_seconds": 1500,
+  "performance_target": "STANDARD"
+}
