@@ -983,7 +983,7 @@ From `plays.parquet` and `stints.parquet` (ESPN, nine seasons from 2018-19, in
 `data/tidy_long/`). The target here is the stat itself, not `margin`: these entries feed
 the stat model, which takes no prop line. The stat model's first 71 play-by-play features
 (the "shots" and "on floor" groups in `docs/feature_dictionary.md`) went in on
-2026-11-29 without entries; the entries below cover that ground as they are done.
+2026-11-29 without entries; the entries below cover that ground as they are done. The D1-D4 and D6-D9 features went into the table on 2026-12-02 (`nbaprops.gamefeatures`; see Part E2).
 
 | ID | Question | Expected | Status |
 |---|---|---|---|
@@ -1086,7 +1086,7 @@ the stat model, which takes no prop line. The stat model's first 71 play-by-play
   season (boosted model): minutes 0.79%, points 0.22%, rebounds 0.18%, assists 0.07%,
   threes 0.03%. By permutation importance `option_rank_tonight` is 5th of 765 features
   for minutes and 3rd for points; the pair-history features rank well below it, against
-  the expectation that "minutes without" would lead the group. Kept; nothing pruned.
+  the expectation that "minutes without" would lead the group. Kept; nothing pruned. These figures predate the leak fix in Part E1 (the "without" span ran past the current game), so read them as optimistic. Pruning on 2026-12-02 kept 8 of the 58 teammates-out features for minutes and 4 for points (Part E5).
 
 ### D4. Early foul trouble
 - **Question:** how often do regulars get into early foul trouble, what does it cost them
@@ -1131,6 +1131,8 @@ the stat model, which takes no prop line. The stat model's first 71 play-by-play
   foul-trouble rate and fouls per 36 (previous 20 games), and the opponent's free throws
   drawn. They should help the range of minutes more than its middle. Foul count is a
   first-order input for in-game models: three fouls by half-time costs 2.6 minutes.
+
+In the table (2026-12-02): `early_foul_trouble_5`, `_10`, `_20` (share of his previous N games with 2+ personal fouls in the first quarter or 3+ by half-time) and `first_half_fouls_avg5`, `avg10`, `avg20`; game flow group. The older `foul_trouble_20` (5+ fouls in a game) is a different measure.
 
 ### D3. Garbage time
 - **Question:** how much of the game is garbage time, who plays it, what does it do to
@@ -1192,6 +1194,8 @@ the stat model, which takes no prop line. The stat model's first 71 play-by-play
   the closing spread (in the game market group, from May 2023) should do better and is
   worth testing in D3's place when the entry is revisited.
 
+In the table (2026-12-02): `clean_minutes_avg5`, `_10`, `_20` and `garbage_share_5`, `_10`, `_20` (his minutes outside garbage time, his share of minutes in it), and `team_garbage_games_N`, `opp_garbage_games_N`, `team_garbage_minutes_N`, `opp_garbage_minutes_N` for N = 5, 10, 20 (share of the team's, and the opponent's, previous N games with 3+ garbage minutes, and average garbage minutes); game flow group.
+
 ### D9. Rebound chances
 - **Question:** is a player's share of the rebounds available while he is on the floor a
   better predictor than his rebound count, and do games with more chances give him more
@@ -1221,6 +1225,8 @@ the stat model, which takes no prop line. The stat model's first 71 play-by-play
   not differ enough in chances, and a player's rate already carries his share.
 - **Decision:** exclude as a new feature idea. The stat model's on-floor group already
   holds rebound share; nothing more to add here.
+
+In the table (2026-12-02), although the EDA said exclude: `exp_reb_chances_N` (expected rebound chances per 36 minutes tonight), `reb_chance_share_N`, `reb_chances_per36_N` and `reb_share_x_exp_chances_N` for N = 5, 10, 20; on floor group.
 
 ### D1. Self-created against assisted scoring
 - **Question:** do players who rely on assists score less steadily, and do they lose more
@@ -1253,6 +1259,8 @@ the stat model, which takes no prop line. The stat model's first 71 play-by-play
 - **Decision:** include. Assisted share of makes (previous 20 games) as a feature for the
   width of the range, and with the top playmaker out as a companion to the D5 pair
   features.
+
+In the table (2026-12-02): `self_created_share_5`, `_10`, `_20` (share of his points not scored off an assist; shots group) and, as late features in availability, `team_playmaker_out`, `team_playmaker_out_ast`, `playmaker_out_x_assisted_share_10`, `playmaker_out_x_assisted_share_20` (top playmaker judged from the team's previous 20 games this season).
 
 ### D2. Shot mix by zone
 - **Question:** does where a player shoots from tell us anything beyond his scoring
@@ -1291,6 +1299,8 @@ the stat model, which takes no prop line. The stat model's first 71 play-by-play
   their use is for the width of the range, which the current range shapes do not take
   from features. Add shot quality as a feature.
 
+In the table (2026-12-02): `shot_quality_5`, `_10`, `_20`, `points_per_shot_5`, `_10`, `_20` and `shot_quality_gap_5`, `_10`, `_20` (shots group). The league points-per-shot table by zone is a running table over games on earlier calendar days only (Eastern time), all seasons, not last season's whole-year table; zones are the EDA's five.
+
 ### D6. Starting lineup stability
 - **Question:** are minutes easier to predict on a team with a settled starting five?
 - **Script:** `eda/17_lineup_stability.py`. Nine seasons; starters from the box score.
@@ -1320,6 +1330,8 @@ the stat model, which takes no prop line. The stat model's first 71 play-by-play
 - **Decision:** include. Number of starting lineups in the team's previous 10 games, the
   player's starts in his previous 10, and whether tonight's five matches the last game's
   (a late feature, like availability). Mainly for minutes and its range.
+
+In the table (2026-12-02): `team_lineups_5`, `_10`, `_20` (different starting fives in the team's previous N games), `team_last_two_fives_same`, `part_time_starter` (started 1 to 9 of his previous 10), and, late in availability, `team_five_same_as_last`.
 
 ### D7. Pace, by game and by lineup
 - **Question:** does a faster game lift per-minute output, and does a player's own
@@ -1352,6 +1364,8 @@ the stat model, which takes no prop line. The stat model's first 71 play-by-play
 - **Decision:** include expected pace against the team's usual as an explicit feature
   (the team and opponent groups hold pace separately; the model has to find the ratio).
   Exclude the player's own on-floor pace: small and not persistent.
+
+In the table (2026-12-02): `exp_pace_N` and `exp_pace_ratio_N` (the two teams' average pace over their previous N games, and as a ratio to his team's pace), `exp_pace_vs_league_N` and `exp_pace_vs_league_ratio_N` (league pace plus each team's gap to it), for N = 5, 10, 20, and `league_pace_prior` (league pace over the 365 days before, not counting today's games). Pace is counted from box scores, not plays.
 
 ### D8. Scoring by quarter and the game so far
 - **Question:** do players have a lasting pattern of scoring early or late, does it
@@ -1388,3 +1402,302 @@ the stat model, which takes no prop line. The stat model's first 71 play-by-play
 - **Decision:** include first-quarter and fourth-quarter share as low-priority features
   for the pregame model. The in-game result is the baseline any sequence model on live
   action has to beat: 4.60, 3.68 and 2.63 at the three checkpoints.
+
+In the table (2026-12-02): `q1_points_share_5`, `_10`, `_20` and `q4_points_share_5`, `_10`, `_20` (share of his points scored in the first and fourth quarters over his previous N games); game flow group.
+
+## Part E: model build, leak audit and tuning (2026-12-02)
+
+Stat-model work after Part D, all dated 2026-12-02. Entries follow the layout of Parts A
+to D: question, expected (written before the run), observed, against expectation, and
+decision. Where no expectation was written down before a run, the entry says so.
+
+Season wording: the validation season is 2024-25. Test seasons (2025-26 onward) were not
+scored on 2026-12-02. Every test-season figure quoted before this date predates the leak
+fixes in E1, so it is optimistic. It has not been re-run.
+
+### E1. Leak audit and fixes
+- **Question:** does any stat-model feature use something not known before tip-off?
+- **Method:** an independent review of the feature code, then fixes, then a re-audit. The
+  re-audit found no remaining leak.
+- **Expected:** none written down. This is a correctness check, not a feature test.
+- **Leaks fixed:**
+
+  | Leak | Code | What it did | Fix |
+  |---|---|---|---|
+  | a | `pairs.pair_games` | The "with/without teammate" span ran to the teammate's last game in the whole data set, so 26 "without" features looked ahead. | Bounded at the current game plus LOOKBACK_GAMES (5). |
+  | b | `gamefeatures.playmaker_out` | Read tonight's minutes to decide who was out. | Uses the pre-game dressed list. |
+  | c | Game market (spread, total) | Took the median over every "close" snapshot, including in-game ones after tip. | Uses the last snapshot before tip_utc, median across books. |
+  | d | Availability | Coach's-decision DNPs counted as "out tonight", about a third of the "out" rotation players. A healthy scratch is not known before tip. | Counted as available. The mean of `team_out_n` went from 2.205 to 1.526. |
+
+- **Effect:** 83 features changed (57 teammates out, 20 availability, 6 game market).
+  Regression tests are in `tests/test_leaks.py`. A non-reproducible sort was also fixed,
+  so a rebuild is now bit-identical.
+- **Observed:** no leak left after the re-audit. Leaks a, c and d were in the code that
+  produced the earlier test-season scores. Leak b is in `gamefeatures`, which is new
+  today, so those scores did not contain it.
+- **Against expectation:** not applicable.
+- **Decision:** fixes in. Earlier test-season scores are optimistic and have not been
+  re-run.
+
+### E2. Feature table: 922 features in 12 groups
+- **Question:** do the remaining Part D entries (D1-D4, D6-D9) add usable inputs to the
+  stat model?
+- **Module:** `nbaprops.gamefeatures` (new), with the shared rolling helpers in
+  `nbaprops.rolling`. `nbaprops.wide` now builds 922 features for 222,030 player-games.
+  Six 2021 play-in games with blank box scores are dropped from team games.
+- **Expected (written before building):** about 100 new features. Most are blank only in a
+  player's first 3 to 10 games, or where a ratio has too little behind it. Shares sit
+  between 0 and 1; pace ratios within about 0.95 to 1.05; shot quality near 1.0 points per
+  shot; expected rebound chances near 17 per 36 minutes. No claim about how much any of
+  them helps. D3 and D9 said exclude; they are in anyway (start wide).
+- **Observed:** 77 new features: 47 in a new game flow group, 12 more in shots, 12 more on
+  floor, 1 more in role and 5 more in availability. Blank shares run from 0.3% to 33%
+  (shot quality needs 5 shots a game over 10 or 20 games). Expected rebound chances come
+  out near 78 per 36 minutes, not 17: a chance is every rebound by either team, and a game
+  has about 95 of them.
+- **Against expectation:** yes, on the count (77, not about 100) and on rebound chances.
+  The other guesses held.
+- **Decision:** include all 77, as the start-wide rule requires. Pruning (E5) removes what
+  the model does not use.
+
+### E3. Validation scores: 845 and 922 features, and pruned lists
+- **Question:** what does the stat model score on the validation season, before and after
+  the leak fixes and pruning?
+- **Expected:** none written down before these runs.
+- **Observed:** average miss on 2024-25, minutes / points / rebounds / assists / threes:
+
+  | Model and table | Minutes | Points | Rebounds | Assists | Threes |
+  |---|---|---|---|---|---|
+  | Boosted, 845 features, before leak fixes | 4.331 | 4.399 | 1.834 | 1.293 | 0.877 |
+  | Minutes x rate, 845, before leak fixes | 4.331 | 4.390 | 1.830 | 1.290 | 0.875 |
+  | Ridge, 845, before leak fixes | 4.477 | 4.428 | 1.853 | 1.298 | 0.888 |
+  | Boosted, 922, leaks fixed (honest baseline) | 4.367 | 4.407 | 1.839 | 1.292 | 0.876 |
+  | Minutes x rate, 922, leaks fixed | 4.367 | 4.393 | 1.833 | 1.290 | 0.875 |
+  | Ridge, 922, leaks fixed | 4.510 | 4.428 | 1.854 | 1.296 | 0.884 |
+  | Boosted, pruned lists | 4.346 | 4.400 | 1.839 | 1.291 | 0.876 |
+  | Minutes x rate, pruned lists | 4.346 | 4.383 | 1.828 | 1.286 | 0.873 |
+  | Ridge, pruned lists | 4.525 | 4.430 | 1.856 | 1.300 | 0.882 |
+  | 10-game average (reference) | 5.283 | 4.734 | 1.968 | 1.368 | 0.906 |
+
+  Points plus rebounds: 5.259 on the 922 table, 5.244 on pruned lists (minutes x rate).
+  Points, rebounds and assists: 5.689 and 5.668. Boosted on pruned lists with the late
+  groups (availability, teammates out, game market) left out: 4.753, 4.507, 1.879, 1.310,
+  0.886, which is 9.4%, 2.4%, 2.2%, 1.5% and 1.2% worse.
+- **Reading:** the 845 to 922 comparison mixes the new features with the leak fixes, so it
+  does not isolate either. Best family on validation: boosted trees for minutes, minutes x
+  rate for the four stats.
+- **Against expectation:** not applicable.
+- **Decision:** best family as above. The pruned lists are the validation set-up for the
+  rest of this part. Test seasons were not scored.
+
+### E4. Group test on the 922 table
+- **Question:** how much does each group matter when it is left out?
+- **Method:** leave one group out at a time, boosted model, validation season. Figures are
+  the % rise in average miss when the group is left out. A negative value means the miss
+  is lower without the group.
+- **Expected:** none written down before the run.
+- **Observed:**
+
+  | Group (features) | Minutes | Points | Rebounds | Assists | Threes |
+  |---|---|---|---|---|---|
+  | form (244) | 1.24 | 0.42 | 0.12 | 0.45 | 0.14 |
+  | rates (126) | -0.04 | 0.06 | 0.22 | 0.00 | 0.10 |
+  | role (21) | 0.84 | 0.20 | 0.22 | 0.10 | 0.10 |
+  | shots (39) | -0.10 | -0.05 | -0.04 | 0.01 | 0.14 |
+  | on floor (56) | -0.15 | 0.01 | -0.07 | -0.11 | -0.11 |
+  | team (148) | -0.07 | -0.03 | -0.04 | 0.02 | -0.00 |
+  | opponent (148) | -0.10 | 0.23 | 0.07 | -0.14 | -0.58 |
+  | availability (22) | 3.72 | 0.65 | 1.02 | 0.77 | 0.49 |
+  | teammates out (58) | 0.28 | 0.29 | 0.06 | -0.02 | 0.12 |
+  | context (7) | 0.18 | 0.17 | 0.04 | 0.02 | 0.06 |
+  | game market (6) | 0.01 | 0.01 | 0.06 | -0.21 | 0.05 |
+  | game flow (47, new) | 0.37 | 0.08 | 0.11 | -0.07 | 0.11 |
+
+- **Reading:** availability is the largest group (3.72% on minutes, 0.5% to 1.0% on the
+  stats). Form matters for minutes (1.24%) and a little for points and assists. Leaving
+  out opponent lowers the threes miss by 0.58%; leaving out on floor lowers the assists
+  and threes miss by 0.11% each. Most other moves are under 0.2%.
+- **Against expectation:** not applicable.
+- **Decision:** no group is removed on this test alone. Removal is done by pruning (E5),
+  on the model's own evidence.
+
+### E5. Pruning (`nbaprops.prune`)
+- **Question:** which features can come out with no loss in validation miss, for minutes
+  and the four per-36 rate models?
+- **Method:** whole groups whose group shuffle does not raise the miss come out first.
+  Then rounds remove the lowest 30% by permutation importance, with a refit each round. A
+  round is kept if the validation miss is no worse than the full table; the cut halves
+  after a failed round. The list kept is the smallest one within 0.05% of the best round's
+  miss. The last kept round, which only ties the full table, is saved as
+  `kept_features_<model>_smallest.txt`. One-step models get the union of the minutes list
+  and the stat's rate list. The optional arfs first cut was not run.
+- **Expected (written before the first run):** well over half the features come out of
+  every model, with the miss unchanged to three decimals. The rate models keep fewer
+  features than minutes. Team, opponent and game market go as whole groups for the rate
+  models, or lose most of their features; form, rates, availability and teammates out
+  stay. The miss improves slightly (under 0.3%) rather than staying level.
+- **Observed:**
+
+  | Model | Features in | Kept | Miss before | Miss after | Smallest list that ties |
+  |---|---|---|---|---|---|
+  | Minutes | 922 | 107 | 4.3672 | 4.3462 (0.48% better) | 29 |
+  | rate_pts | 922 | 51 | 4.3933 | 4.3865 | 24 |
+  | rate_reb | 922 | 35 | 1.8330 | 1.8303 | 15 |
+  | rate_ast | 922 | 69 | 1.2895 | 1.2869 | 15 |
+  | rate_fg3m | 922 | 483 | 0.8748 | 0.8732 | 133 |
+
+  Groups removed whole in round 1 (group shuffle did not raise the miss): role and game
+  flow from rate_ast; role, on floor, team and game market from rate_fg3m. Groups left
+  with no features after the feature rounds: shots from minutes; game flow and team from
+  rate_pts; team from rate_reb.
+
+  Features kept per group:
+
+  | Group (in table) | Minutes | rate_pts | rate_reb | rate_ast | rate_fg3m |
+  |---|---|---|---|---|---|
+  | availability 22 | 13 | 3 | 3 | 7 | 19 |
+  | context 7 | 3 | 3 | 2 | 4 | 7 |
+  | form 244 | 34 | 6 | 9 | 12 | 178 |
+  | game flow 47 | 14 | 0 | 2 | 0 | 39 |
+  | game market 6 | 2 | 1 | 1 | 1 | 0 |
+  | on floor 56 | 5 | 9 | 3 | 1 | 0 |
+  | opponent 148 | 2 | 7 | 3 | 15 | 104 |
+  | rates 126 | 8 | 15 | 8 | 14 | 69 |
+  | role 21 | 10 | 1 | 1 | 0 | 0 |
+  | shots 39 | 0 | 2 | 2 | 1 | 22 |
+  | team 148 | 8 | 0 | 0 | 10 | 0 |
+  | teammates out 58 | 8 | 4 | 1 | 4 | 45 |
+  | total 922 | 107 | 51 | 35 | 69 | 483 |
+
+  Lists: `data/tidy_long/kept_features_<model>.txt`. Each removal, with its round and
+  importance, is in `data/tidy_long/prune_removed.parquet`; the rounds are in
+  `prune_rounds.parquet`. This entry is the catalog record of those removals.
+
+- **Against expectation:** partly.
+  - Well over half removed: yes for minutes (815 of 922 gone), rate_pts, rate_reb and
+    rate_ast. No for rate_fg3m (439 of 922 gone, 48%).
+  - Rate models keep fewer than minutes: yes for points, rebounds and assists. No for
+    threes (483 against 107).
+  - Team, opponent and game market go or mostly go for rate models: yes for team and game
+    market, and for opponent in points, rebounds and assists. No for threes, which kept
+    104 opponent features.
+  - Miss improves by under 0.3%: yes for the four rate models (0.15% to 0.20%). No for
+    minutes (0.48%).
+  - Form, rates, availability and teammates out keep some features in every model: yes.
+- **Caveat:** the pruning rounds and the family comparison both use the 2024-25 validation
+  season, so the pruned validation scores (E3) are a little optimistic.
+- **Decision:** use the pruned lists for validation runs (`statmodel --kept`). The removals
+  are recorded above and feature by feature in `prune_removed.parquet`.
+
+### E6. Permutation importance on the pruned models
+- **Module:** `nbaprops.importance` now covers nine models: the five one-step models and
+  the four rate models. It is much faster: features the trees never split on score 0
+  without predicting, and the shuffles are done in place. `--kept` scores each model on
+  its pruned list and writes `feature_importance_kept.parquet` and
+  `group_importance_kept.parquet`. The chart script `eda/20_feature_importance.py --kept`
+  writes `eda/figures/importance_kept_<model>.html`.
+- **Expected (written before the first run, in the module docstring):** for the rate
+  models, each leans on its own stat's per-36 and per-minute recency-weighted averages;
+  minutes features and `starting` matter much less than in the one-step models; the share
+  of features scoring under 0.01% is higher than for the one-step models.
+- **Observed** (% rise in miss when shuffled):
+  - minutes: starting 32.8, minutes_ewm2 21.9, minutes_ewm 11.5, option_rank_tonight 3.4,
+    minutes_last 2.3, minutes_season 1.9.
+  - rate_pts: pts_per36_ewm15 4.2, pts_per36_ewm5 0.43, option_rank_tonight 0.41,
+    usage_5 0.28.
+  - rate_reb: reb_per36_ewm15 9.5, reb_per36_career 2.6, reb_share_x_exp_chances_20 0.33.
+  - rate_ast: ast_per36_ewm15 10.7, ast_per36_ewm5 3.2, ast_per36_career 1.3.
+  - rate_fg3m: fg3a_per36_ewm15 3.4, fg3a_per36_ewm5 2.2, fg3m_per36_ewm15 0.69.
+- **Against expectation:** no. The rate models lean on their own stat's per-36 averages,
+  and minutes features matter little.
+- **Decision:** none beyond pruning. Importance is the evidence pruning used (E5).
+
+### E7. PyTorch network, model 1 (`nbaprops.torchmodel`, experiment)
+- **Question:** can one network for the five targets match boosted trees on the average
+  miss, and do its ranges do better?
+- **Set-up:** one network for minutes, points, rebounds, assists and threes. Each target
+  has 19 quantiles (5% to 95%) trained with pinball loss, plus a learned vector per player.
+  Inputs are the union of the kept lists (585 features). Epochs were chosen on seasons
+  through 2022-23 with 2023-24 as the check (7 epochs). The network was then refit through
+  2023-24 and scored once on 2024-25. There is no test-season code path. Needs the `torch`
+  dependency group.
+- **Expected (written before any training):** about level with boosted trees on the
+  average miss, not better. Any gain shows in the ranges: the share of results inside the
+  10% to 90% range closer to 80%, and lower pinball loss, because the EDA found features
+  that change the spread without moving the average (D1, D2, D4, D6).
+- **Observed, whole 2024-25 season:** miss of the 50% point: minutes 4.453, points 4.384,
+  rebounds 1.828, assists 1.275, threes 0.842. Share inside the 10% to 90% range: 78.7%,
+  77.7%, 77.2%, 78.3% and 81.1% (target 80%).
+- **Observed, second half of 2024-25, against boosted trees with the best range shape**
+  (same rows, same scoring):
+
+  | Stat | Network miss | Boosted miss | Network pinball | Boosted pinball |
+  |---|---|---|---|---|
+  | Points | 4.447 | 4.421 | 1.649 | 1.636 |
+  | Rebounds | 1.864 | 1.836 | 0.693 | 0.681 |
+  | Assists | 1.291 | 1.251 | 0.477 | 0.462 |
+  | Threes | 0.848 | 0.820 | 0.313 | 0.303 |
+
+  Boosted ranges held 79% to 81% inside the 80% range. The network held 77% to 78%, and
+  threes 81%.
+- **Against expectation:** yes, on both counts. The network is behind boosted trees on the
+  miss and on pinball loss, and its ranges are not closer to 80% than the boosted ones.
+- **Limits:** one configuration, not tuned.
+- **Decision:** keep as an experiment. Boosted trees stay the main model.
+
+### E8. In-game checkpoint table (`nbaprops.ingame`, data only)
+- **Question:** can the data for an in-game model be built with nothing from after each
+  checkpoint?
+- **Output:** `data/tidy_long/ingame_checkpoints.parquet` has 1,671,684 rows over 11,040
+  games, one row per player per checkpoint at game minutes 6, 12, 18, 24, 30, 36 and 42.
+  Each row holds the stats so far, the last-stretch stats, and the rest-of-game and final
+  targets. Only plays before the checkpoint are used. A review fixed plays stamped at the
+  first instant of the next period, which had leaked in. No model is fitted.
+- **Expected (written before the first build, module docstring):** the so-far total plus
+  the rest of the game reconciles to the box score for 99%+ of player-games per season for
+  points, rebounds, assists and threes, and for minutes within 0.5. Minutes a little lower
+  in 2018-19 and 2019-20, where about 1.5% of stints do not show five a side.
+- **Observed:** points, assists and threes at 99%+ in every season. Rebounds 98.41% in
+  2018-19 and 99.09% to 99.30% after. Minutes within 0.5 for 98.28% to 99.25% of
+  player-games. Personal fouls about 95% to 96% once technical fouls are left out (the box
+  score leaves them out too; no expectation was written for fouls). The gaps come from
+  `plays` and `stints`, not from this module.
+- **Against expectation:** partly. Points, assists and threes met it. Rebounds in 2018-19
+  and minutes in some seasons fell just short of 99%.
+- **Decision:** data only. The bar a sequence model has to beat is the D8 straight-line
+  fit: average miss 4.60, 3.68 and 2.63 at the first-quarter, half-time and
+  three-quarter checkpoints.
+
+### E9. Tuning (Databricks Optuna search)
+- **Question:** do tuned boosted settings beat the fixed settings on a season they were
+  not chosen on?
+- **Set-up:** `deploy/databricks/tune.py` runs one model per task with an Optuna TPE
+  search: 50 trials per model, 25 per target for ridge. Trials fit on seasons through
+  2022-23 and score on 2023-24. At the end of a study, the best settings and the fixed
+  settings are refitted through 2023-24 and scored once on 2024-25. Rows after 2025 are
+  dropped when they load. `tune_job.json` runs 10 serverless tasks: minutes, four rate
+  models, four one-step models and ridge. `collect.py` writes
+  `data/tidy_long/tuned_settings.json`. See `deploy/databricks/README.md` for the job.
+  Used with `statmodel --validation-only --kept --tuned data/tidy_long/tuned_settings.json`.
+- **Expected (written before any run; gates nothing):** the fixed setting is close to a
+  reasonable boosted setting, so tuning shaves about 1% to 3% off the inner miss for
+  minutes and points, and less for threes. The 2024-25 miss of the tuned setting should
+  land within about 1% of its inner-split gain, and could be slightly worse. Ridge gains
+  little; its penalty of 300 was picked by hand.
+- **Observed:** not yet. Results are pending.
+- **Against expectation:** pending.
+- **Decision:** pending.
+
+Tuning (Databricks Optuna search), first pass, 2026-12-02. Expected: gains under 1%
+per model. Observed: the minutes model ran all 50 trials and its 2024-25 miss went from
+4.346 to 4.330 (0.4% better); ridge ran 25 trials per target and moved by 0.002 or less.
+Seven of the eight rate and one-step models hit the 60-minute search limit after 3 to 20
+trials (the eighth, one-step threes, ran 48), so their settings are barely searched and
+their tuned scores are level with the fixed settings. Minutes x rate on pruned lists
+with these settings: minutes 4.330, points 4.376, rebounds 1.827, assists 1.284, threes
+0.872, points+rebounds 5.236, points+rebounds+assists 5.660 (pruned, untuned: 4.346,
+4.383, 1.828, 1.286, 0.873, 5.244, 5.668). Against expectation: no. A second pass for
+the seven cut-short models (three-hour search each) was started the same day; rerun
+`deploy/databricks/collect.py` and the `--kept --tuned` validation when it ends. The
+search is judged on the inner split, but the settings are then used on a table whose
+features were pruned on 2024-25, so these scores carry the same small optimism as E5.

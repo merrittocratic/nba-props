@@ -1,6 +1,6 @@
 # nba-props: where things stand
 
-Written 2026-11-29, stat model figures updated 2026-11-30. A high-level map of the repo: how the scripts fit together, what the
+Written 2026-11-29, stat model figures updated 2026-11-30 and 2026-12-02. A high-level map of the repo: how the scripts fit together, what the
 EDA found, which models exist, and how they were trained and tested. Detail lives in
 `README.md` (how to run things) and `docs/eda_catalog.md` (every EDA entry).
 
@@ -19,7 +19,7 @@ The early modelling answered a different question: can anything beat the closing
 price? That put the line inside the models. It was second-step work done first.
 
 - **The stat model** (`nbaprops.wide` and `nbaprops.statmodel`, built 2026-11-29) is the
-  model that matches the objective: 845 features (707 when the scores below were run), no prop line, four model families
+  model that matches the objective: 922 features (845 when the scores below were run), no prop line, four model families
   compared. Against the closing line on test player-games that had one:
 
   | Average miss, test seasons | Points | Rebounds | Assists | Threes | Pts+Reb | Pts+Reb+Ast |
@@ -36,12 +36,58 @@ price? That put the line inside the models. It was second-step work done first.
   was 3.5% behind on points; nine seasons made it 2.8%, and a better-shaped range
   (chosen per stat from three shapes on validation) made it 1.3%.
 
+  **Caveat (2026-12-02):** these test-season scores were produced before the leak fixes of
+  2026-12-02. Three of the four leaks were in the code that produced them, so the scores are
+  optimistic. They have not been re-run, and the test seasons were not scored on
+  2026-12-02. The validation figures in the section below are the current reference.
+
 - **Second-step results so far:** at the main line the closing price beats every model
   that uses it. One lead is open at ladder rungs (+8.9%, se 2.2%, almost all at Bovada);
   a simple no-model version of it (A9) does not pay.
-- **What the stat model has not tried yet:** features from the play-by-play EDA other
-  than the teammate on/off ones, tracking data (Part C), pruning the 845 features one
-  at a time, hyperparameter tuning, and neural or sequence models.
+- **What the stat model has not tried yet:** tracking data (Part C), tuned settings
+  (the Databricks search is built; its results are pending), and sequence models on
+  live game action (the in-game checkpoint table is built; no model is fitted on it).
+
+## What changed on 2026-12-02
+
+- **Features:** 922 in 12 groups, up from 845. The 77 new ones come from the remaining
+  Part D entries (D1-D4, D6-D9) in `nbaprops.gamefeatures`, including a new game flow
+  group of 47.
+- **Leak audit:** an independent review, fixes and a re-audit. Four leaks were fixed: a
+  teammate span that looked ahead, a playmaker check that read tonight's minutes, a game
+  market taken from snapshots after tip, and coach's-decision scratches counted as out.
+  83 features changed. The re-audit found no leak left. A rebuild is bit-identical.
+- **Validation (2024-25, average miss on minutes, points, rebounds, assists, threes):**
+  on 922 features with leaks fixed, boosted trees give 4.367, 4.407, 1.839, 1.292 and
+  0.876. On pruned lists, boosted trees give 4.346, 4.400, 1.839, 1.291 and 0.876. Best
+  family: boosted trees for minutes, minutes x rate for the four stats.
+- **Pruning:** five models pruned separately. Kept: minutes 107 of 922, points 51,
+  rebounds 35, assists 69, threes 483. Against expectation for threes, which kept more
+  than minutes. Miss improved 0.15% to 0.20% on the rate models and 0.48% on minutes.
+- **Importance:** covers nine models and runs much faster; `--kept` scores the pruned lists.
+- **PyTorch network (experiment):** one network for the five targets. Behind boosted trees
+  on the miss and on pinball loss in the second half of 2024-25, and its ranges hold 77%
+  to 78% inside the 80% range against 79% to 81% for boosted trees. Boosted trees stay the
+  main model; the network is untuned.
+- **In-game checkpoints:** 1,671,684 rows over 11,040 games, one per player per checkpoint,
+  reconciled against box scores. No model uses it yet.
+- **Tuning:** a Databricks Optuna search (10 serverless tasks). Results pending.
+
+Tuning (Databricks Optuna search), first pass, 2026-12-02. Expected: gains under 1%
+per model. Observed: the minutes model ran all 50 trials and its 2024-25 miss went from
+4.346 to 4.330 (0.4% better); ridge ran 25 trials per target and moved by 0.002 or less.
+Seven of the eight rate and one-step models hit the 60-minute search limit after 3 to 20
+trials (the eighth, one-step threes, ran 48), so their settings are barely searched and
+their tuned scores are level with the fixed settings. Minutes x rate on pruned lists
+with these settings: minutes 4.330, points 4.376, rebounds 1.827, assists 1.284, threes
+0.872, points+rebounds 5.236, points+rebounds+assists 5.660 (pruned, untuned: 4.346,
+4.383, 1.828, 1.286, 0.873, 5.244, 5.668). Against expectation: no. A second pass for
+the seven cut-short models (three-hour search each) was started the same day; rerun
+`deploy/databricks/collect.py` and the `--kept --tuned` validation when it ends. The
+search is judged on the inner split, but the settings are then used on a table whose
+features were pruned on 2024-25, so these scores carry the same small optimism as E5.
+
+Expectations, observed results and the caveats are in `docs/eda_catalog.md`, Part E.
 
 ## How the scripts fit together
 
@@ -132,10 +178,16 @@ regenerate) and prints the numbers quoted in the catalog.
 | Module | What it does |
 |---|---|
 | `features` | Builds `features_close.parquet`: one row per player, game and market at the close, 22 model inputs, 316,066 rows |
-| `wide` | Builds `features_wide.parquet` for the stat model: one row per player-game played, 845 inputs, 222,030 rows over nine seasons, and `docs/feature_dictionary.md` |
+| `wide` | Builds `features_wide.parquet` for the stat model: one row per player-game played, 922 inputs in 12 groups, 222,030 rows over nine seasons, and `docs/feature_dictionary.md` |
 | `pairs` | The teammates out features for `wide`: what a player has done without the teammates who are out tonight |
-| `importance` | Permutation importance of every feature on the validation season |
-| `statmodel` | The main model: predicts minutes, points, rebounds, assists and threes with no prop line; four model families side by side |
+| `gamefeatures` | The game-flow features for `wide` (catalog Part D): expected pace, garbage time, foul trouble, quarter shares, lineup stability, shot quality, rebound chances; 77 features |
+| `rolling` | Rolling-window helpers shared by `wide`, `pairs` and `gamefeatures` |
+| `importance` | Permutation importance of every feature on the validation season, for nine models; `--kept` scores each model on its pruned list |
+| `prune` | Prunes each of the five stat models: group test, then importance rounds; writes the kept lists and the removal record |
+| `statmodel` | The main model: predicts minutes, points, rebounds, assists and threes with no prop line; four model families side by side; `--kept` and `--tuned` use pruned lists and tuned settings |
+| `torchmodel` | PyTorch network for the five targets with 19 quantiles each (an experiment; needs the `torch` group) |
+| `ingame` | In-game checkpoint table, one row per player per checkpoint; no model yet |
+| `deploy/databricks/` | `tune.py` (one Optuna task), `tune_job.json` (10 tasks), `collect.py` (writes the tuned settings) |
 | `baseline` | Over/under at the main line: market price, recalibrated price, boosted trees |
 | `negbin` | Full distribution of the stat (negative binomial), all six markets, plus the ladder test |
 | `skewnormal` | Better-shaped distribution for points and the two combined markets, plus a version pinned to the market price |
@@ -180,6 +232,18 @@ matters if it explains the result *beyond* the price.
 Common pattern: the features predict the *stat* well and the *margin against the line*
 barely at all. The line already knows them.
 
+### Part D: play-by-play and who is on the floor (done)
+
+- **Teammates out** (D5): with a teammate off the floor, a player's points per 36 rise by
+  2.2 when that teammate is the top scorer. About a third of the change carries over to
+  games the teammate misses. In the stat model as the teammates out group.
+- **Shot creation, shot mix, garbage time, foul trouble, lineup stability, pace and
+  quarter shares** (D1-D4, D6-D8): each has a feature with a decision, most of them
+  include. Built into the stat model on 2026-12-02.
+- **Rebound chances** (D9): the EDA said exclude. The features were built anyway, under the
+  start-wide rule, and the on-floor group already holds rebound share.
+- **Potential assists** (D10): cannot be measured; ESPN names the passer on made shots only.
+
 ### Part C: NBA.com tracking data (not started)
 
 Shot location, defender distance, self-creation. No data pulled yet.
@@ -194,6 +258,8 @@ Predicts the stat itself. See the table at the top and the README section "Stat 
 for the family comparison and the feature-group test. Its split is three-way: train on
 2018-19 through 2023-24, compare on 2024-25, score once on 2025-26 onward. The
 models below are second-step work and use the two-way split described further down.
+Validation scores for the 922 table and the pruned lists are in "What changed on
+2026-12-02" above.
 
 ### Baseline (`baseline`): over or under at the main line
 
@@ -250,7 +316,8 @@ The same split is used by all three model modules.
 - **Split by time, not at random.** A model is always scored on seasons after the ones
   it learned from, as it would be used.
 - **No leakage in the features.** Every box-score feature uses only the player's earlier
-  games; market features use the closing snapshot, about an hour before tip.
+  games; market features use snapshots taken before tip-off (the closing snapshot, about an hour
+  before tip, for the line models). A leak audit on 2026-12-02 fixed four leaks.
 - **Standard errors are clustered by game**, since bets in the same game move together.
 - **Bet rules were fixed before scoring** (thresholds of 0%, 2% and 5% expected return).
 - **Expected results were written down before each run**; they are in each module's
@@ -258,9 +325,13 @@ The same split is used by all three model modules.
 - **EDA entries that fit nothing use every season.** Where an entry fits something (the
   B9 minutes projection), its split is described in the catalog entry.
 
+The stat model uses a three-way split: train 2018-19 to 2023-24, validation 2024-25, test
+2025-26 onward. Pruning, the group test, the family comparison and the PyTorch epochs all
+use the validation season, so the validation scores after pruning are a little optimistic.
+
 Two limits to keep in mind:
 
-- **There is no separate validation set.** Model settings were chosen by hand and not
+- **The line models have no separate validation set.** Model settings were chosen by hand and not
   tuned, so nothing was fitted to the test seasons, but they have now been looked at
   several times (baseline, negative binomial, skew-normal, pinned). The pinned model was
   designed after seeing test results. Treat its return as a lead to confirm on new
@@ -273,7 +344,10 @@ Two limits to keep in mind:
 - A model of the *earlier* price (open or morning), where the EDA says information is
   not yet priced in.
 - Part C tracking features (shot locations are already in hand from the plays table).
-- For the stat model: EDA on the play-by-play and stints tables, more features from
-  them, pruning feature by feature, PyTorch and sequence models on play-by-play.
-- Running any of this inside Databricks (thin notebooks, a table loader, a job).
+- For the stat model: tuned settings (Databricks search; results pending); a test-season
+  run after the 2026-12-02 leak fixes; sequence models on the in-game checkpoints; a second
+  PyTorch version (the first is untuned); the optional arfs first cut from the pruning plan
+  (not run).
+- Running the rest of this inside Databricks. The tuning search is the first job; the stat
+  model still runs on the laptop.
 - Monte Carlo for combined markets; a hierarchical (MCMC) model.

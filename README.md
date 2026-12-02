@@ -394,7 +394,7 @@ uv run python -m nbaprops.plays --data-dir data/mini --data-dir data --out-dir d
 tables are links to `data/tidy_mini/`. Game total and spread are blank before May 2023.
 
 `nbaprops.wide` writes `features_wide.parquet`: 222,030 player-games (every regular-season
-and postseason game played since October 2018) and 845 features in 11 groups. Every feature
+and postseason game played since October 2018) and 922 features in 12 groups. Every feature
 is listed with its meaning in [docs/feature_dictionary.md](docs/feature_dictionary.md),
 which the build regenerates.
 
@@ -402,18 +402,19 @@ which the build regenerates.
 |---|---|---|
 | form | 244 | His box-score stats averaged over his previous 3, 5, 10 and 20 games, the season and his career, recency-weighted averages at half-lives of 2, 5, 10 and 20 games, plus spread, peaks and trends |
 | rates | 126 | Per-36-minute rates and shooting efficiency, including recency-weighted rates at half-lives of 5 and 15 games |
-| role | 20 | Starting, rest, games in the last week, games missed, his tier (star, regular, mid-level, bench) and whether his minutes have just jumped |
-| shots | 27 | Where his shots come from (rim, short, mid, corner three, above-the-break three), from the plays table |
-| on floor | 44 | His share of the team's shots, rebounds and assists while on the floor, from the stints table |
+| role | 21 | Starting, rest, games in the last week, games missed, his tier (star, regular, mid-level, bench) and whether his minutes have just jumped |
+| shots | 39 | Where his shots come from (rim, short, mid, corner three, above-the-break three), from the plays table; his self-created share and shot quality |
+| on floor | 56 | His share of the team's shots, rebounds and assists while on the floor, from the stints table; rebound chances |
 | team | 148 | His team's scoring, pace, ratings and shot mix |
 | opponent | 148 | The same for tonight's opponent, including what it allows |
-| availability | 17 | Rotation players out tonight and whether he starts |
+| availability | 22 | Rotation players out tonight, whether he starts, the top playmaker out, and whether tonight's five is the same as the last game's (the last two are late features) |
 | teammates out | 58 | What he has done before without the teammates who are out tonight: on/off changes and whole games they missed (`nbaprops.pairs`), and his place in the scoring order tonight |
 | context | 7 | Home, postseason, rest for both teams |
 | game market | 6 | Closing game total and spread (not a player prop) |
+| game flow | 47 | Added 2026-12-02 (catalog Part D): expected pace, garbage time, foul trouble, scoring by quarter, and lineup stability (`nbaprops.gamefeatures`) |
 
 All groups use earlier games only, except availability, teammates out and game market,
-which are known shortly before tip-off. Who is out is read from tonight's box score. A test alters a
+which are known shortly before tip-off. Who is out is read from the pre-game dressed list, so a coach's decision not to play counts as available (leak fix, 2026-12-02). A test alters a
 game and checks that its own features do not change.
 
 The scores below are from the 707-feature table, before the teammates out group and the
@@ -429,7 +430,8 @@ leaving the new group out costs 0.8% on minutes and 0.2% on points.
 2018-19 through 2023-24 (160,915 player-games), compare on 2024-25, then refit the best
 family for each stat on both and score once on 2025-26 onward.
 
-Result (2026-11-30, nine seasons). Average miss on the validation season:
+Result (2026-11-30, nine seasons; before the 2026-12-02 leak fixes, current table below).
+Average miss on the validation season:
 
 | | Minutes | Points | Rebounds | Assists | Threes |
 |---|---|---|---|---|---|
@@ -437,6 +439,10 @@ Result (2026-11-30, nine seasons). Average miss on the validation season:
 | Ridge regression | 4.56 | 4.44 | 1.86 | 1.30 | 0.89 |
 | Boosted trees | 4.37 | 4.42 | 1.84 | 1.29 | 0.88 |
 | Minutes x rate (boosted) | 4.37 | 4.41 | 1.84 | 1.29 | 0.88 |
+
+Caveat: the test-season figures in this section were produced before the 2026-12-02 leak
+fixes, with three of the four leaks in the code. They are optimistic and have not been
+re-run; the test seasons were not scored on 2026-12-02.
 
 Against the closing prop line, on the 17,500 to 20,000 test player-games that had one.
 The model's prediction is first turned into its own half-point line, so the comparison
@@ -478,6 +484,95 @@ Predictions for the test seasons are saved to `statmodel_predictions.parquet` (d
 prediction, half-point line and the ends of the 80% range for each stat). The whole
 range, P(result <= k) for every k, is in `statmodel_ranges.npz`, one array per stat with
 rows in the same order.
+
+### Leak audit and the 922-feature table (2026-12-02)
+
+An independent review and a re-audit found four leaks, all fixed (83 features changed;
+regression tests in `tests/test_leaks.py`; catalog Part E1). A rebuild is bit-identical.
+`nbaprops.gamefeatures` adds 77 features from the remaining Part D entries, and
+`nbaprops.rolling` holds the shared rolling helpers. Catalog Part E2 has the expectation
+(about 100 new features; 77 came out) and what was observed.
+
+Validation season 2024-25, average miss (minutes / points / rebounds / assists / threes):
+
+| | Minutes | Points | Rebounds | Assists | Threes |
+|---|---|---|---|---|---|
+| Boosted, 922 features, leaks fixed | 4.367 | 4.407 | 1.839 | 1.292 | 0.876 |
+| Minutes x rate, 922 features, leaks fixed | 4.367 | 4.393 | 1.833 | 1.290 | 0.875 |
+| Boosted, pruned lists | 4.346 | 4.400 | 1.839 | 1.291 | 0.876 |
+| Minutes x rate, pruned lists | 4.346 | 4.383 | 1.828 | 1.286 | 0.873 |
+
+Earlier 845-feature figures (before the leak fixes) are in catalog Part E3. The best family
+on validation is boosted trees for minutes and minutes x rate for the four stats.
+
+### Pruning (`nbaprops.prune`)
+
+```sh
+uv run --group model python -m nbaprops.prune --tidy-dir data/tidy_long
+uv run --group model python -m nbaprops.prune --tidy-dir data/tidy_long --models minutes
+uv run --group model python -m nbaprops.prune --tidy-dir data/tidy_long --choose-only
+```
+
+Five models are pruned separately: minutes and the four per-36 rate models. The lists go to
+`data/tidy_long/kept_features_<model>.txt`. Every removal, with its round and importance,
+goes to `prune_removed.parquet`, and the rounds to `prune_rounds.parquet`. `--choose-only`
+reapplies the list choice to the saved rounds without refitting. Kept features: minutes
+107 of 922, rate_pts 51, rate_reb 35, rate_ast 69, rate_fg3m 483 (catalog Part E5).
+
+Score the models on their pruned lists, on validation only:
+
+```sh
+uv run --group model python -m nbaprops.statmodel --tidy-dir data/tidy_long --validation-only --kept
+```
+
+Pruning and the family comparison both use the validation season, so the pruned scores are
+a little optimistic.
+
+### Importance on the pruned models
+
+```sh
+uv run --group model python -m nbaprops.importance --tidy-dir data/tidy_long --kept
+uv run --group eda python eda/20_feature_importance.py --kept
+```
+
+`nbaprops.importance` covers nine models (five one-step, four rate) and is much faster. With
+`--kept` it writes `feature_importance_kept.parquet` and `group_importance_kept.parquet`.
+The chart script writes `eda/figures/importance_kept_<model>.html`.
+
+### PyTorch network (experiment)
+
+```sh
+uv run --group model --group torch python -m nbaprops.torchmodel --tidy-dir data/tidy_long --features data/tidy_long/kept_features_union.txt --compare-boosted
+```
+
+One network for minutes, points, rebounds, assists and threes, with 19 quantiles per target,
+trained on the union of the kept lists (585 features). In the second half of 2024-25 it is
+behind boosted trees on the miss and the pinball loss for all four stats, and its ranges
+hold 77% to 78% inside the 80% range against 79% to 81% for boosted trees (catalog Part E7).
+Boosted trees stay the main model; the network is untuned.
+
+### In-game checkpoints (data only)
+
+```sh
+uv run --group model python -m nbaprops.ingame --tidy-dir data/tidy_long
+```
+
+Writes `data/tidy_long/ingame_checkpoints.parquet`: one row per player per checkpoint (game
+minutes 6, 12, 18, 24, 30, 36 and 42), 1,671,684 rows over 11,040 games, with a
+reconciliation against the box scores printed on each run. No model uses it yet (catalog
+Part E8).
+
+### Tuning (Databricks)
+
+`deploy/databricks/` holds an Optuna search that runs one model per serverless task:
+`tune.py` (one task), `tune_job.json` (10 tasks: minutes, four rate models, four one-step
+models and ridge), `collect.py` (writes `data/tidy_long/tuned_settings.json`) and a README
+with the job steps. Trials are judged on an inner split, and 2024-25 is reported once. Results
+are not in yet (catalog Part E9). To use the tuned settings:
+
+```sh
+uv run --group model python -m nbaprops.statmodel --tidy-dir data/tidy_long --validation-only --kept --tuned data/tidy_long/tuned_settings.json
+```
 
 ## Feature table and baseline model
 
@@ -598,6 +693,8 @@ from `raw/` on and look it up under `data/mini/`.
 
 ```sh
 uv run ruff check . && uv run ruff format --check . && uv run pytest
+uv run --group dev ruff check src tests eda deploy
+uv run --group dev --group model --group torch --with optuna pytest -q   # includes torch and tuning tests
 ```
 
 Tests use recorded, trimmed API responses in `tests/fixtures/` and make no network calls.
