@@ -41,6 +41,33 @@ on top, and it is scored on ranges and combined totals, where the trees have no 
   laptop.
 - seed 42 for anything random, and results must repeat exactly on a rerun.
 
+## Which predictions the simulation runs on (added 2026-12-02, after the plan was written)
+
+Steve writes a couple of days ahead of the games (a Monday piece for Wednesday night, a
+Thursday or Friday piece for the weekend). Starting lineups and the inactive list are not
+known then, so the model behind the content cannot use the late groups
+(`statmodel.LATE_GROUPS`: availability, teammates out, game market). Two models, named:
+
+- **ahead model**: no late groups. The main one for content. On 2024-25, boosted, pruned
+  lists with the late groups simply left out: minutes 4.753, points 4.507, rebounds 1.879,
+  assists 1.310, threes 0.886.
+- **tip-off model**: with the late groups (minutes 4.346, points 4.400, ...). Kept for the
+  closing-line comparison only.
+
+The kept lists and tuned settings from 2026-12-02 were chosen with the late groups in the
+table, so they are shaped around `starting`. Before step 0, as a small prerequisite (local
+compute, about an hour, no agents): prune the ahead model on a table without the late
+groups and write its lists under their own names (for example
+`kept_features_ahead_<model>.txt`; `nbaprops.prune` needs an option for this). Tuning it
+can wait.
+
+The simulation takes its centres and ranges as inputs, so build it to run on either
+model, and run and score every step on both. The ahead model's results are the headline.
+"If he starts" and "if he sits" as chosen scenarios, predictions for games not yet played,
+and the reasons behind one prediction are a later plan (before Christmas 2026), not part
+of this one; do not build them here, but do not design the simulation in a way that
+blocks a scenario from changing its minutes input.
+
 ## The honest-residuals problem (read before step 1)
 
 How stats move together has to be measured on predictions the model made for games it
@@ -156,3 +183,15 @@ switch, if it ever happens, is his call.
    sequence network side by side, predicting the rest of the game from each checkpoint.
 2. Markov chain of possessions from the play-by-play (`nbaprops.plays`, `stints`): states,
    transition rates by lineup strength, simulated games feeding step 2 of this plan.
+3. MCMC, as its own experiment (asked for by Steve on 2026-12-02). Not the same thing as
+   the two above: a Markov chain game model plus Monte Carlo simulation describes and
+   draws games; MCMC is a way to fit a statistical model. The natural first use here is a
+   hierarchical model of per-36 rates (points, rebounds, assists, threes) in which each
+   player's rate is drawn from a group of similar players (position or role tier), so a
+   player with few games borrows from the group and every rate comes with its own
+   uncertainty. Fit with PyMC or NumPyro (pick one and explain the choice; building the
+   skill is part of the goal). Compare, on the validation season, with the rate features
+   the trees use now (the recency-weighted per-36 averages) and with the boosted rate
+   models, on the average miss and on the ranges, with the largest expected gain for
+   players with under about 20 games. Its posterior draws can feed the simulation in this
+   plan directly, as an alternative source of rate ranges.

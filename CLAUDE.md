@@ -55,6 +55,9 @@ Rules that follow from this:
 
 - **Monte Carlo** simulation of games, for combined markets and players who move together.
 - **Markov chains**: a game as a sequence of possessions and states.
+- **MCMC** (Markov chain Monte Carlo): fitting a Bayesian model, a separate thing from
+  the two above. First use: player per-36 rates fitted jointly, so players with few games
+  borrow from similar players and every rate has its own uncertainty.
 - **Sequence models** on live game action: use what has happened so far in a game to
   predict the rest of it, and compare with how sportsbooks reprice in-game.
 - **Part C tracking data** (shot location, defender distance, self-creation). Not pulled.
