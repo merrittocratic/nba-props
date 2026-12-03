@@ -6,7 +6,7 @@ https://dbc-7566ad39-08e9.cloud.databricks.com, profile `DEFAULT` on every comma
 themselves; you run the commands below.
 
 Files: `tune.py` (one model's study per task), `tune_job.json` (10 tasks),
-`tune_job_smoke.json` (one tiny task), `collect.py` (gather results).
+`archive/deploy/databricks/tune_job_smoke.json` (one tiny task, archived), `collect.py` (gather results).
 
 ## Cost (worst case)
 
@@ -52,7 +52,7 @@ kept list makes that task fall back to every feature and print a loud banner.)
 ## Smoke check, then the search
 
 ```sh
-databricks jobs submit --json @deploy/databricks/tune_job_smoke.json --no-wait --profile DEFAULT
+databricks jobs submit --json @archive/deploy/databricks/tune_job_smoke.json --no-wait --profile DEFAULT
 # if it passes (writes tuned/smoke_minutes.json):
 databricks jobs submit --json @deploy/databricks/tune_job.json --no-wait --profile DEFAULT
 ```
