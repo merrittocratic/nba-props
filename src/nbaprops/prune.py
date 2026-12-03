@@ -2,6 +2,19 @@
 
     uv run --group model python -m nbaprops.prune --tidy-dir data/tidy_long
     uv run --group model python -m nbaprops.prune --tidy-dir data/tidy_long --models minutes
+    uv run --group model python -m nbaprops.prune --tidy-dir data/tidy_long --ahead
+
+`--ahead` prunes the ahead model: the late groups (statmodel.LATE_GROUPS: who is out
+tonight, whether he starts, the game market) are taken out before anything is fitted,
+because a prediction made a day or more before the game cannot know them. Its files carry
+"ahead" in the name (kept_features_ahead_<model>.txt, prune_rounds_ahead.parquet,
+prune_removed_ahead.parquet). Without the flag the lists are for the tip-off model.
+
+Expected for --ahead (written before the first run, 2026-12-02): the full-table miss
+starts near the "earlier games only" figures (minutes about 4.75). The minutes model
+keeps more features than the tip-off model's 107 and leans on the start-share,
+recent-minutes and games-missed features in place of `starting`; the rate models' lists
+change little, because they hardly used the late groups (group shuffle under 1%).
 
 Five models are pruned separately: the minutes model and the four per-36 rate models
 inside minutes x rate (rate_pts, rate_reb, rate_ast, rate_fg3m). The one-step model for a
@@ -63,7 +76,7 @@ import numpy as np
 import pandas as pd
 
 from nbaprops.importance import RATE_MODELS, actual_for, fit_model, permutation
-from nbaprops.statmodel import TRAIN_THROUGH, VALIDATION, mae
+from nbaprops.statmodel import LATE_GROUPS, TRAIN_THROUGH, VALIDATION, mae
 
 PRUNED = ["minutes", *RATE_MODELS]
 CUT = 0.3  # share of the remaining features taken out in a round
@@ -203,12 +216,12 @@ def choose(rounds: pd.DataFrame, removed: pd.DataFrame, cols: list[str], margin:
     return out
 
 
-def write_lists(tidy: Path, rounds, removed, dictionary) -> None:
+def write_lists(tidy: Path, rounds, removed, dictionary, tag: str = "") -> None:
     cols = dictionary.name.tolist()
     picked = choose(rounds, removed, cols)
     for name, (kept, chosen, miss, smallest) in picked.items():
-        (tidy / f"kept_features_{name}.txt").write_text("\n".join(kept) + "\n")
-        (tidy / f"kept_features_{name}_smallest.txt").write_text("\n".join(smallest) + "\n")
+        (tidy / f"kept_features_{tag}{name}.txt").write_text("\n".join(kept) + "\n")
+        (tidy / f"kept_features_{tag}{name}_smallest.txt").write_text("\n".join(smallest) + "\n")
         base = float(rounds[rounds.model == name].base_miss.iloc[0])
         print(
             f"{name}: list after round {chosen}: {len(kept)} features, miss {miss:.4f}"
@@ -243,12 +256,21 @@ def main() -> None:
         action="store_true",
         help="rewrite the kept lists from the saved rounds, without refitting",
     )
+    ap.add_argument(
+        "--ahead",
+        action="store_true",
+        help="prune the ahead model: the late groups are left out from the start",
+    )
     args = ap.parse_args()
     tidy = args.tidy_dir
     dictionary = pd.read_parquet(tidy / "features_wide_dictionary.parquet")
+    tag, file_tag = ("ahead_", "_ahead") if args.ahead else ("", "")
+    if args.ahead:
+        dictionary = dictionary[~dictionary.group.isin(LATE_GROUPS)].reset_index(drop=True)
     if args.choose_only:
-        rounds = pd.read_parquet(tidy / "prune_rounds.parquet")
-        write_lists(tidy, rounds, pd.read_parquet(tidy / "prune_removed.parquet"), dictionary)
+        rounds = pd.read_parquet(tidy / f"prune_rounds{file_tag}.parquet")
+        removed = pd.read_parquet(tidy / f"prune_removed{file_tag}.parquet")
+        write_lists(tidy, rounds, removed, dictionary, tag)
         return
     df = pd.read_parquet(tidy / "features_wide.parquet")
     cols = dictionary.name.tolist()
@@ -271,11 +293,11 @@ def main() -> None:
             f" {final:.4f}; {time.time() - started:.0f}s so far",
             flush=True,
         )
-    suffix = "" if set(args.models) == set(PRUNED) else "_" + "_".join(args.models)
+    suffix = file_tag + ("" if set(args.models) == set(PRUNED) else "_" + "_".join(args.models))
     rounds, removed = pd.DataFrame(rounds), pd.DataFrame(removed)
     rounds.to_parquet(tidy / f"prune_rounds{suffix}.parquet", index=False)
     removed.to_parquet(tidy / f"prune_removed{suffix}.parquet", index=False)
-    write_lists(tidy, rounds, removed, dictionary)
+    write_lists(tidy, rounds, removed, dictionary, tag)
 
 
 if __name__ == "__main__":

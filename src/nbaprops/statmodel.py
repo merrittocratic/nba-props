@@ -113,16 +113,18 @@ def cols_for(cols, name: str) -> list[str]:
     return cols[name] if isinstance(cols, dict) else cols
 
 
-def load_kept(tidy: Path, dictionary: pd.DataFrame) -> dict[str, list[str]]:
+def load_kept(tidy: Path, dictionary: pd.DataFrame, ahead: bool = False) -> dict[str, list[str]]:
     """Feature lists per model from kept_features_<model>.txt (written by nbaprops.prune).
 
     The one-step model for a stat gets the union of the minutes list and that stat's rate
-    list, in dictionary order.
+    list, in dictionary order. With ahead=True the lists are the ahead model's
+    (kept_features_ahead_<model>.txt).
     """
     order = dictionary.name.tolist()
+    tag = "ahead_" if ahead else ""
 
     def read(name: str) -> set[str]:
-        return set((tidy / f"kept_features_{name}.txt").read_text().split())
+        return set((tidy / f"kept_features_{tag}{name}.txt").read_text().split())
 
     minutes = read("minutes")
     kept = {"minutes": [c for c in order if c in minutes]}
