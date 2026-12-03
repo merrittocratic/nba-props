@@ -562,6 +562,57 @@ minutes 6, 12, 18, 24, 30, 36 and 42), 1,671,684 rows over 11,040 games, with a
 reconciliation against the box scores printed on each run. No model uses it yet (catalog
 Part E8).
 
+### Ahead model and tip-off model
+
+Two versions of the stat model, by when the prediction is made:
+
+- **tip-off model**: all 12 groups, including the late groups (availability, teammates out,
+  game market), which are known only shortly before the game. For the closing-line
+  comparison.
+- **ahead model**: no late groups. For anything written a day or more before the game.
+
+```sh
+uv run --group model python -m nbaprops.prune --tidy-dir data/tidy_long --ahead
+```
+
+`--ahead` prunes on a table without the late groups and writes
+`kept_features_ahead_<model>.txt` (and `prune_rounds_ahead.parquet`,
+`prune_removed_ahead.parquet`). `--tolerance` sets how much worse a cut may make the miss
+before it is refused (default 0). The ahead model is pruned but not tuned.
+
+### Walk-forward predictions and simulation
+
+```sh
+uv run --group model python -m nbaprops.walkforward --tidy-dir data/tidy_long [--ahead]
+uv run --group model python -m nbaprops.simulate --tidy-dir data/tidy_long [--ahead] [--draws 2000]
+```
+
+`walkforward` predicts each season from 2020-21 to 2023-24 with models fitted on earlier
+seasons only, and 2024-25 with models fitted through 2023-24. It writes
+`data/tidy_long/walkforward.parquet` (`walkforward_ahead.parquet` with `--ahead`). These
+are predictions for games the model had not seen, which the simulation needs.
+
+`simulate` draws 2,000 versions of each 2024-25 player-game (minutes first, then points,
+rebounds, assists and threes given the minutes) and writes the quantiles to
+`data/tidy_long/simulated_validation.parquet` (`simulated_validation_ahead.parquet`).
+Version A ties the stats together through the shared minutes draw; version B also links
+the four rates. Everything it fits comes from the 2020-21 to 2023-24 walk-forward
+predictions. It prints its scores beside the current method for combined totals and beside
+treating the stats as independent. `statmodel.final_predictions` is unchanged: the two run
+side by side (catalog E11).
+
+### Reasons behind one prediction
+
+```sh
+uv run --group model python -m nbaprops.reasons --tidy-dir data/tidy_long --player "Stephen Curry" --date 2025-01-09 --stat pts --ahead
+```
+
+Splits one prediction into the contribution of each feature group and of the top features
+(`--top`, default 6), in units of the stat, measured from the model's average prediction
+for the player's previous 20 games. It uses SHAP values, computed when the command runs
+and printed; nothing is written to disk. `reasons.explain(...)` returns the same table as a
+DataFrame (catalog E12).
+
 ### Tuning (Databricks)
 
 `deploy/databricks/` holds an Optuna search that runs one model per serverless task:

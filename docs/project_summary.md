@@ -81,11 +81,38 @@ trials (the eighth, one-step threes, ran 48), so their settings are barely searc
 their tuned scores are level with the fixed settings. Minutes x rate on pruned lists
 with these settings: minutes 4.330, points 4.376, rebounds 1.827, assists 1.284, threes
 0.872, points+rebounds 5.236, points+rebounds+assists 5.660 (pruned, untuned: 4.346,
-4.383, 1.828, 1.286, 0.873, 5.244, 5.668). Against expectation: no. A second pass for
-the seven cut-short models (three-hour search each) was started the same day; rerun
-`deploy/databricks/collect.py` and the `--kept --tuned` validation when it ends. The
+4.383, 1.828, 1.286, 0.873, 5.244, 5.668). Against expectation: no. A second pass
+gave the seven cut-short models a three-hour search each: rebounds rate ran all 50
+trials, the others 24 to 44, threes rate only 8 (its 483-feature list makes a trial take
+about 22 minutes). With the second-pass settings minutes x rate scores minutes 4.330,
+points 4.379, rebounds 1.827, assists 1.285, threes 0.872, points+rebounds 5.238,
+points+rebounds+assists 5.662: level with the first pass (points is 0.003 worse). Outside
+the minutes model, tuning is worth 0.1% or less to minutes x rate. Decision: keep the
+tuned settings (`data/tidy_long/tuned_settings.json`); no further search planned. The
 search is judged on the inner split, but the settings are then used on a table whose
 features were pruned on 2024-25, so these scores carry the same small optimism as E5.
+
+**Ahead and tip-off models (2026-12-02).** The stat model now has two named versions. The
+tip-off model uses all 12 groups. The ahead model leaves out the late groups
+(availability, teammates out, game market), which are not known a day or more before the
+game; it is the one content is written from. It has its own pruned lists (minutes 98
+features, points rate 55, rebounds rate 15, assists rate 47, threes rate 454) and is not
+tuned. On 2024-25, minutes x rate, ahead against tip-off: minutes 4.743 against 4.346,
+points 4.498 against 4.383, rebounds 1.872 against 1.828, assists 1.307 against 1.286,
+threes 0.884 against 0.873 (catalog E10).
+
+**Simulation (2026-12-02).** `walkforward` gives predictions for 2020-21 to 2023-24 from
+models fitted on earlier seasons only. `simulate` uses their misses to draw 2,000 versions
+of each 2024-25 player-game: version A draws minutes first and the stats given minutes;
+version B also links the four rates. Share of results inside the 10%-to-90% range for
+points+rebounds+assists (target 80%), ahead model: version A 78.6%, version B 79.6%, the
+current method 80.8%, stats treated as independent 71.7%. Version B's middle estimate
+misses by 5.852 against 5.870. The simulation is slightly narrow for bench players and for
+points. Both methods are kept side by side; `statmodel.final_predictions` is unchanged
+(catalog E11). Not built: version C (PyTorch quantiles), charts, the teammates step.
+
+**Reasons (2026-12-02).** `reasons` splits one prediction into contributions by feature
+group and feature, in units of the stat, with SHAP values (catalog E12).
 
 Expectations, observed results and the caveats are in `docs/eda_catalog.md`, Part E.
 
@@ -187,6 +214,9 @@ regenerate) and prints the numbers quoted in the catalog.
 | `statmodel` | The main model: predicts minutes, points, rebounds, assists and threes with no prop line; four model families side by side; `--kept` and `--tuned` use pruned lists and tuned settings |
 | `torchmodel` | PyTorch network for the five targets with 19 quantiles each (an experiment; needs the `torch` group) |
 | `ingame` | In-game checkpoint table, one row per player per checkpoint; no model yet |
+| `walkforward` | Predictions for each season from models fitted on earlier seasons only; tip-off or ahead (`--ahead`) |
+| `simulate` | Monte Carlo draws of each validation player-game (versions A and B), scored beside the current combined-total method |
+| `reasons` | One prediction split into contributions by feature group and feature (SHAP), in units of the stat |
 | `deploy/databricks/` | `tune.py` (one Optuna task), `tune_job.json` (10 tasks), `collect.py` (writes the tuned settings) |
 | `baseline` | Over/under at the main line: market price, recalibrated price, boosted trees |
 | `negbin` | Full distribution of the stat (negative binomial), all six markets, plus the ladder test |
@@ -344,10 +374,12 @@ Two limits to keep in mind:
 - A model of the *earlier* price (open or morning), where the EDA says information is
   not yet priced in.
 - Part C tracking features (shot locations are already in hand from the plays table).
-- For the stat model: tuned settings (Databricks search; results pending); a test-season
+- For the stat model: tuning the ahead model; a test-season
   run after the 2026-12-02 leak fixes; sequence models on the in-game checkpoints; a second
   PyTorch version (the first is untuned); the optional arfs first cut from the pruning plan
   (not run).
 - Running the rest of this inside Databricks. The tuning search is the first job; the stat
   model still runs on the laptop.
-- Monte Carlo for combined markets; a hierarchical (MCMC) model.
+- Monte Carlo: version C, charts and the teammates step (`docs/workplan_montecarlo.md`);
+  predictions for games not yet played and "if he starts / if he sits" scenarios.
+- A Markov chain of possessions; a hierarchical (MCMC) model of per-36 rates.

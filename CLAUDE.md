@@ -84,9 +84,23 @@ were not scored on 2026-12-02.
 It trains on nine seasons in `data/tidy_long/` (ESPN box scores and play-by-play back to
 2018-19; prop lines still start in May 2023). Play-by-play (`nbaprops.plays`) and who is on
 the floor (`stints`) feed it. `baseline`, `negbin` and `skewnormal` are earlier step 2 work
-that sees the line. Boosted trees remain the main model. Not done yet: tuned results (the
-Databricks search is pending), a test-season run after the leak fixes, sequence models on
-the in-game checkpoints, and Part C tracking data.
+that sees the line. Boosted trees remain the main model.
+
+The stat model has two named versions. The **tip-off model** uses all 12 groups. The
+**ahead model** leaves out the late groups (`statmodel.LATE_GROUPS`: availability,
+teammates out, game market), which are not known a day or more before a game. Steve
+writes one to three days ahead, so the ahead model is the main one for content; the
+tip-off model is for the closing-line comparison. Say which one a number comes from.
+
+`nbaprops.walkforward` gives out-of-sample predictions for 2020-21 to 2023-24,
+`nbaprops.simulate` is the Monte Carlo layer (versions A and B, scored beside the current
+combined-total method, which stays in `statmodel.final_predictions`), and
+`nbaprops.reasons` splits one prediction into feature contributions (catalog E10 to E12).
+The Databricks tuning search is done and its gain outside minutes is 0.1% or less.
+
+Not done yet: a test-season run after the leak fixes (waits for Steve's go-ahead), the
+rest of `docs/workplan_montecarlo.md`, predictions for games not yet played, sequence
+models on the in-game checkpoints, and Part C tracking data.
 
 ## Production and data
 
@@ -119,6 +133,10 @@ uv run --group model python -m nbaprops.prune --tidy-dir data/tidy_long      # p
 uv run --group model python -m nbaprops.importance --tidy-dir data/tidy_long --kept   # importance on pruned lists
 uv run --group model --group torch python -m nbaprops.torchmodel --tidy-dir data/tidy_long --features data/tidy_long/kept_features_union.txt --compare-boosted
 uv run --group model python -m nbaprops.ingame --tidy-dir data/tidy_long     # in-game checkpoint table
+uv run --group model python -m nbaprops.prune --tidy-dir data/tidy_long --ahead   # prune the ahead model (no late groups)
+uv run --group model python -m nbaprops.walkforward --tidy-dir data/tidy_long [--ahead]   # out-of-sample predictions by season
+uv run --group model python -m nbaprops.simulate --tidy-dir data/tidy_long [--ahead]      # Monte Carlo, validation season
+uv run --group model python -m nbaprops.reasons --tidy-dir data/tidy_long --player "Stephen Curry" --date 2025-01-09 --stat pts --ahead
 uv run --group model python -m nbaprops.features      # line-based feature table
 uv run --group model python -m nbaprops.<model>       # baseline, negbin, skewnormal
 ```

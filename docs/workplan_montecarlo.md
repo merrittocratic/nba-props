@@ -3,6 +3,16 @@
 Written 2026-12-02 for a later session. Read this file in full in a fresh context, then
 carry it out. Delete it when the work is done.
 
+## Status (2026-12-03)
+
+Done on 2026-12-02: the ahead-model pruning (`prune --ahead`), walk-forward predictions
+(`nbaprops.walkforward`), step 0, versions A and B of step 1 (`nbaprops.simulate`), the
+scoring tables of step 3 on both models, and the write-up (catalog E10 to E12). The
+reasons breakdown was also built (`nbaprops.reasons`), ahead of the "later plan" below.
+
+Left in this plan: version C (network quantiles), the two charts in step 3, step 2
+(teammates and the game), and the narrow range for bench players and for points.
+
 ## Why
 
 Every stat model so far predicts one stat at a time. The combined totals (points +

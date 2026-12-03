@@ -1696,8 +1696,89 @@ trials (the eighth, one-step threes, ran 48), so their settings are barely searc
 their tuned scores are level with the fixed settings. Minutes x rate on pruned lists
 with these settings: minutes 4.330, points 4.376, rebounds 1.827, assists 1.284, threes
 0.872, points+rebounds 5.236, points+rebounds+assists 5.660 (pruned, untuned: 4.346,
-4.383, 1.828, 1.286, 0.873, 5.244, 5.668). Against expectation: no. A second pass for
-the seven cut-short models (three-hour search each) was started the same day; rerun
-`deploy/databricks/collect.py` and the `--kept --tuned` validation when it ends. The
+4.383, 1.828, 1.286, 0.873, 5.244, 5.668). Against expectation: no. A second pass
+gave the seven cut-short models a three-hour search each: rebounds rate ran all 50
+trials, the others 24 to 44, threes rate only 8 (its 483-feature list makes a trial take
+about 22 minutes). With the second-pass settings minutes x rate scores minutes 4.330,
+points 4.379, rebounds 1.827, assists 1.285, threes 0.872, points+rebounds 5.238,
+points+rebounds+assists 5.662: level with the first pass (points is 0.003 worse). Outside
+the minutes model, tuning is worth 0.1% or less to minutes x rate. Decision: keep the
+tuned settings (`data/tidy_long/tuned_settings.json`); no further search planned. The
 search is judged on the inner split, but the settings are then used on a table whose
 features were pruned on 2024-25, so these scores carry the same small optimism as E5.
+
+### E10. Ahead model and tip-off model
+- **Question:** what does the model score when it knows nothing from the night of the
+  game? Steve writes a day or two ahead, when starting lineups and the inactive list are
+  not known. `starting` (in tonight's lineup, read from the box score) is the largest
+  single feature of the minutes model (E6), so the scores in E3 only hold at tip-off.
+- **Two named models:** the **tip-off model** has the late groups (availability, teammates
+  out, game market) and is kept for the closing-line comparison. The **ahead model** has
+  none of them and is the one for content.
+- **Method:** `python -m nbaprops.prune --ahead` prunes the 836 non-late features the same
+  way as E5 and writes `kept_features_ahead_<model>.txt`.
+- **Expected (written before the run):** full-table minutes miss near 4.75; minutes keeps
+  more features than the tip-off model's 107; the rate models' lists change little.
+- **Observed:** minutes 98 features (4.770 -> 4.743); rate_pts 55 (4.514 -> 4.505);
+  rate_ast 47 (1.312 -> 1.308); rate_fg3m 454 (0.886 -> 0.885). rate_reb removed nothing
+  at zero tolerance (its first cut missed by 0.0002, which is noise), so it was rerun with
+  `--tolerance 0.0005`: 15 features (1.8763 -> 1.8745). Walk-forward 2024-25 miss of the
+  ahead model (minutes x rate): minutes 4.743, points 4.498, rebounds 1.872, assists
+  1.307, threes 0.884, against 4.346 / 4.383 / 1.828 / 1.286 / 0.873 at tip-off.
+- **Against expectation:** yes on the minutes list (98, fewer than 107, not more).
+- **Decision:** both models kept. Headline content numbers come from the ahead model.
+  The ahead model is not tuned. Same caveat as E5: pruned on 2024-25.
+
+### E11. Walk-forward predictions and the simulation (`nbaprops.walkforward`, `nbaprops.simulate`)
+- **Question:** does drawing a player's whole game (minutes first, then each stat) give
+  better ranges for combined totals than what `statmodel` does today (a range shape
+  fitted to the summed prediction) or than treating the stats as unrelated?
+- **Method:** `walkforward` predicts each of 2020-21 to 2023-24 from the seasons before
+  it, and 2024-25 from all earlier seasons. Everything the simulation fits (minutes
+  residuals by predicted-minutes bin, spread per stat and minutes tier, the link between
+  a minutes surprise and the scoring rate, the copula) uses the walk seasons only;
+  2024-25 is only scored. Version A: shared minutes draw. Version B: A plus a Gaussian
+  copula between the four stats. 2,000 draws per player-game. Version C (network
+  quantiles), charts and the teammates step were not built.
+- **Expected:** misses of points, rebounds and assists move together (0.1 to 0.3),
+  mostly through minutes; the independent version is too narrow; B is nearer 80% than A.
+- **Observed, walk seasons:** residual correlations minutes-points 0.52, points-rebounds
+  0.28, points-assists 0.14, points-threes 0.66 (tip-off; ahead 0.54, 0.30, 0.17, 0.66).
+  When minutes come in 8 or more under the prediction, points per minute is 0.83 of
+  expected and threes 0.78; 8 or more over, 1.07 and 1.12.
+- **Observed, 2024-25, share of results inside the 10%-90% range (target 80%):**
+
+  | Model | Total | A | B | statmodel | independent |
+  |---|---|---|---|---|---|
+  | Tip-off | pts+reb | 78.3 | 79.1 | 81.2 | 75.0 |
+  | Tip-off | pts+reb+ast | 78.4 | 79.6 | 81.0 | 72.6 |
+  | Ahead | pts+reb | 78.4 | 79.2 | 80.9 | 74.6 |
+  | Ahead | pts+reb+ast | 78.6 | 79.6 | 80.8 | 71.7 |
+
+  Average miss of the middle estimate, pts+reb+ast: tip-off B 5.633, statmodel 5.651;
+  ahead B 5.852, statmodel 5.870. Pinball loss is level (ahead 2.175 both). The
+  simulation's points range is a little narrow (78.0% inside, 13.0% under its 10% point,
+  ahead) and its combined ranges are narrow for players predicted under 15 minutes (B
+  76.9% against statmodel 80.4%, ahead). The share columns rebuild a curve from 19
+  whole-number quantiles; all models are measured the same way.
+- **Caveats:** the walk seasons before 2023-24 have no game-market data, so the tip-off
+  walk residuals come from models without it. The pruned lists were chosen on 2024-25.
+- **Against expectation:** no. Not expected: statmodel's direct range is as well
+  calibrated as it is.
+- **Decision (Steve, 2026-12-02):** run both side by side; `statmodel` keeps giving
+  combined totals their range and the simulation's are written next to them.
+
+### E12. Reasons behind one prediction (`nbaprops.reasons`)
+- **Question:** can one prediction be split into a handful of reasons a reader can follow?
+- **Method:** SHAP contributions for the one-step boosted model, against the player's own
+  previous 20 games as the baseline, converted from the log scale to the stat's units so
+  that they add up exactly, rolled up by feature group (with what moved up and what
+  moved down) and listed by feature. Falls back to a rougher method, and says so, when
+  the row has blank features (early season).
+- **Expected:** for ahead points, rates plus form carry more than half the gap.
+- **Observed:** direction yes, size no. The gaps against a player's own recent games are
+  small: Stephen Curry, 2025-01-09, ahead model: baseline 23.4, prediction 24.4; form
+  +1.0, game flow +0.5, opponent -0.2, rates -0.2. Typical gaps are a point or less.
+- **Against expectation:** partly (form, not rates, carries it).
+- **Decision:** keep as a writing tool. Read each block with the method line it prints.
+
