@@ -33,13 +33,38 @@ played. This plan closes that gap, end to end, for the ahead model.
 - The main model does not see the betting line. No late groups in the ahead model.
 - ASCII only. Leave everything uncommitted and list proposed commits at the end. Agents
   never run git commands. No Co-Authored-By trailer.
-- Capture path is off limits. No Odds API calls. Runs on the laptop; no Databricks.
+- Capture path is off limits. No Odds API calls. Runs on the laptop, except step 0.
+- Databricks (step 0 only): `--profile DEFAULT` on every command, Steve's personal
+  workspace on his card, $100 a day cap, serverless. Say what a run costs before it starts.
 - seed 42; a rerun repeats exactly.
 - No content prose in this repo.
 
 ## Steps
 
-### 1. Score the test seasons once (needs Steve's yes first)
+### 0. Tune the ahead model on Databricks (start first; it runs in the background)
+
+The ahead model is pruned but not tuned. The search already exists in
+`deploy/databricks/` (read its README): `tune.py` runs one model's Optuna study per
+serverless task, `tune_job.json` holds the tasks, `collect.py` writes the settings file.
+It reads `kept_features_<model>.txt` from the volume, so it tunes the tip-off lists as it
+stands. Changes needed, all small:
+
+- An `--ahead` option in `tune.py` that reads `kept_features_ahead_<model>.txt`, and a
+  results folder of its own so the tip-off settings are not overwritten.
+- Upload the five ahead lists to the volume; a job file for the ahead tasks (minutes and
+  the four rate models are enough; the one-step and ridge tasks are optional).
+- `collect.py --out data/tidy_long/tuned_settings_ahead.json`, and a way for
+  `statmodel`, `walkforward` and the forecast to use it for the ahead model.
+- Run the archived smoke job first (`archive/deploy/databricks/tune_job_smoke.json`).
+
+Use the second pass's limits (180-minute studies). Cost on 2026-12-02 for that pass: about
+24 task-hours, about $8. Expected: minutes improves by about 0.4% (4.743 to about 4.72),
+the four stats by 0.1% or less, as with the tip-off model. If the gain is that small,
+say so and keep the settings anyway; no second search.
+
+Steps 2 to 7 do not wait for this. Step 1 does.
+
+### 1. Score the test seasons once (needs Steve's yes first; after step 0 has finished)
 
 Ask before running. Then, once: both models (tip-off and ahead), minutes x rate on kept
 lists with the tuned settings where they exist, fitted through 2024-25 and scored on every
@@ -113,7 +138,7 @@ it distorts the likelihoods.
 ## How to run it
 
 - Small workflows in sequence, under 10 agents each, Sonnet implementing and the stronger
-  model reviewing. Steps 2 and 3 first, then 4 and 5 in parallel, then 6 and 7.
+  model reviewing. Step 0 is launched first by the orchestrator. Steps 2 and 3 first, then 4 and 5 in parallel, then 6 and 7.
 - The reviewer checks one thing above all: no upcoming row uses anything from the game
   it predicts or from a later game.
 - Finish with a report in the reply: test-season results (if run), a sample of the
