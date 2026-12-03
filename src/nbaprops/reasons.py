@@ -78,6 +78,36 @@ back to the path-dependent difference, where blank-valued features dominate (for
 games are about a point or less, so the reasons are small nudges. About 60 seconds a run,
 nearly all of it fitting the boosted model. The explained model is the untuned one-step
 boosted model, not minutes x rate and not the tuned setting.
+
+Season table (--season-table): the same split for every player-game of the validation
+season (2024-25) and every target, written to data/tidy_long:
+
+    reasons_groups[_ahead].parquet    one row per player-game, stat and feature group:
+                                      contribution (net, stat units), up, down, n_features,
+                                      with the baseline, prediction, actual and method
+    reasons_features[_ahead].parquet  the --top features by absolute contribution per
+                                      player-game and stat, with value and meaning
+
+    uv run --group model python -m nbaprops.reasons --tidy-dir data/tidy_long \
+        --season-table [--ahead] [--stats pts reb] [--jobs 8]
+
+Each row is split exactly as the one-game command splits it (same model, same baseline
+games, same choice of method; `method` and `baseline_kind` are columns, so rows can be
+filtered to one construction). Baseline games can come from 2023-24, which the model was
+trained on.
+
+Expected for the season table (written before the first run, 2026-12-03; ahead model):
+for points, "form" and "rates" have the largest average absolute contribution, each 0.3 to
+0.6 points; "opponent", "team" and "context" are each under 0.2; the median absolute gap
+between prediction and baseline is 0.5 to 1.0 points. About 40% of points rows have a blank
+feature (measured before the run) and so use the path-dependent difference, more early in
+the season.
+Observed (2026-12-03, ahead model, 28,265 player-games per target): against expectation.
+Points, average absolute contribution: form 1.09, role 0.28, opponent 0.23, context 0.19,
+game flow 0.13, rates 0.12, team 0.10. Median absolute gap 1.04 points; 10.6% of
+player-games have a gap of 3 points or more. Methods for points: interventional 57.4%,
+path-dependent difference 40.8%, league baseline 1.8%; the two main methods agree on group
+sizes except opponent (0.31 against 0.13). About 25 minutes with --jobs 8.
 """
 
 from __future__ import annotations
@@ -119,6 +149,25 @@ def log_mean(p: float, b: float) -> float:
     return float((p - b) / (np.log(p) - np.log(b)))
 
 
+def _interventional(model, x: np.ndarray, clean: np.ndarray) -> tuple[np.ndarray, float, bool]:
+    """Interventional SHAP of one row (1 x features) against `clean` background rows.
+
+    Returns (phi, raw baseline, adds_up). shap's tree conversion can miss the model output
+    (seen when the training data had no blanks), so the caller trusts the split only when
+    it adds up.
+    """
+    import shap  # imported here: only this module needs it
+
+    explainer = shap.TreeExplainer(model, data=clean, feature_perturbation="interventional")
+    phi = np.asarray(explainer.shap_values(x, check_additivity=False)).reshape(-1)
+    base_raw = float(np.ravel(explainer.expected_value)[0])
+    ok = abs(base_raw + phi.sum() - np.log(model.predict(x)[0])) <= 1e-6
+    return phi, base_raw, bool(ok)
+
+
+PATH_DIFF = "path-dependent difference (blanks present or interventional did not add up)"
+
+
 def decompose(
     model,
     x_row: np.ndarray,
@@ -151,12 +200,7 @@ def decompose(
         clean = bg[~np.isnan(bg).any(axis=1)]
         done = False
         if not np.isnan(x).any() and len(clean) >= MIN_BACKGROUND:
-            explainer = shap.TreeExplainer(model, data=clean, feature_perturbation="interventional")
-            phi = np.asarray(explainer.shap_values(x, check_additivity=False)).reshape(-1)
-            base_raw = float(np.ravel(explainer.expected_value)[0])
-            # shap's tree conversion can miss the model output (seen when the training data had
-            # no blanks); only trust the interventional split when it adds up
-            done = abs(base_raw + phi.sum() - np.log(model.predict(x)[0])) <= 1e-6
+            phi, base_raw, done = _interventional(model, x, clean)
             method = "interventional"
             arith = float(model.predict(clean).mean())
         if not done:
@@ -165,7 +209,7 @@ def decompose(
             every = np.asarray(explainer.shap_values(both, check_additivity=False))
             phi = every[0] - every[1:].mean(axis=0)
             base_raw = float(np.log(model.predict(bg)).mean())
-            method = "path-dependent difference (blanks present or interventional did not add up)"
+            method = PATH_DIFF
             arith = float(model.predict(bg).mean())
     else:
         explainer = shap.TreeExplainer(model)
@@ -381,6 +425,202 @@ def explain(
     return out
 
 
+KEYS = ["espn_game_id", "espn_player_id", "player_name", "team", "opponent", "tip_utc", "season"]
+
+
+def _chunk(model, x: np.ndarray, jobs: list[tuple[int, np.ndarray]]) -> list:
+    """Interventional splits for several rows; `jobs` is (row position, background positions)."""
+    return [(i, *_interventional(model, x[i : i + 1], x[bg])) for i, bg in jobs]
+
+
+def split_rows(
+    model, x: np.ndarray, targets: np.ndarray, backgrounds: list[np.ndarray], jobs: int = 1
+) -> dict:
+    """Split many rows of `x`, each against its own background rows, as `decompose` would.
+
+    `targets` are row positions in `x`; `backgrounds[k]` are the positions of the earlier
+    games of the same player for targets[k] (may be short or empty: league baseline).
+    Returns arrays aligned with `targets`: "units" and "phi" (rows x features), "baseline",
+    "prediction", "method", "n_background".
+    """
+    import shap
+    from joblib import Parallel, delayed
+
+    explainer = shap.TreeExplainer(model)
+    need = np.unique(np.concatenate([targets, *backgrounds]).astype(int))
+    where = np.full(len(x), -1)
+    where[need] = np.arange(len(need))
+    path = np.asarray(explainer.shap_values(x[need], check_additivity=False))
+    raw = np.log(model.predict(x[need]))
+    league_raw = float(np.ravel(explainer.expected_value)[0])
+    blank = np.isnan(x).any(axis=1)
+
+    todo = []
+    for k, (i, bg) in enumerate(zip(targets, backgrounds, strict=True)):
+        clean = bg[~blank[bg]]
+        if len(bg) >= MIN_BACKGROUND and not blank[i] and len(clean) >= MIN_BACKGROUND:
+            todo.append((k, int(i), clean))
+    size = 200
+    parts = [todo[a : a + size] for a in range(0, len(todo), size)]
+    done = Parallel(n_jobs=jobs)(
+        delayed(_chunk)(model, x, [(i, clean) for _, i, clean in part]) for part in parts
+    )
+    inter = {}
+    for part, res in zip(parts, done, strict=True):
+        for (k, _, _), (_, phi, base_raw, ok) in zip(part, res, strict=True):
+            if ok:
+                inter[k] = (phi, base_raw)
+
+    n, f = len(targets), x.shape[1]
+    phi_all, units = np.zeros((n, f)), np.zeros((n, f))
+    baseline, prediction = np.zeros(n), np.zeros(n)
+    method = np.empty(n, dtype=object)
+    for k, (i, bg) in enumerate(zip(targets, backgrounds, strict=True)):
+        if k in inter:
+            phi, base_raw = inter[k]
+            method[k] = "interventional"
+        elif len(bg) >= MIN_BACKGROUND:
+            phi = path[where[i]] - path[where[bg]].mean(axis=0)
+            base_raw = float(raw[where[bg]].mean())
+            method[k] = PATH_DIFF
+        else:
+            phi, base_raw = path[where[i]], league_raw
+            method[k] = "league average"
+        total = base_raw + float(phi.sum())
+        if abs(total - raw[where[i]]) > 1e-6:
+            raise RuntimeError(f"SHAP values do not add up for row {i}: {total} vs {raw[where[i]]}")
+        baseline[k], prediction[k] = np.exp(base_raw), np.exp(total)
+        phi_all[k] = phi
+        units[k] = phi * log_mean(prediction[k], baseline[k])
+    return {
+        "units": units,
+        "phi": phi_all,
+        "baseline": baseline,
+        "prediction": prediction,
+        "method": method,
+        "n_background": np.array([len(b) for b in backgrounds]),
+    }
+
+
+def earlier_games(df: pd.DataFrame, targets: np.ndarray) -> list[np.ndarray]:
+    """For each target row position: positions of the player's previous BACKGROUND_GAMES games."""
+    order = df.reset_index(drop=True).sort_values(["player_key", "tip_utc"], kind="stable")
+    pos = order.index.to_numpy()
+    start = np.r_[
+        0, np.flatnonzero(order.player_key.to_numpy()[1:] != order.player_key.to_numpy()[:-1]) + 1
+    ]
+    first = np.repeat(start, np.diff(np.r_[start, len(pos)]))  # start of each row's player block
+    rank = np.empty(len(pos), dtype=int)
+    rank[pos] = np.arange(len(pos))
+    out = []
+    for i in targets:
+        r = rank[i]
+        out.append(pos[max(first[r], r - BACKGROUND_GAMES) : r])
+    return out
+
+
+def season_frames(
+    df: pd.DataFrame,
+    model,
+    cols: list[str],
+    stat: str,
+    dictionary: pd.DataFrame,
+    top: int = 6,
+    jobs: int = 1,
+    season: int = VALIDATION,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(group rows, top-feature rows) for every row of `season` in `df`, for one stat."""
+    df = df.reset_index(drop=True)
+    x = df[cols].to_numpy(float)
+    targets = np.flatnonzero((df.season == season).to_numpy())
+    res = split_rows(model, x, targets, earlier_games(df, targets), jobs)
+    info = dictionary.set_index("name")
+    group = np.array([info.group[c] for c in cols])
+    names = list(dict.fromkeys(group))
+    units = res["units"]
+    head = df.loc[targets, KEYS].reset_index(drop=True)
+    head["stat"] = stat
+    head["method"] = res["method"]
+    head["baseline_kind"] = np.where(res["n_background"] >= MIN_BACKGROUND, "player", "league")
+    head["n_background"] = res["n_background"]
+    head["baseline"] = res["baseline"]
+    head["prediction"] = res["prediction"]
+    head["actual"] = df.loc[targets, stat].to_numpy()
+    blocks = []
+    for g in names:
+        u = units[:, group == g]
+        b = head.copy()
+        b["group"] = g
+        b["n_features"] = int((group == g).sum())
+        b["contribution"] = u.sum(axis=1)
+        b["up"] = u.clip(min=0).sum(axis=1)
+        b["down"] = u.clip(max=0).sum(axis=1)
+        blocks.append(b)
+    groups = pd.concat(blocks, ignore_index=True)
+
+    k = min(top, len(cols))
+    best = np.argsort(-np.abs(units), axis=1, kind="stable")[:, :k]
+    rows = np.repeat(np.arange(len(targets)), k)
+    flat = best.reshape(-1)
+    feats = head.loc[rows, [*KEYS, "stat"]].reset_index(drop=True)
+    feats["rank"] = np.tile(np.arange(1, k + 1), len(targets))
+    feats["feature"] = np.array(cols)[flat]
+    feats["group"] = group[flat]
+    feats["meaning"] = [info.meaning[c] for c in feats.feature]
+    feats["value"] = x[targets][rows, flat]
+    feats["contribution"] = units[rows, flat]
+    return groups, feats
+
+
+def season_table(
+    tidy_dir: Path, ahead: bool = False, stats: list[str] | None = None, top: int = 6, jobs: int = 1
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Fit each target's model on seasons <= TRAIN_THROUGH and split every validation row."""
+    dictionary = pd.read_parquet(tidy_dir / "features_wide_dictionary.parquet")
+    lists, note = feature_lists(tidy_dir, dictionary, ahead)
+    print(note, flush=True)
+    all_groups, all_feats = [], []
+    for stat in stats or TARGETS:
+        cols = lists[model_name(stat)]
+        want = list(dict.fromkeys([*KEYS, "player_key", *TARGETS, *cols]))
+        # never read a season after VALIDATION from disk
+        df = pd.read_parquet(
+            tidy_dir / "features_wide.parquet", columns=want, filters=[("season", "<=", VALIDATION)]
+        )
+        df = df[df.season <= VALIDATION].reset_index(drop=True)
+        train = df[df.season <= TRAIN_THROUGH]
+        model = boosted(name=model_name(stat)).fit(train[cols].to_numpy(float), train[stat])
+        groups, feats = season_frames(df, model, cols, stat, dictionary, top, jobs)
+        print(
+            f"{stat}: {groups.espn_game_id.size // groups.group.nunique()} player-games", flush=True
+        )
+        all_groups.append(groups)
+        all_feats.append(feats)
+    return pd.concat(all_groups, ignore_index=True), pd.concat(all_feats, ignore_index=True)
+
+
+def season_summary(groups: pd.DataFrame) -> str:
+    """Average absolute contribution by group and stat, the gap size and the methods used."""
+    size = groups.assign(a=groups.contribution.abs()).pivot_table(
+        index="group", columns="stat", values="a", aggfunc="mean", sort=False
+    )
+    one = groups.drop_duplicates(["espn_game_id", "espn_player_id", "stat"])
+    gap = (one.prediction - one.baseline).abs().groupby(one.stat, sort=False).median()
+    method = pd.crosstab(
+        one.method.str.split(" (", regex=False).str[0], one.stat, normalize="columns"
+    )
+    return "\n".join(
+        [
+            "Average absolute contribution by group (units of each stat):",
+            size.round(3).to_string(),
+            "Median absolute gap, prediction - baseline:",
+            gap.round(3).to_string(),
+            "Share of player-games by method:",
+            method.round(3).to_string(),
+        ]
+    )
+
+
 def _fmt(v: float) -> str:
     if pd.isna(v):
         return "blank"
@@ -449,12 +689,26 @@ def render(out: pd.DataFrame) -> str:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--tidy-dir", type=Path, default=Path("data/tidy_long"))
-    ap.add_argument("--player", required=True)
-    ap.add_argument("--date", required=True, help="YYYY-MM-DD, the game's local (US Eastern) date")
-    ap.add_argument("--stat", required=True, choices=TARGETS)
+    ap.add_argument("--player")
+    ap.add_argument("--date", help="YYYY-MM-DD, the game's local (US Eastern) date")
+    ap.add_argument("--stat", choices=TARGETS)
+    ap.add_argument("--season-table", action="store_true", help="every 2024-25 player-game")
+    ap.add_argument("--stats", nargs="+", choices=TARGETS, help="with --season-table")
+    ap.add_argument("--jobs", type=int, default=4, help="processes for --season-table")
     ap.add_argument("--ahead", action="store_true", help="no late groups (ahead model)")
     ap.add_argument("--top", type=int, default=6, help="individual features up and down")
     args = ap.parse_args()
+    if args.season_table:
+        groups, feats = season_table(args.tidy_dir, args.ahead, args.stats, args.top, args.jobs)
+        tag = "_ahead" if args.ahead else ""
+        for name, frame in (("groups", groups), ("features", feats)):
+            path = args.tidy_dir / f"reasons_{name}{tag}.parquet"
+            frame.to_parquet(path, index=False)
+            print(f"wrote {path} ({len(frame):,} rows)")
+        print(season_summary(groups))
+        return
+    if not (args.player and args.date and args.stat):
+        ap.error("--player, --date and --stat are required unless --season-table is given")
     out = explain(args.tidy_dir, args.player, args.date, args.stat, args.ahead, args.top, True)
     print(render(out))
 

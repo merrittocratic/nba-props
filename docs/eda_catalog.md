@@ -1782,3 +1782,31 @@ features were pruned on 2024-25, so these scores carry the same small optimism a
 - **Against expectation:** partly (form, not rates, carries it).
 - **Decision:** keep as a writing tool. Read each block with the method line it prints.
 
+
+### E13. Reasons for every 2024-25 player-game (`nbaprops.reasons --season-table`)
+- **Question:** across a whole season, which feature groups move the predictions, and by
+  how much?
+- **Method:** the E12 split for every 2024-25 player-game and every target, written as a
+  table: `reasons_groups[_ahead].parquet` (one row per player-game, stat and group) and
+  `reasons_features[_ahead].parquet` (the six largest features per player-game and stat).
+  Same model, baseline games and method as the one-game command; the method is a column.
+- **Expected (2026-12-03, before the run, ahead model):** for points, form and rates have
+  the largest average absolute contribution, each 0.3 to 0.6 points; opponent, team and
+  context are each under 0.2; the median absolute gap between prediction and baseline is
+  0.5 to 1.0 points. About 40% of points rows have a blank feature and use the rougher
+  method.
+- **Observed (ahead model, 28,265 player-games per target):** for points, average absolute
+  contribution by group: form 1.09, role 0.28, opponent 0.23, context 0.19, game flow
+  0.13, rates 0.12, team 0.10, on floor 0.10, shots 0.01. The median absolute gap between
+  prediction and baseline is 1.04 points; 10.6% of player-games have a gap of 3 points or
+  more. Method: 57.4% of points rows use the interventional split, 40.8% the
+  path-dependent difference (a blank feature), 1.8% the league baseline (under 5 earlier
+  games). The two main methods give similar group sizes for points except opponent (0.31
+  interventional, 0.13 path-dependent). Minutes: form 2.15, role 0.67, context 0.42;
+  median gap 1.84 minutes.
+- **Against expectation:** yes. Form is about twice the size expected and rates is far
+  smaller (0.12, expected 0.3 to 0.6): the model reads a player's level from the recent
+  averages in the form group, not from the per-36 rates. Opponent is slightly above the
+  0.2 expected; the median gap is just above the expected range.
+- **Decision:** keep the table as the source for slate-wide sorting. Compare rows within
+  one method, or filter on `method`, when ranking opponent effects.

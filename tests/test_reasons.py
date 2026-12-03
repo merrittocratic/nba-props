@@ -170,3 +170,41 @@ def test_ahead_leaves_out_late_groups_and_find_row(tidy):
     df = df[df.season <= 2025].reset_index(drop=True)
     at = reasons.find_row(df, "p3", "2024-01-05")
     assert df.loc[at].player_key == "p3"
+
+
+def test_season_frames_match_decompose(fitted):
+    """Every row of the season table is the split decompose gives for that row."""
+    model, x, dictionary = fitted
+    n = 120
+    df = pd.DataFrame(x[:n], columns=NAMES)
+    df["player_key"] = np.repeat(["a", "b", "c"], n // 3)
+    df["tip_utc"] = pd.Timestamp("2024-01-01", tz="UTC") + pd.to_timedelta(
+        np.tile(np.arange(n // 3), 3), "D"
+    )
+    df["season"] = np.where(np.tile(np.arange(n // 3), 3) < 30, 2024, 2025)
+    df.loc[df.player_key == "c", "season"] = 2025  # c has no earlier games at the start
+    for key in reasons.KEYS:
+        if key not in df:
+            df[key] = np.arange(n) if key.startswith("espn") else "x"
+    df["pts"] = 1.0
+    groups, feats = reasons.season_frames(df, model, NAMES, "pts", dictionary, top=2, season=2025)
+    one = groups.drop_duplicates(["espn_game_id"]).set_index("espn_game_id")
+    assert set(one.method.str.split(" (", regex=False).str[0]) == {
+        "interventional",
+        "path-dependent difference",
+        "league average",
+    }
+    net = groups.groupby("espn_game_id").contribution.sum()
+    assert np.allclose(net, one.prediction - one.baseline, atol=1e-6)
+    for i in one.index[:: max(1, len(one) // 25)]:
+        same = df[(df.player_key == df.player_key[i]) & (df.tip_utc < df.tip_utc[i])]
+        bg = same.sort_values("tip_utc").tail(reasons.BACKGROUND_GAMES)[NAMES].to_numpy(float)
+        parts = reasons.decompose(model, x[i], bg if len(bg) >= reasons.MIN_BACKGROUND else None)
+        assert parts["method"] == one.method[i]
+        assert parts["prediction"] == pytest.approx(one.prediction[i], rel=1e-9)
+        assert parts["baseline"] == pytest.approx(one.baseline[i], rel=1e-9)
+        got = groups[groups.espn_game_id == i].set_index("group").contribution
+        assert got["form"] == pytest.approx(parts["units"][:2].sum(), abs=1e-9)
+        assert got["role"] == pytest.approx(parts["units"][2], abs=1e-9)
+    assert feats.groupby("espn_game_id").size().eq(2).all()
+    assert (feats["rank"] <= 2).all()

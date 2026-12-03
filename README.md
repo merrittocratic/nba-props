@@ -613,6 +613,15 @@ for the player's previous 20 games. It uses SHAP values, computed when the comma
 and printed; nothing is written to disk. `reasons.explain(...)` returns the same table as a
 DataFrame (catalog E12).
 
+```sh
+uv run --group model python -m nbaprops.reasons --tidy-dir data/tidy_long --season-table --ahead --jobs 8
+```
+
+`--season-table` does the same split for every 2024-25 player-game and all five targets
+(about 25 minutes) and writes `data/tidy_long/reasons_groups[_ahead].parquet` (one row per
+player-game, stat and feature group) and `reasons_features[_ahead].parquet` (the six
+largest features per player-game and stat). Catalog E13.
+
 ### Tuning (Databricks)
 
 `deploy/databricks/` holds an Optuna search that runs one model per serverless task:
