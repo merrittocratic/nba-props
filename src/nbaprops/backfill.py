@@ -70,6 +70,12 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         action="store_true",
         help=f"shortcut: alternate ladders, region us, source {ALT_SOURCE}, from {FIRST_ALT_DAY}",
     )
+    p.add_argument(
+        "--kinds",
+        default=",".join(snapshots.KINDS),
+        help="comma-separated snapshots to take (open, morning, close), e.g. to fill a "
+        "gap in the live capture: --kinds close",
+    )
     p.add_argument("--data-dir", default="data", type=Path)
     p.add_argument("--daily-cap", default=500_000, type=int, help="backfill credits per UTC day")
     p.add_argument("--floor", default=50_000, type=int, help="stop above this many plan credits")
@@ -79,6 +85,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         args.start = max(args.start, FIRST_ALT_DAY)
     args.markets = tuple(m for m in args.markets.split(",") if m)
     args.regions = tuple(r for r in args.regions.split(",") if r)
+    args.kinds = tuple(k for k in args.kinds.split(",") if k)
+    if bad := [k for k in args.kinds if k not in snapshots.KINDS]:
+        p.error(f"--kinds: unknown {bad}; choose from {snapshots.KINDS}")
     return args
 
 
@@ -99,7 +108,9 @@ class Backfill:
         markets: tuple[str, ...] = MARKETS,
         regions: tuple[str, ...] = REGIONS,
         source: str | None = None,
+        kinds: tuple[str, ...] = snapshots.KINDS,
     ):
+        self.kinds = kinds
         if source:  # before reading what's taken for self.source
             self.source = source
         self.markets, self.regions = markets, regions
@@ -195,7 +206,7 @@ class Backfill:
 
     def run_event(self, ev: dict) -> None:
         tip = snapshots.parse_tip(ev["commence_time"])
-        for kind in snapshots.KINDS:
+        for kind in self.kinds:
             if (ev["id"], kind) in self.taken or not snapshots.window(kind, tip):
                 continue
             if reason := self.budget.check(self.full_cost + PROBE_COST * 8):
@@ -234,7 +245,7 @@ def main(argv: list[str] | None = None, http: Http | None = None, clock=utcnow) 
         daily_cap=args.daily_cap,
         monthly_floor=args.floor,
     )
-    bf = Backfill(rec, api_key, budget, args.markets, args.regions, args.source)
+    bf = Backfill(rec, api_key, budget, args.markets, args.regions, args.source, args.kinds)
 
     days = events = todo = 0
     day, oldest = args.end, None
@@ -248,7 +259,7 @@ def main(argv: list[str] | None = None, http: Http | None = None, clock=utcnow) 
         for ev in listed:
             missing = [
                 k
-                for k in snapshots.KINDS
+                for k in bf.kinds
                 if (ev["id"], k) not in bf.taken
                 and snapshots.window(k, snapshots.parse_tip(ev["commence_time"]))
             ]
@@ -264,7 +275,8 @@ def main(argv: list[str] | None = None, http: Http | None = None, clock=utcnow) 
     print(f"days listed: {days} ({args.end} back to {oldest})")
     print(f"games: {events}, snapshots not yet taken: {todo}")
     if args.dry_run:
-        print(f"planned spend: up to {todo * bf.full_cost + events * 8 * PROBE_COST} credits")
+        probes = events * 8 * PROBE_COST if "open" in bf.kinds else 0
+        print(f"planned spend: up to {todo * bf.full_cost + probes + days} credits")
     print(
         f"spent today ({args.source}): {budget.spent_today}, remaining on plan: {budget.remaining}"
     )

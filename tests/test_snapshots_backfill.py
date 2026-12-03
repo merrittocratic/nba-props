@@ -228,3 +228,15 @@ def test_backfill_alternates_use_own_source_and_markets(tmp_path, monkeypatch):
 def test_alternates_start_no_earlier_than_first_alt_day():
     args = backfill.parse_args(["--alternates", "--start", "2023-05-03", "--end", "2024-01-01"])
     assert args.start == backfill.FIRST_ALT_DAY and args.source == backfill.ALT_SOURCE
+
+
+def test_backfill_kinds_close_takes_only_the_close(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("ODDS_API_KEY", FAKE_KEY)
+    http = HistFake(posted_from=at(2025, 1, 15, 3, 7))
+    run_backfill(tmp_path, http, "--kinds", "close", "--dry-run")
+    assert "snapshots not yet taken: 1" in capsys.readouterr().out
+    assert run_backfill(tmp_path, http, "--kinds", "close") == 0
+    odds = [p for u, p in http.calls if u.endswith("/odds")]
+    assert len(odds) == 1 and odds[0]["markets"] != "player_points"  # no open probes
+    m = Manifest(tmp_path)
+    assert {k for _, k in snapshots.done(m, backfill.SOURCE)} == {"close"}
