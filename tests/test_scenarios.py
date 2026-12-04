@@ -7,10 +7,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from nbaprops import pairs, wide
-from nbaprops import scenarios as sc
-from nbaprops import simulate as sim
-from nbaprops.statmodel import STATS
+pytest.importorskip("sklearn")  # needs the `model` dependency group
+
+from nbaprops import pairs, wide  # noqa: E402
+from nbaprops import scenarios as sc  # noqa: E402
+from nbaprops import simulate as sim  # noqa: E402
+from nbaprops.statmodel import STATS  # noqa: E402
 
 N = 200
 

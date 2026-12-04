@@ -2,8 +2,11 @@
 
 import numpy as np
 import pandas as pd
+import pytest
 
-from nbaprops import walkforward as wf
+pytest.importorskip("sklearn")  # needs the `model` dependency group
+
+from nbaprops import walkforward as wf  # noqa: E402
 
 
 def fake(n_per_season: int = 400) -> pd.DataFrame:

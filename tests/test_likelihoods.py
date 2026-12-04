@@ -4,10 +4,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from nbaprops import forecast
-from nbaprops import likelihoods as lk
-from nbaprops import simulate as sim
-from nbaprops.statmodel import STATS
+pytest.importorskip("sklearn")  # needs the `model` dependency group
+
+from nbaprops import forecast  # noqa: E402
+from nbaprops import likelihoods as lk  # noqa: E402
+from nbaprops import simulate as sim  # noqa: E402
+from nbaprops.statmodel import STATS  # noqa: E402
 
 
 def fake(n: int = 3000) -> pd.DataFrame:

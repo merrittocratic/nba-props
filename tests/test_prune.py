@@ -2,8 +2,11 @@
 
 import numpy as np
 import pandas as pd
+import pytest
 
-from nbaprops import importance, prune
+pytest.importorskip("sklearn")  # needs the `model` dependency group
+
+from nbaprops import importance, prune  # noqa: E402
 
 
 def fake(rows: int = 6000):

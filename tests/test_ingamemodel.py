@@ -2,9 +2,12 @@
 
 import numpy as np
 import pandas as pd
+import pytest
 
-from nbaprops import ingamemodel as im
-from nbaprops.ingame import CHECKPOINT_MINUTES
+pytest.importorskip("sklearn")  # needs the `model` dependency group
+
+from nbaprops import ingamemodel as im  # noqa: E402
+from nbaprops.ingame import CHECKPOINT_MINUTES  # noqa: E402
 
 
 def synthetic(n_games: int = 40, players: int = 4, seed: int = 0) -> pd.DataFrame:

@@ -8,7 +8,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from nbaprops import upcoming, wide
+pytest.importorskip("sklearn")  # needs the `model` dependency group
+
+from nbaprops import upcoming, wide  # noqa: E402
 
 FIXTURES = Path(__file__).parent / "fixtures"
 TEAMS = ["Alpha", "Beta", "Gamma", "Delta"]

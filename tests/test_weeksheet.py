@@ -5,9 +5,12 @@ from datetime import date
 
 import numpy as np
 import pandas as pd
+import pytest
 
-from nbaprops import forecast as fc
-from nbaprops import weeksheet as ws
+pytest.importorskip("sklearn")  # needs the `model` dependency group
+
+from nbaprops import forecast as fc  # noqa: E402
+from nbaprops import weeksheet as ws  # noqa: E402
 
 AS_OF = date(2025, 2, 1)
 STATS_LEVELS = fc.LEVEL_NAMES

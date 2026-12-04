@@ -3,10 +3,13 @@
 import numpy as np
 import pandas as pd
 import pytest
-from scipy import stats
 
-from nbaprops import simulate as sim
-from nbaprops.statmodel import STATS
+pytest.importorskip("sklearn")  # needs the `model` dependency group
+
+from scipy import stats  # noqa: E402
+
+from nbaprops import simulate as sim  # noqa: E402
+from nbaprops.statmodel import STATS  # noqa: E402
 
 
 def fake(n: int = 3000) -> pd.DataFrame:

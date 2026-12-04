@@ -4,11 +4,16 @@ from dataclasses import replace
 
 import numpy as np
 import pandas as pd
-import torch
-from test_ingamemodel import synthetic
+import pytest
 
-from nbaprops import ingamemodel as igm
-from nbaprops import ingameseq as sq
+pytest.importorskip("torch")  # nbaprops.ingameseq needs the `torch` dependency group
+pytest.importorskip("sklearn")  # needs the `model` dependency group
+
+import torch  # noqa: E402
+from test_ingamemodel import synthetic  # noqa: E402
+
+from nbaprops import ingamemodel as igm  # noqa: E402
+from nbaprops import ingameseq as sq  # noqa: E402
 
 CFG = replace(sq.Config(), embed=8, hidden=8, max_epochs=3, patience=3, device="cpu")
 
