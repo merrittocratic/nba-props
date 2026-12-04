@@ -3,6 +3,8 @@
     uv run --group model python -m nbaprops.simulate --tidy-dir data/tidy_long
     uv run --group model python -m nbaprops.simulate --tidy-dir data/tidy_long --ahead
     (--draws 2000 is the default)
+    uv run --group model python -m nbaprops.simulate --tidy-dir data/tidy_long --ahead \
+        --test-seasons [--test-preds PATH]      (test seasons; see "Test seasons" below)
 
 Work plan workstreams 0 (baselines for combined totals), 1 (versions A and B; version C,
 the network quantiles, is NOT built tonight) and 3 (scoring tables; no charts tonight).
@@ -85,6 +87,20 @@ rotation (15 up to 28), starters (28 and over). The share columns rebuild a cdf 
 whole-number quantiles by straight lines and place the result inside it at random; plain
 counts of results below the quantile columns read differently (they are not shown).
 
+Test seasons (--test-seasons, off by default; NOT run on real data until the go-ahead of work
+plan step 1). The draws and the baseline are made for rows after 2025 from parameters fitted on
+walk + validation rows (folds "walk" and "validation" of the walk-forward file: seasons 2021
+to 2025, each predicted by a model that had not seen it; fit_params(folds=...)). The current-
+method baseline is calibrated on the validation season (2025: shape chosen on its first half
+scored on its second, fitted on all of it), as statmodel.final_predictions does for the test
+seasons. The test rows come from statmodel's output (statmodel_predictions[_ahead].parquet:
+pred_minutes, pred_<stat>, results); the per-36 rate is implied, pred_rate36_<stat> =
+pred_<stat> x 36 / pred_minutes, which is exact when minutes x rate is the family used for the
+stat (statmodel.run's best family per stat may differ; then the rate is only implied). The
+season is read off tip_utc (Eastern date; August onward starts the next season). Output:
+simulated_test[_ahead].parquet, same layout as the validation file; the tables are printed for
+all test rows and for the combined totals by season. Tests use synthetic rows only.
+
 Output: <tidy-dir>/simulated_validation.parquet (or _ahead): per player-game and model
 (A, B, statmodel, independent), quantiles 5%..95% (columns <series>_q05 ... q95) of
 minutes, each stat and each total in COMBOS (independent has no minutes and singles are
@@ -119,6 +135,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -196,9 +213,12 @@ def fit_beta(y: np.ndarray, base: np.ndarray, s: np.ndarray, alpha: np.ndarray) 
     return float(optimize.minimize_scalar(loss, bounds=(-1.5, 1.5), method="bounded").x)
 
 
-def fit_params(wf: pd.DataFrame) -> Params:
-    """Fit on fold == "walk" rows only (validation rows are ignored by construction)."""
-    walk = wf[(wf.fold == "walk") & (wf.season <= VALIDATION)]
+def fit_params(wf: pd.DataFrame, folds: tuple[str, ...] = ("walk",)) -> Params:
+    """Fit on fold == "walk" rows only (validation rows are ignored by construction).
+
+    folds=("walk", "validation") also uses the validation season's out-of-sample rows: for
+    drawing test seasons only (see "Test seasons"); the default is unchanged."""
+    walk = wf[wf.fold.isin(folds) & (wf.season <= VALIDATION)]
     pred = walk.pred_minutes.to_numpy(float)
     edges = minute_edges(pred)
     bins = np.searchsorted(edges, pred, side="right")
@@ -307,10 +327,14 @@ def cdf_quantiles(cdf: np.ndarray) -> np.ndarray:
     return np.stack([(cdf >= p - 1e-12).argmax(axis=1) for p in QUANTILES], axis=1).astype(float)
 
 
-def baselines(wf: pd.DataFrame) -> tuple[dict, dict]:
-    """statmodel-style ranges and the independent convolution, for validation rows."""
-    cal = wf[wf.season == statmodel.TRAIN_THROUGH]
-    val = wf[wf.fold == "validation"]
+def baselines(
+    wf: pd.DataFrame, cal_season: int = statmodel.TRAIN_THROUGH, target: pd.DataFrame | None = None
+) -> tuple[dict, dict]:
+    """statmodel-style ranges and the independent convolution, for validation rows.
+
+    Test seasons: cal_season=VALIDATION and target=the test rows (pred_minutes, pred_<stat>)."""
+    cal = wf[wf.season == cal_season]
+    val = wf[wf.fold == "validation"] if target is None else target
     first_half = (cal.tip_utc.rank(method="first") <= len(cal) / 2).to_numpy()
     cal_min = cal.pred_minutes.to_numpy(float)
     val_min = val.pred_minutes.to_numpy(float)
@@ -397,12 +421,7 @@ def minutes_check(val: pd.DataFrame, q: np.ndarray) -> pd.DataFrame:
     return pd.DataFrame(rows).T
 
 
-def run(tidy: Path, ahead: bool, n_draws: int) -> None:
-    name = "walkforward_ahead.parquet" if ahead else "walkforward.parquet"
-    wf = pd.read_parquet(tidy / name, filters=[("season", "<=", VALIDATION)])
-    wf = wf[wf.season <= VALIDATION].reset_index(drop=True)
-    params = fit_params(wf)
-    print(f"model: {'ahead' if ahead else 'tip-off'}; {len(params.bin_edges) + 1} minute bins")
+def print_params(params: Params) -> None:
     print(
         "negative binomial alpha by predicted-minutes tier (bench, rotation, starters), walk fold"
     )
@@ -413,6 +432,99 @@ def run(tidy: Path, ahead: bool, n_draws: int) -> None:
     )
     print("copula correlation (pts, reb, ast, fg3m), walk fold")
     print(pd.DataFrame(params.corr, index=STATS, columns=STATS).round(3).to_string())
+
+
+def season_of(tip_utc: pd.Series) -> pd.Series:
+    """Season label (end year) of a game: the Eastern date's year, plus one from August on."""
+    day = tip_utc.dt.tz_convert("America/New_York")
+    return (day.dt.year + (day.dt.month >= 8)).astype(int)
+
+
+def test_rows(preds: pd.DataFrame) -> pd.DataFrame:
+    """statmodel's prediction rows as simulate input: season, fold "test", implied rates."""
+    out = preds.reset_index(drop=True).copy()
+    out["season"] = season_of(out.tip_utc)
+    out["fold"] = "test"
+    for s in STATS:
+        out[f"pred_rate36_{s}"] = out[f"pred_{s}"] * 36 / out.pred_minutes.clip(lower=1e-6)
+    return out
+
+
+def check_predictions_fresh(tidy: Path, path: Path, ahead: bool, explicit: bool) -> None:
+    """Print the predictions file's modified time; with the default path, stop if the file is
+    older than the newest kept-features list of the same model (stale: made before the last
+    prune, e.g. the leak-era statmodel_predictions.parquet). An explicit --test-preds is trusted."""
+    stamp = datetime.fromtimestamp(path.stat().st_mtime)
+    print(f"predictions file {path} last modified {stamp:%Y-%m-%d %H:%M:%S}")
+    if explicit:
+        return
+    kept = [
+        f
+        for f in tidy.glob("kept_features_*.txt")
+        if f.name.startswith("kept_features_ahead_") == ahead
+        and not f.name.startswith("kept_features_union")
+    ]
+    if kept:
+        newest = max(kept, key=lambda f: f.stat().st_mtime)
+        if path.stat().st_mtime < newest.stat().st_mtime:
+            raise SystemExit(
+                f"STOP: {path.name} is older than {newest.name}; rerun statmodel (with"
+                f"{' --ahead' if ahead else ''}) after the last prune, or pass --test-preds"
+                " to use this file anyway"
+            )
+
+
+def run_test(tidy: Path, ahead: bool, n_draws: int, test_preds: Path | None = None) -> None:
+    """Draws and baselines for the test seasons. Only after the go-ahead (work plan step 1)."""
+    name = "walkforward_ahead.parquet" if ahead else "walkforward.parquet"
+    wf = pd.read_parquet(tidy / name, filters=[("season", "<=", VALIDATION)])
+    wf = wf[wf.season <= VALIDATION].reset_index(drop=True)
+    params = fit_params(wf, folds=("walk", "validation"))
+    print(f"model: {'ahead' if ahead else 'tip-off'}; parameters fitted on walk + validation rows")
+    print_params(params)
+    path = test_preds or tidy / (
+        "statmodel_predictions_ahead.parquet" if ahead else "statmodel_predictions.parquet"
+    )
+    check_predictions_fresh(tidy, path, ahead, explicit=test_preds is not None)
+    test = test_rows(pd.read_parquet(path))
+    test = test[test.season > VALIDATION].reset_index(drop=True)
+    print(f"test rows: {len(test):,} from {path}, seasons {sorted(test.season.unique())}")
+    results = {
+        "A": simulate(params, test, n_draws, False),
+        "B": simulate(params, test, n_draws, True),
+    }
+    base, chosen = baselines(wf, cal_season=VALIDATION, target=test)
+    print(f"statmodel range shapes chosen on validation season {VALIDATION}: {chosen}")
+    results.update(base)
+    out = tidy_table(test, results)
+    out_path = tidy / ("simulated_test_ahead.parquet" if ahead else "simulated_test.parquet")
+    out.to_parquet(out_path, index=False)
+    print(f"wrote {out_path}: {len(out):,} rows")
+    fmt = "{:.3f}".format
+    print("\nSingle stats and combined totals, test seasons (all rows)")
+    print(score_table(test, results, [*STATS, *COMBOS]).to_string(float_format=fmt))
+    print("\nMinutes (simulation versions)")
+    print(
+        score_table(test, {k: results[k] for k in ("A", "B")}, ["minutes"]).to_string(
+            float_format=fmt
+        )
+    )
+    for season in sorted(test.season.unique()):
+        print(f"\nCombined totals, season {season}")
+        print(
+            score_table(test, results, list(COMBOS), (test.season == season).to_numpy()).to_string(
+                float_format=fmt
+            )
+        )
+
+
+def run(tidy: Path, ahead: bool, n_draws: int) -> None:
+    name = "walkforward_ahead.parquet" if ahead else "walkforward.parquet"
+    wf = pd.read_parquet(tidy / name, filters=[("season", "<=", VALIDATION)])
+    wf = wf[wf.season <= VALIDATION].reset_index(drop=True)
+    params = fit_params(wf)
+    print(f"model: {'ahead' if ahead else 'tip-off'}; {len(params.bin_edges) + 1} minute bins")
+    print_params(params)
     val = wf[wf.fold == "validation"].reset_index(drop=True)
     results = {
         "A": simulate(params, val, n_draws, False),
@@ -454,8 +566,18 @@ def main() -> None:
     ap.add_argument("--tidy-dir", type=Path, default=Path("data/tidy_long"))
     ap.add_argument("--ahead", action="store_true")
     ap.add_argument("--draws", type=int, default=2000)
+    ap.add_argument(
+        "--test-seasons",
+        action="store_true",
+        help="draw for the test seasons (after the go-ahead only): parameters fitted on walk + "
+        "validation rows, rows from statmodel_predictions[_ahead].parquet",
+    )
+    ap.add_argument("--test-preds", type=Path, help="statmodel predictions file for --test-seasons")
     args = ap.parse_args()
-    run(args.tidy_dir, args.ahead, args.draws)
+    if args.test_seasons:
+        run_test(args.tidy_dir, args.ahead, args.draws, args.test_preds)
+    else:
+        run(args.tidy_dir, args.ahead, args.draws)
 
 
 if __name__ == "__main__":

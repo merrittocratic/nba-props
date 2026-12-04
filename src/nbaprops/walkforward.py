@@ -43,7 +43,10 @@ the printed table for the rest).
 Caveat: the pruned lists were chosen by fitting through 2024 and scoring on 2025, so the
 walk folds use lists selected with knowledge of their own and later seasons' outcomes;
 walk-season misses may be slightly flattering. fit_model uses the untuned boosted()
-settings, so tuned settings (statmodel.TUNED) are ignored by design.
+settings, so tuned settings (statmodel.TUNED) are ignored by design -- unless --tuned PATH
+is given (added 2026-12-03): the settings file is loaded into statmodel.TUNED, every fit uses
+its model's entry (a model with no entry keeps the fixed settings), and the output is
+walkforward[_ahead]_tuned.parquet. Without --tuned nothing changes.
 """
 
 from __future__ import annotations
@@ -53,6 +56,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from nbaprops import statmodel
 from nbaprops.importance import fit_model
 from nbaprops.statmodel import (
     MIN_RATE_MINUTES,
@@ -75,8 +79,17 @@ def fold_plan() -> list[tuple[int, str]]:
     return [*walk, (VALIDATION, "validation")]
 
 
-def predict_season(df: pd.DataFrame, season: int, kept: dict[str, list[str]]) -> pd.DataFrame:
-    """Fit on seasons < season, predict `season`. Returns keys, actuals and predictions."""
+def output_name(ahead: bool, tuned: bool) -> str:
+    """walkforward[_ahead][_tuned].parquet: a tuned run never overwrites the fixed-setting one."""
+    return "walkforward" + ("_ahead" if ahead else "") + ("_tuned" if tuned else "") + ".parquet"
+
+
+def predict_season(
+    df: pd.DataFrame, season: int, kept: dict[str, list[str]], tuned: bool = False
+) -> pd.DataFrame:
+    """Fit on seasons < season, predict `season`. Returns keys, actuals and predictions.
+
+    tuned=True fits each model at its statmodel.TUNED settings (load them first)."""
     train = df[df.season < season]
     score = df[df.season == season]
     out = score[[*KEYS, *TARGETS]].copy()
@@ -85,7 +98,8 @@ def predict_season(df: pd.DataFrame, season: int, kept: dict[str, list[str]]) ->
         # before 2023) cannot be used, and sklearn's binning errors on an all-NaN column.
         fit_rows = train[train.minutes >= MIN_RATE_MINUTES] if name != "minutes" else train
         cols = [c for c in kept[name] if fit_rows[c].notna().any()]
-        model = fit_model(name, train, cols)
+        extra = {"tuned": True} if tuned else {}  # the default call is unchanged
+        model = fit_model(name, train, cols, **extra)
         pred = model.predict(score[cols].to_numpy(dtype="float32"))
         out["pred_minutes" if name == "minutes" else f"pred_rate36_{name[5:]}"] = pred
     for stat in STATS:
@@ -93,11 +107,11 @@ def predict_season(df: pd.DataFrame, season: int, kept: dict[str, list[str]]) ->
     return out
 
 
-def walkforward(df: pd.DataFrame, kept: dict[str, list[str]]) -> pd.DataFrame:
+def walkforward(df: pd.DataFrame, kept: dict[str, list[str]], tuned: bool = False) -> pd.DataFrame:
     df = df[df.season <= VALIDATION]  # no test season is ever used
     parts = []
     for season, fold in fold_plan():
-        part = predict_season(df, season, kept)
+        part = predict_season(df, season, kept, tuned)
         part.insert(len(KEYS), "fold", fold)
         parts.append(part)
         print(f"season {season} ({fold}): {len(part):,} player-games", flush=True)
@@ -121,8 +135,17 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--tidy-dir", type=Path, default=Path("data/tidy_long"))
     ap.add_argument("--ahead", action="store_true", help="the ahead model's pruned lists")
+    ap.add_argument(
+        "--tuned",
+        type=Path,
+        help="tuned settings file (e.g. tuned_settings_ahead.json); fits use them and the "
+        "output is walkforward[_ahead]_tuned.parquet",
+    )
     args = ap.parse_args()
     tidy = args.tidy_dir
+    if args.tuned is not None:
+        statmodel.load_tuned(args.tuned)
+        print(f"tuned settings from {args.tuned}: {sorted(statmodel.TUNED)}")
     dictionary = pd.read_parquet(tidy / "features_wide_dictionary.parquet")
     kept = load_kept(tidy, dictionary, ahead=args.ahead)
     need = sorted({c for name in ["minutes", *RATE_MODELS] for c in kept[name]})
@@ -132,8 +155,8 @@ def main() -> None:
         filters=[("season", "<=", VALIDATION)],
     )
     df = df[df.season <= VALIDATION]
-    wf = walkforward(df, kept)
-    name = "walkforward_ahead.parquet" if args.ahead else "walkforward.parquet"
+    wf = walkforward(df, kept, tuned=args.tuned is not None)
+    name = output_name(args.ahead, args.tuned is not None)
     wf.to_parquet(tidy / name, index=False)
     print(f"\nwrote {tidy / name}: {len(wf):,} rows")
     print("\nAverage miss per season (actual vs prediction)")

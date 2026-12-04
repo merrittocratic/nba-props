@@ -74,14 +74,18 @@ RATE_MODELS = [f"rate_{stat}" for stat in STATS]
 MODELS = [*TARGETS, *RATE_MODELS]
 
 
-def fit_model(name: str, train: pd.DataFrame, cols: list[str]):
-    """One boosted model: a one-step model for a target, or the per-36 rate model."""
+def fit_model(name: str, train: pd.DataFrame, cols: list[str], tuned: bool = False):
+    """One boosted model: a one-step model for a target, or the per-36 rate model.
+
+    tuned=True uses the settings loaded into statmodel.TUNED for this model name (the fixed
+    settings for a name with none); the default ignores TUNED, as before."""
+    make = (lambda: boosted(name=name)) if tuned else boosted
     if name.startswith("rate_"):
         stat = name.removeprefix("rate_")
         long = train[train.minutes >= MIN_RATE_MINUTES]
         x = long[cols].to_numpy(dtype="float32")
-        return boosted().fit(x, long[stat] / long.minutes * 36, sample_weight=long.minutes)
-    return boosted().fit(train[cols].to_numpy(dtype="float32"), train[name])
+        return make().fit(x, long[stat] / long.minutes * 36, sample_weight=long.minutes)
+    return make().fit(train[cols].to_numpy(dtype="float32"), train[name])
 
 
 def actual_for(name: str, valid: pd.DataFrame) -> np.ndarray:

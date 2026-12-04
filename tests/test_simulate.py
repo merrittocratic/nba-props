@@ -2,6 +2,7 @@
 
 import numpy as np
 import pandas as pd
+import pytest
 from scipy import stats
 
 from nbaprops import simulate as sim
@@ -118,3 +119,71 @@ def test_low_minute_predictions_do_not_pile_up_on_zero():
     mins, _ = sim.draw(p, np.array([2.0, 2.5, 3.0]), rate, 4000, np.random.default_rng(1))
     sel = (pm > 2.4) & (pm < 2.6)
     assert abs((mins[1] == 0).mean() - (act[sel] == 0).mean()) < 0.05
+
+
+def _test_fixture(tmp_path):
+    """Synthetic walk-forward file (walk 2023, validation 2025) and test-season predictions."""
+    d = fake(3000)
+    d["tip_utc"] = pd.date_range("2023-01-01", periods=len(d), freq="6h", tz="UTC")
+    d["espn_game_id"] = np.arange(len(d))
+    d["espn_player_id"] = 1
+    for s in STATS:
+        d[f"pred_{s}"] = d[f"pred_rate36_{s}"] * d.pred_minutes / 36
+    d.to_parquet(tmp_path / "walkforward_ahead.parquet")
+    t = fake(400).query("fold == 'validation'").reset_index(drop=True)
+    t = t.drop(columns=[c for c in t if c.startswith("pred_rate36") or c in ("season", "fold")])
+    t["tip_utc"] = pd.date_range("2025-11-01", periods=len(t), freq="3h", tz="UTC")
+    t["espn_game_id"] = 10_000 + np.arange(len(t))
+    t["espn_player_id"] = 1
+    for s in STATS:
+        t[f"pred_{s}"] = {"pts": 18, "reb": 8, "ast": 5, "fg3m": 2.5}[s] * t.pred_minutes / 36
+    t.to_parquet(tmp_path / "statmodel_predictions_ahead.parquet")
+    return d, t
+
+
+def test_season_of_rolls_over_in_august():
+    tip = pd.Series(pd.to_datetime(["2025-06-20", "2025-10-22", "2026-02-01"], utc=True))
+    assert sim.season_of(tip).tolist() == [2025, 2026, 2026]
+
+
+def test_fit_params_folds_default_is_walk_only_and_validation_is_opt_in():
+    d = fake()
+    base = sim.fit_params(d)
+    assert np.array_equal(base.alpha, sim.fit_params(d, folds=("walk",)).alpha)
+    both = sim.fit_params(d, folds=("walk", "validation"))
+    assert not np.array_equal(base.resid_grid, both.resid_grid)
+
+
+def test_test_seasons_run_is_repeatable_and_ignores_test_results(tmp_path):
+    d, t = _test_fixture(tmp_path)
+    sim.run_test(tmp_path, True, 50)
+    first = pd.read_parquet(tmp_path / "simulated_test_ahead.parquet")
+    assert set(first.model) == set(sim.MODELS)
+    assert len(first) == len(sim.MODELS) * len(t)
+    assert (first.season == 2026).all()
+    q = first[first.model == "B"][[f"pts_{c}" for c in sim.QCOLS]].to_numpy()
+    assert (np.diff(q, axis=1) >= 0).all()
+    sim.run_test(tmp_path, True, 50)
+    pd.testing.assert_frame_equal(first, pd.read_parquet(tmp_path / "simulated_test_ahead.parquet"))
+    # the test rows' own results change nothing: ranges depend only on predictions and the walk file
+    t2 = t.copy()
+    for c in ["minutes", *STATS]:
+        t2[c] = 999.0
+    t2.to_parquet(tmp_path / "statmodel_predictions_ahead.parquet")
+    sim.run_test(tmp_path, True, 50)
+    pd.testing.assert_frame_equal(first, pd.read_parquet(tmp_path / "simulated_test_ahead.parquet"))
+
+
+def test_stale_default_predictions_are_refused_but_explicit_path_is_trusted(tmp_path):
+    import os
+
+    _test_fixture(tmp_path)
+    preds = tmp_path / "statmodel_predictions_ahead.parquet"
+    kept = tmp_path / "kept_features_ahead_minutes.txt"
+    kept.write_text("x\n")
+    old = preds.stat().st_mtime - 1000
+    os.utime(preds, (old, old))  # predictions older than the kept list
+    with pytest.raises(SystemExit, match="older than"):
+        sim.run_test(tmp_path, True, 50)
+    sim.run_test(tmp_path, True, 50, test_preds=preds)  # explicit path is used as given
+    assert (tmp_path / "simulated_test_ahead.parquet").exists()

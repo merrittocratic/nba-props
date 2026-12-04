@@ -136,7 +136,10 @@ def load_kept(tidy: Path, dictionary: pd.DataFrame, ahead: bool = False) -> dict
 
 
 def load_tuned(path: Path) -> None:
-    """Read tuned settings ({model name: {"best_params": {...}}}) into TUNED."""
+    """Read tuned settings ({model name: {"best_params": {...}}}) into TUNED.
+
+    TUNED is cleared first, so settings from two files never mix."""
+    TUNED.clear()
     for name, entry in json.loads(path.read_text()).items():
         TUNED[name] = dict(entry["best_params"])
 
@@ -377,6 +380,21 @@ def line_yardstick(tidy: Path, test: pd.DataFrame, pred: dict) -> pd.DataFrame:
     return pd.DataFrame(rows).T
 
 
+def feature_columns(
+    tidy: Path, dictionary: pd.DataFrame, kept: bool, ahead: bool
+) -> tuple[pd.DataFrame, list[str] | dict[str, list[str]]]:
+    """(dictionary, feature lists) the run uses.
+
+    ahead=False (the default): the whole dictionary, or the tip-off pruned lists with kept.
+    ahead=True: the ahead model, the same definition as nbaprops.prune --ahead and
+    nbaprops.walkforward --ahead: the LATE_GROUPS leave the dictionary, and kept means
+    kept_features_ahead_<model>.txt."""
+    if ahead:
+        dictionary = dictionary[~dictionary.group.isin(LATE_GROUPS)].reset_index(drop=True)
+    cols = load_kept(tidy, dictionary, ahead=ahead) if kept else dictionary.name.tolist()
+    return dictionary, cols
+
+
 def run(
     tidy: Path,
     skip_groups: bool,
@@ -384,17 +402,21 @@ def run(
     validation_only: bool = False,
     kept: bool = False,
     tuned: Path | None = None,
+    ahead: bool = False,
 ) -> None:
-    df = pd.read_parquet(tidy / "features_wide.parquet")
-    dictionary = pd.read_parquet(tidy / "features_wide_dictionary.parquet")
-    cols = dictionary.name.tolist()
+    # The ahead model scored on validation only never reads a test-season row.
+    filters = [("season", "<=", VALIDATION)] if ahead and validation_only else None
+    df = pd.read_parquet(tidy / "features_wide.parquet", filters=filters)
+    full_dictionary = pd.read_parquet(tidy / "features_wide_dictionary.parquet")
+    dictionary, cols = feature_columns(tidy, full_dictionary, kept, ahead)
+    if ahead:
+        print(f"ahead model: no late groups ({', '.join(LATE_GROUPS)}); {len(dictionary)} features")
     if kept:
-        cols = load_kept(tidy, dictionary)
         print("pruned feature lists:", {k: len(v) for k, v in cols.items()})
     if tuned is not None:
         load_tuned(tuned)
         print("tuned settings for:", sorted(TUNED))
-    early = without(cols, dictionary[dictionary.group.isin(LATE_GROUPS)].name)
+    early = without(cols, full_dictionary[full_dictionary.group.isin(LATE_GROUPS)].name)
     train = df[df.season <= TRAIN_THROUGH]
     valid = df[df.season == VALIDATION]
     fit_all = df[df.season <= VALIDATION]
@@ -468,12 +490,13 @@ def run(
     for kind in ("median", "low", "high"):
         for stat, values in pred[kind].items():
             out[f"{kind}_{stat}"] = values
-    out.to_parquet(tidy / "statmodel_predictions.parquet", index=False)
+    tag = "_ahead" if ahead else ""  # the ahead run never overwrites the tip-off outputs
+    out.to_parquet(tidy / f"statmodel_predictions{tag}.parquet", index=False)
     # The whole range for each stat: P(result <= k), rows in the same order as the table.
     np.savez_compressed(
-        tidy / "statmodel_ranges.npz", **{k: v.astype("float32") for k, v in cdfs.items()}
+        tidy / f"statmodel_ranges{tag}.npz", **{k: v.astype("float32") for k, v in cdfs.items()}
     )
-    print(f"\nwrote {tidy / 'statmodel_predictions.parquet'} ({len(out):,} rows)")
+    print(f"\nwrote {tidy / f'statmodel_predictions{tag}.parquet'} ({len(out):,} rows)")
 
     if use_mlflow:
         import mlflow
@@ -523,8 +546,22 @@ def main() -> None:
         help="use the pruned feature lists (kept_features_<model>.txt in --tidy-dir)",
     )
     ap.add_argument("--tuned", type=Path, help="JSON of tuned settings per model")
+    ap.add_argument(
+        "--ahead",
+        action="store_true",
+        help="the ahead model: late groups left out; with --kept, kept_features_ahead_<model>.txt; "
+        "outputs statmodel_predictions_ahead.parquet and statmodel_ranges_ahead.npz",
+    )
     args = ap.parse_args()
-    run(args.tidy_dir, args.skip_groups, args.mlflow, args.validation_only, args.kept, args.tuned)
+    run(
+        args.tidy_dir,
+        args.skip_groups,
+        args.mlflow,
+        args.validation_only,
+        args.kept,
+        args.tuned,
+        args.ahead,
+    )
 
 
 if __name__ == "__main__":
