@@ -127,6 +127,28 @@ Output goes to `data/logs/live.log`. Check, test-fire and unload it with `launch
 Prefer the Mac Mini over the laptop: Keychain needs no unlocked 1Password session, and
 `data/manifest.csv` accumulates there, which the daily credit cap reads.
 
+**Week-ahead sheet (launchd, not installed):** `deploy/launchd/com.merritt.nba-props.weeksheet.plist`
+would run `python -m nbaprops.weeksheet` nightly at 04:30 (`StartCalendarInterval`), writing
+`data/tidy_long/weeksheet.parquet` and `eda/figures/weeksheet.html`. It is **not installed**, and as
+committed it stops on purpose: it passes no as-of option, so the as-of day is today (inside the
+closed test seasons), and the run prints STOP and exits 2 before building anything. Do not install
+it until Steve has given the test-season go-ahead and a nightly refresh of `data/tidy_long`
+(box scores and `features_wide.parquet`) runs before 04:30. Then the install is the same as the
+others, from the repo root:
+
+```sh
+mkdir -p data/logs
+sed -e "s|__REPO__|$PWD|g" -e "s|__HOME__|$HOME|g" \
+    deploy/launchd/com.merritt.nba-props.weeksheet.plist \
+    > ~/Library/LaunchAgents/com.merritt.nba-props.weeksheet.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.merritt.nba-props.weeksheet.plist
+```
+
+Check it with `launchctl print gui/$(id -u)/com.merritt.nba-props.weeksheet`, run it now with
+`launchctl kickstart gui/$(id -u)/com.merritt.nba-props.weeksheet`, and unload it with
+`launchctl bootout gui/$(id -u)/com.merritt.nba-props.weeksheet`. Output goes to
+`data/logs/weeksheet.log`.
+
 **GitHub Actions:** `.github/workflows/capture.yml` runs on manual dispatch only
 (dry run by default). It reads the key from the repository secret `ODDS_API_KEY`
 and uploads `data/` as a 90-day artifact. To schedule it, uncomment the `schedule`
@@ -559,8 +581,28 @@ uv run --group model python -m nbaprops.ingame --tidy-dir data/tidy_long
 
 Writes `data/tidy_long/ingame_checkpoints.parquet`: one row per player per checkpoint (game
 minutes 6, 12, 18, 24, 30, 36 and 42), 1,671,684 rows over 11,040 games, with a
-reconciliation against the box scores printed on each run. No model uses it yet (catalog
-Part E8).
+reconciliation against the box scores printed on each run. The in-game models below read it
+(catalog Part E8).
+
+### In-game models
+
+`ingamemodel` fits the straight-line and pre-game baselines and boosted trees at each
+checkpoint (game minutes 6 to 42), with a 19-quantile range per stat. It writes
+`ingame_predictions.parquet`, `ingame_scores.parquet` and `ingame_importance.parquet` in
+`data/tidy_long/`. It is a heavy fit: run it alone. Pre-game predictions come from
+`walkforward_ahead.parquet`; validation is 2025, training through 2024.
+
+```sh
+uv run --group model python -m nbaprops.ingamemodel --tidy-dir data/tidy_long
+uv run --group model --group torch python -m nbaprops.ingameseq --tidy-dir data/tidy_long   # run after ingamemodel: adds the network columns
+uv run --group eda python eda/ingame_scores.py    # rescores the saved predictions (no fit); split tables and the points chart
+uv run --group dev --group model --group torch --with optuna pytest -q tests/test_ingamemodel.py tests/test_ingameseq.py
+```
+
+`ingameseq` rewrites the predictions and scores files with the network added, and
+`ingamemodel` drops the network columns when it reruns, so run them in that order. The
+`--tip-off` option of `ingamemodel` (pre-game predictions from `walkforward.parquet`, all
+12 groups) is in the code but has not been run. Results and caveats: catalog Part G.
 
 ### Ahead model and tip-off model
 
@@ -578,7 +620,7 @@ uv run --group model python -m nbaprops.prune --tidy-dir data/tidy_long --ahead
 `--ahead` prunes on a table without the late groups and writes
 `kept_features_ahead_<model>.txt` (and `prune_rounds_ahead.parquet`,
 `prune_removed_ahead.parquet`). `--tolerance` sets how much worse a cut may make the miss
-before it is refused (default 0). The ahead model is pruned but not tuned.
+before it is refused (default 0). The ahead model was tuned on 2026-12-03 (`tuned_settings_ahead.json`, catalog F0).
 
 ### Walk-forward predictions and simulation
 
@@ -621,6 +663,44 @@ uv run --group model python -m nbaprops.reasons --tidy-dir data/tidy_long --seas
 (about 25 minutes) and writes `data/tidy_long/reasons_groups[_ahead].parquet` (one row per
 player-game, stat and feature group) and `reasons_features[_ahead].parquet` (the six
 largest features per player-game and stat). Catalog E13.
+
+### Week-ahead predictions
+
+Predictions for games not yet played, for the ahead model (catalog Part F). Run from the repo
+root; the heavy ones (forecast, likelihoods, scenarios, reasons, weeksheet) fit models, so run
+them one at a time.
+
+```sh
+uv run --group model python -m nbaprops.upcoming --tidy-dir data/tidy_long [--as-of DATE] [--days 7] [--out-dir DIR]
+uv run --group model python -m nbaprops.forecast --tidy-dir data/tidy_long [--as-of DATE] [--days 7] [--tuned PATH] [--draws 2000] [--out-dir DIR]
+uv run --group model python -m nbaprops.likelihoods --tidy-dir data/tidy_long [--forecast-dir DIR] [--version B] [--out-dir DIR]
+uv run --group model python -m nbaprops.likelihoods --tidy-dir data/tidy_long --check
+uv run --group model python -m nbaprops.scenarios --tidy-dir data/tidy_long --as-of DATE --player "NAME" (--starts | --sits | --teammate-out "NAME")
+uv run --group model python -m nbaprops.scenarios --tidy-dir data/tidy_long --check roles
+uv run --group model python -m nbaprops.reasons --tidy-dir data/tidy_long --forecast-rows DIR/upcoming.parquet --as-of DATE --out-dir DIR [--forecast-table DIR/forecast.parquet]
+uv run --group model python -m nbaprops.weeksheet --tidy-dir data/tidy_long [--as-of DATE] [--days 7] [--out-dir DIR] [--draws 2000] [--jobs 4] [--tuned PATH]
+```
+
+- `--as-of` defaults to today. An as-of date after 2025-06-30 (the test seasons) stops each of
+  these before anything is built, unless `--allow-after-2025` is given. That flag is for the
+  test-season run only, after Steve's go-ahead. Trials use `--as-of 2025-01-06`.
+- `upcoming` takes the schedule from `games.parquet` when that reaches far enough, else from
+  ESPN's public scoreboard. It warns when the history is more than 2 days old, so a live run
+  needs a data refresh first.
+- `forecast` uses `tuned_settings_ahead.json` when that file exists, else the fixed settings, and
+  prints which. The Databricks ahead tuning is not in yet (catalog F0).
+- `likelihoods` reads `forecast_inputs.parquet` and `forecast_info.json` from `--forecast-dir`
+  (default: the tidy dir). `--check` scores the chances on 2024-25 and writes
+  `likelihood_check_validation.parquet`; the tables and chart come from `eda/likelihood_check.py`.
+- `scenarios` prints each scenario beside the plain forecast. Without `--minutes-rule`, "starts"
+  uses his own starts and "sits" uses the fitted relation (catalog F4).
+- `reasons --forecast-rows` explains the one-step model, not the forecast's number (see the
+  module docstring; catalog F5).
+- `weeksheet` runs upcoming, forecast, likelihoods, scenarios and reasons in one process, and
+  writes `weeksheet.parquet`, `weeksheet.html` (a page with no server and no CDN) and
+  `weeksheet_info.json`. Without `--out-dir` the parquet and json go to the tidy dir and the html
+  to `eda/figures/`. A 7-day trial took about 9.5 minutes on the laptop (catalog F6). Its launchd
+  plist is described under "Scheduling" and is not installed.
 
 ### Tuning (Databricks)
 

@@ -1810,3 +1810,627 @@ features were pruned on 2024-25, so these scores carry the same small optimism a
   0.2 expected; the median gap is just above the expected range.
 - **Decision:** keep the table as the source for slate-wide sorting. Compare rows within
   one method, or filter on `method`, when ranking opponent effects.
+
+---
+
+## Part F: predictions for the week ahead (2026-12-03)
+
+The week-ahead track turns the ahead model into a forecast for
+games not yet played. Every number here is from the ahead model (no late groups: availability,
+teammates out, game market; no betting line) unless a line says tip-off.
+
+Shared setup for F1 to F6:
+- **Trial dates:** 2025-01-06 and 2025-02-08, both in 2024-25, 7 days ahead, fixed settings
+  (no tuned ahead file yet), 2,000 draws, seed 42. Nothing after season 2025 is fitted, scored
+  or printed (see F7).
+- **Expectations** are written in each module's docstring before the first real run and are
+  quoted as written there.
+- **Feature groups** (`docs/feature_dictionary.md`: 922 features in 12 groups; the ahead model
+  uses the 836 that are not late):
+  - form (244): his own counting stats averaged over his previous 3, 5, 10 or 20 games.
+  - rates (126): his per-36-minute rates over his previous 3 to 20 games.
+  - role (21): starts and minutes tier, e.g. start share over his last 5 or 10 games; tier from
+    his previous 20 games (3 = star, 2 = regular, 1 = mid-level, 0 = bench).
+  - shots (39): his shot mix and average distance over his previous 10 games.
+  - on floor (56): his rates and shares while he is on the floor with his team, over 5 games.
+  - team (148) and opponent (148): his team's averages, and tonight's opponent's averages, over
+    the previous 5, 10 or 20 games.
+  - context (7): home, play-in or playoff game, team and opponent rest days (capped at 10),
+    games into the season.
+  - game flow (47): expected and league-wide pace, starting-lineup stability, garbage time and
+    related game-state figures.
+  - availability (22), teammates out (58), game market (6): the late groups, left out of the
+    ahead model (`statmodel.LATE_GROUPS`).
+
+### F0. Tuning the ahead model on Databricks (`deploy/databricks/`, plan step 0)
+- **Question:** does an Optuna search over the ahead models' settings beat the fixed settings
+  on 2024-25?
+- **Built:** `tune.py --ahead` reads `kept_features_ahead_<model>.txt` and writes to
+  `tuned_ahead/` on the volume, so the tip-off results are untouched. `tune_job_ahead.json` runs
+  five tasks (minutes, then the four rate models) with 50 trials and 180-minute studies. Then
+  `collect.py --ahead` writes `data/tidy_long/tuned_settings_ahead.json`.
+  Cost: worst case 22.5 task-hours, about $32 at the assumed 4 DBU per hour (unverified). The
+  2026-12-02 pass billed about $8 for about 24 task-hours.
+- **Expected (written before the run, 2026-12-03):** minutes improves by about 0.4% (4.743 to
+  about 4.72); the four stats by 0.1% or less, as on the tip-off model. If the gain is that
+  small, keep the settings anyway; no second search.
+- **Observed (run 757870976074123, finished 2026-12-03):** all five tasks succeeded, about 9
+  task-hours in total (minutes 57 min, points 114, rebounds 63, assists 112, threes 191; the
+  threes study hit its 180-minute limit after 31 of 50 trials, the others ran all 50). Average
+  miss on 2024-25, fixed then tuned (both fitted through 2023-24): minutes 4.7429 to 4.7324
+  (0.22% lower); per-36 rate models: points 3.8518 to 3.8498 (0.05%), rebounds 1.6557 to 1.6553
+  (0.03%), assists 1.2504 to 1.2490 (0.11%), threes 0.8495 to 0.8490 (0.06%). The settings chosen
+  are slow and deep (learning rate about 0.017, 2,000 rounds). Billing lags by hours: 0.76 DBU
+  showed for 2026-12-03 when this was written; at the 2026-12-02 rate (about $8 for 24
+  task-hours) this run is about $3.
+- **Against expectation:** the minutes gain is about half the 0.4% expected (4.732, not 4.72).
+  The four stats are as expected, at about 0.1% or less.
+- **Decision:** keep the settings (`data/tidy_long/tuned_settings_ahead.json`); no second search.
+  `forecast` and `weeksheet` pick the file up by default when it exists, and
+  `walkforward --ahead --tuned` writes `walkforward_ahead_tuned.parquet` for the ranges. The
+  trial figures in F2 to F6 were produced before this file existed, with fixed settings.
+  The tuned walk-forward file was written on 2026-12-03. Its 2024-25 average miss for the final
+  stats (minutes x rate), fixed then tuned: minutes 4.743 to 4.732, points 4.498 to 4.492,
+  rebounds 1.872 to 1.870, assists 1.307 to 1.305, threes 0.884 to 0.883.
+
+### F1. Rows for games not yet played (`nbaprops.upcoming`)
+- **Question:** can the ahead model's features be built for games not yet played, using only
+  games before the as-of day, with no game on or after it?
+- **Built:** one row per rotation player per scheduled game. Rotation rule: his most recent game
+  was for that team, and he played (not a DNP) in at least 3 of the team's last 10 games. Left
+  out, with the reason in `upcoming_left_out.parquet`: traded since, or fewer than 3 of the last
+  10. Schedule: `games.parquet` when it reaches far enough, else ESPN's public scoreboard (the
+  source `outcomes` uses). Features are built by `wide.build` itself: 836 of its 922 (the 86
+  late-group features are not written). Placeholder rows are added for one day's scheduled games
+  at a time, so a second game in the week cannot see the first. Items that come from the schedule:
+  rest days, the team's games in the last 7 and 14 days (counted as if he plays the earlier
+  scheduled games), home, post, month, and the opponent's figures.
+- **Expected:** for each team's first scheduled game, rows equal the `features_wide` rows on every
+  feature (same code, same earlier games). For later games almost every player feature differs by
+  a little (a 10-game average moves by about a tenth of one game's change). Rows with no match in
+  `features_wide`: a few percent. Accuracy falls with days ahead by less than the 9% the late
+  groups cost on minutes (not scored here).
+- **Observed (as of 2025-01-06, 7 days):** 51 scheduled games, 1,370 rows, 404 players, 836
+  features, 91 players left out. 1,013 rows matched a `features_wide` row. Both teams' first game
+  on the as-of day (176 rows): all 836 features equal. Both teams' first game on a later day (78
+  rows): only the 13 league-wide features differ (median 0.002 sd). The opponent's first game
+  only (38 rows): 174 features differ, median 0.23 sd. A team's later games (721 rows): 824 of 836
+  features differ in some row, median 0.14 sd. Second date, 2025-02-08 (after the review fixes):
+  1,292 rows, 876 matched; exact 205, first-game-both 32, first-game-own 37, later 602, the same
+  pattern.
+  - Review fix (2026-12-03): `games_last_7d` and `games_last_14d` fell with days ahead (day 5 mean
+    0.62 against 3.07 in `features_wide`) because they counted only played games. They now add the
+    team's earlier scheduled games, as rest days already did. The ESPN path also crashed on a
+    no-game day; fixed.
+- **Against expectation:** yes, in two ways. (1) 357 of 1,370 rows (26%) have no `features_wide`
+  row, not a few percent: the rotation rule counts a bench player who played 3 of 10, and players
+  averaging 25+ minutes still played in 82% of games. (2) The exact-match expectation held only
+  on the as-of day. Later games carry the league-wide and opponent figures, which are frozen, so
+  the exact set is narrower. Around the trade deadline (2025-02-08), 34 of 404 players had rows on
+  their old team, and 143 of 1,019 played player-games had no row.
+- **Leak test:** the plan's test (past-date rows equal `features_wide` on every ahead feature) is
+  met for the first game on the day: 205 rows equal on all 836. For later games it cannot hold by
+  design, because `features_wide` has the week's earlier games in its history. An independent
+  review found no upcoming row that uses its own game or a later one. An altered-inputs rerun
+  (every game on or after 2025-02-08 changed) gave identical upcoming and left-out files.
+- **Decision:** keep. A missing row means "no information", not "will not play". A live run needs
+  a data refresh first: `games.parquet` ends 2026-11-14, and the module prints a warning when the
+  history is more than 2 days old.
+
+### F2. Forecast table and the 2024-25 trial by days ahead (`nbaprops.forecast`)
+- **Question:** how far does the middle estimate miss at 0 to 7 days ahead, and do the 10%-90% and
+  25%-75% ranges hold?
+- **Built:** the five ahead models (minutes, and the four per-36 rate models, each on its own ahead
+  list) fitted on every player-game played on an Eastern day before the as-of date (172,184 rows
+  for 2025-01-06; latest 2025-01-05). A stat's prediction is rate x minutes / 36. Two range
+  methods side by side: `cur`, the current method (a shape per series chosen by log loss on a
+  calibration season; minutes always use "similar predictions"), and `simA` / `simB`, the Monte
+  Carlo. Output `forecast.parquet`, long: one row per player, game and series (minutes, pts, reb,
+  ast, fg3m, pts+reb, pts+reb+ast), with whole-number quantiles at 10, 25, 50, 75 and 90. An
+  as-of date after 2025-06-30 stops the run.
+- **Expected (before the runs):** average miss of the middle estimate at days 4 to 7 about 1% to
+  5% above days 0 to 1, for every series; pts miss near 4.4 and minutes near 4.5; share inside
+  10%-90% close to 80% and inside 25%-75% close to 50% at every days ahead; the simB points range a
+  little narrow (about 78%); `cur` and `simB` middles within 0.1 for single stats.
+- **Observed:** pooled over both dates, played rows only (381, 192, 355, 214 and 747 rows at days
+  0, 1, 2, 3 and 4-7). Average miss of the middle estimate, `cur` unless named:
+
+  | Series | day 0 | day 1 | day 2 | day 3 | days 4-7 |
+  |---|---|---|---|---|---|
+  | pts | 4.59 | 4.58 | 4.35 | 4.69 | 4.78 |
+  | pts, simB | 4.51 | 4.57 | 4.38 | 4.67 | 4.79 |
+  | reb | 1.99 | 2.03 | 1.77 | 2.02 | 1.90 |
+  | ast | 1.25 | 1.45 | 1.24 | 1.30 | 1.31 |
+  | fg3m | 0.83 | 0.86 | 0.78 | 0.89 | 0.89 |
+  | pts+reb+ast | 6.13 | 5.88 | 5.59 | 5.78 | 6.23 |
+  | pts+reb+ast, simB | 6.07 | 5.85 | 5.60 | 5.82 | 6.24 |
+  | minutes (stale, see below) | 4.89 | 4.78 | 4.61 | 4.75 | 4.97 |
+
+  Inside 10%-90%, pts `cur`: 0.86, 0.87, 0.86, 0.84, 0.84; pts simB: 0.85, 0.85, 0.85, 0.84, 0.80.
+  Inside 25%-75%, pts `cur`: 0.59, 0.58, 0.63, 0.61, 0.56. Minutes `cur` inside 10%-90%: 0.84,
+  0.81, 0.86, 0.82, 0.80 (stale).
+  - The minutes row is stale. It was made while minutes' range shape was chosen by log loss;
+    minutes now always use "similar predictions", and the trial has not been rerun.
+  - Reference, the ahead model on 2024-25 (walk-forward, E10): minutes 4.743, pts 4.498, reb
+    1.872, ast 1.307, fg3m 0.884. That measure is the decimal prediction against every box-score
+    row, not the whole-number middle against rotation players who played, so compare with care.
+- **Against expectation:** (1) The fall with days ahead is small and not steady. Pts and
+  pts+reb+ast are about 4% worse at days 4-7 than at days 0-1, and minutes about 3%. Reb, ast and
+  fg3m show no fall, and day 2 is best for every series. With 190 to 750 rows per bucket the noise
+  is as large as the trend. (2) The ranges are wider than 80% and 50%. Inside 10%-90%: 0.84 to 0.87
+  for pts, 0.87 to 0.90 for reb, 0.89 to 0.94 for ast, 0.93 to 0.95 for fg3m. Inside 25%-75%: 0.56
+  to 0.63 for pts, 0.57 to 0.66 for reb, 0.67 to 0.81 for ast and fg3m. Part of that is range ends
+  counted as inside for whole numbers (assists, threes); part is that the ranges were fitted on
+  2021-24 models with less history. The simB points range was not narrow here (0.80 to 0.85). (3)
+  `cur` and simB agree to about 0.1 for single stats, as expected. (4) Day 0 is no better than
+  days 1 to 3, though nothing happened in between: the tip-off day is also the first game of every
+  team, so the buckets differ in which players play.
+- **Caveats:** the ahead lists were pruned on 2024-25, so these misses may be a touch flattering
+  (forecast docstring). The minutes row is stale (above).
+- **Decision:** keep the forecast as built. No change to the ranges on this evidence. The
+  trial is to be rerun for the minutes row before any minutes figure is published.
+
+### F3. Likelihoods for markets and the calibration check (`nbaprops.likelihoods`)
+- **Question:** when the model says 30%, does it happen about 30% of the time?
+- **Built:** the chance of clearing a mark is the share of 2,000 simulation draws (version B) that
+  clears it. Draws are reduced chunk by chunk and never stored. "Over" means the total is strictly
+  above the mark (24.5 needs 25 or more; the whole mark 25 needs 26 or more); "at least" means the
+  total is the mark or more. Series: minutes, pts, reb, ast, fg3m, or any sum of them. Ladders
+  (at least k): pts 10 to 40 by 5; reb 4 to 14; ast 4 to 12; fg3m 1 to 6; pts+reb 15 to 45 by 5;
+  pts+reb+ast 20 to 50 by 5; double-double and triple-double (10+ in two, or all three, of pts,
+  reb, ast; steals and blocks are not simulated). Monte Carlo noise is up to 1.1 points per chance
+  at 2,000 draws.
+- **Check:** the ahead model's 2024-25 validation fold (28,265 player-games, 1,384,985 stated
+  chances), with the simulation's parameters fitted on the walk fold only. The tables and the
+  chart come from `eda/likelihood_check.py`, which reads the saved check file.
+- **Expected (written before the run):** overall close to the diagonal: each bin within about 3
+  points of the stated mean, and a Brier skill of 20% to 50% over the base rate. Where it breaks:
+  bench players (under 15 predicted minutes) and high points marks (30+, 35+, 40+). There, stated
+  0-5% happens a bit more often and stated 90%+ a bit less, by a few points. Double-doubles: the
+  rare end probably happens more often than stated.
+- **Observed:** pts and reb are within 3 points of stated in all 12 fixed bins (largest gaps 2.9
+  and 0.7 points). Ast reaches -2.6 and fg3m -2.5 (stated a bit high in the middle). Combined
+  totals reach +2.2 (stated a bit low from 50% up). Brier skill over the walk fold's base rate: ast
+  0.352, combined 0.392, events 0.280, fg3m 0.255, pts 0.360, reb 0.315; double-double 0.289,
+  triple-double 0.143. Skill falls with the mark: pts 10+ 0.381, 40+ -0.007.
+- **Against expectation:** (1) Bench players are not miscalibrated: every bin is within 2 points
+  except one of 18 chances. (2) High points marks are over-stated in the upper tail, not too
+  confident at the bottom. For 28+ minute players, stated 10-20% happens 10.3%, stated 20-30%
+  happens 20.3%, and stated 30-40% happens 31.1%. The simulated points range is a little wide at
+  the top, not narrow. (3) Extremes: stated 90%+ points is 94.9% observed against 94.5% stated (28+
+  minutes). Fg3m 90-95% is over-stated by about 2 points (0.906 observed, 0.924 stated, 2,475
+  chances). For 30+, 35+ and 40+ at 28+ minutes, the 5-10% bin happens 4.6% against 7.3% stated
+  (3,951 chances). (4) Events: the rare end is fine (0-5%: 0.7% observed, 0.6% stated), but the
+  30-80% range is under-stated by 2 to 7 points (only 207 and 173 chances in the 60-80% bins).
+- **Decision:** no change to `simulate.py`. The narrow-range concern does not distort the
+  likelihoods enough to act on. If a fix is wanted later, the smallest candidates are a spread
+  change for ast and fg3m and one for the 28+ points tier; neither is made. Caveats: the lists were
+  pruned on 2024-25; the base rate ignores player differences; the chances for one player-game are
+  not independent of each other.
+
+### F4. Scenarios: starts, sits and a named teammate out (`nbaprops.scenarios`)
+- **Question:** does "if he starts" or "if he sits" match what happened when players did start or
+  sit? Does a named teammate's absence move a teammate's points, and by how much?
+- **Built:** a scenario sets the minutes input of the same simulation. "Starts" uses his own
+  starts over the last 365 days (up to 20 games, at least 5 needed; the draws are capped at 48
+  minutes); with fewer, a relation fitted by role between predicted and actual minutes. "Sits"
+  uses the relation only (chosen on the 2024-25 rows; see Decision). For role scenarios the minutes-to-rate
+  link is centred on the scenario's own mean minutes, so a role change is not read as a
+  within-game surprise. Teammate out: the ahead lists plus the teammates-out group (58 features),
+  restricted to the tip-off kept list; the availability group and the game market are not given,
+  so the scenario carries no total of who is missing. Output: plain, a model base with nobody out,
+  and the scenario with the named teammate out.
+- **Expected (written before any run):** starts: plain under-forecasts minutes by several minutes
+  (minutes miss about 7 to 9); the scenario cuts the minutes miss by a third or more (to about 5 to
+  6); points miss down 15% to 25%; inside 10%-90% about 80% for minutes and points. Sits: the
+  mirror image. Teammate out: average points effect a point or less, larger when the top scorer is
+  out and for the three most affected teammates.
+- **Observed (2024-25 validation; plain = ahead model with simB; miss = average |actual - middle|;
+  in = share inside 10%-90%):**
+  - Starts, 1,891 player-games (1,268 with own history under the new default, the rest from the
+    relation). Minutes miss: plain 7.550, scenario 5.647 (new default; 5.706 under the old one),
+    so down 25%. Minutes inside 10%-90%: 0.665 plain, 0.806 scenario. Points miss: plain 5.500,
+    scenario 4.996 (new default), down 9%. Pts+reb+ast miss: plain 7.675, scenario 6.619 (old
+    default).
+  - Sits, 1,479 player-games. Minutes miss: plain 5.057, new default 5.261, relation only 4.737.
+    Points miss: plain 4.259, new default 4.356, relation only 4.196. Minutes inside 10%-90%: 0.815
+    plain, 0.837 new default.
+  - Rule comparison, starts | sits. Minutes miss: new default 5.647 | 5.261; old default (any age,
+    no cap) 5.706 | 5.412; relation only 5.697 | 4.737; plain 7.550 | 5.057. Points miss: new
+    default 4.996 | 4.356; old default 4.926 | 4.398; relation only 5.032 | 4.196; plain 5.500 |
+    4.259.
+  - Link (old default): scenario versus predicted, points miss 4.926 against 4.946 for starts and
+    4.398 against 4.436 for sits; inside 10%-90% 0.813 against 0.843 for starts, 0.826 against
+    0.796 for sits. Neither dominates; the scenario link is kept.
+  - Teammate out, 1,497 team-games with a regular starter out (15,812 teammate player-games;
+    models fitted through 2024). Predicted change in points (scenario minus base, mean of draws):
+    0.92 on average (minutes +1.65); 1.36 when the absent player was the team's top scorer by
+    attempts, 0.77 otherwise; 1.55 for the three most affected teammates, 0.67 for the rest. Realised
+    (actual minus plain model mean): +0.53 on these rows, against -0.64 on 12,453 control rows
+    (team-games with no regular starter out), a net +1.17. Top scorer out net +1.86; not top scorer
+    net +0.92; first game out net +1.54; later games net +0.90. Sorted into fifths of predicted
+    change (0.15, 0.52, 0.80, 1.17, 1.99), the realised gap is 0.70, 1.10, 1.42, 1.51, 2.54. Row-level
+    correlation 0.109. Accuracy on these rows (plain | base | scenario): points miss 4.629 | 4.844 |
+    4.634; minutes miss 5.036 | 5.733 | 5.104.
+  - Check of the pair features: rebuilt here from the history cut at the as-of day, they equal
+    `features_wide` exactly (max absolute difference 0.0, 2,865 rows, three teams). Unnamed rows
+    get the plain run's own draws, so they match the plain forecast exactly (tested).
+- **Against expectation:** (1) Starts: the minutes miss fell 25% (to 5.647): inside the 5 to 6 level
+  expected, but short of the third expected. Inside 10%-90% reached 0.81. Points fell only 9% to
+  10%, not 15% to 25%. Points
+  stay about 1.5 below results on starts (bias +1.5; part is mean against median). (2) Sits: the
+  scenario made the minutes and points misses worse, although its bias was fixed (minutes bias
+  -2.35 to +0.56). The bench games of a usual starter are a poor guide; relation only is the one
+  rule better than plain on both. (3) Teammate out: the average effect (0.92) is about a point, as
+  expected, and the realised net gap (+1.17) is a little above it. But the scenario does not beat
+  the plain forecast row by row (points miss 4.634 against 4.629). The effect is a shift of the
+  middle that is about right on average, not a better row-level prediction. The "nobody out" base
+  is itself worse than plain (4.844), because the model is trained on rows where someone is
+  usually out, so the shift is read against that base.
+- **Decision:** starts uses his own history (last 365 days, 48-minute cap); sits uses the relation
+  only. Both rules were chosen on the 2024-25 validation rows themselves, so the comparison is
+  in-sample for the choice. The weekly sheet shows starts and sits (F6) but not the teammate-out
+  scenario, which stays a command-line option until Steve decides how to publish it. Quote the
+  teammate effect as the change against the base ("vs everyone playing") on average, and the
+  change against plain for a published forecast.
+
+### F5. Reasons for the forecast (`nbaprops.reasons --forecast-rows`, plan step 6)
+- **Question:** can each forecast row carry its group contributions and top features, and how close
+  is the explained prediction to the forecast?
+- **Built:** the one-step boosted models (Poisson loss; the stat predicted in one fit, minutes among its
+  inputs, on the union of the ahead lists; the one-step stat models are not tuned, since the ahead
+  tuning has no one-step entries), fitted on games before the as-of day. Each forecast row is split against that player's previous 20 games in that set
+  (interventional, or path-dependent where features are blank). Output: `forecast_reasons_groups`
+  and `forecast_reasons_features` in the shape of the season tables, plus the forecast's mean and
+  middle, and the gap between them. The minutes model follows the tuned settings if a tuned file is
+  loaded. What is explained is not the forecast's number: the forecast is minutes x rate, the
+  explained model is one step. The contributions add up to the explained prediction minus its
+  baseline.
+- **Expected (written before the run; 2025-01-06, ahead lists):** explained prediction close to the
+  forecast mean: average signed gap within 0.2 points for pts, 0.1 for reb and ast, 0.05 for fg3m,
+  0.5 for minutes. Average absolute gap about 5% to 10% of the forecast mean for pts, reb and ast,
+  and 10% to 20% for fg3m. Nearly every row has a player baseline.
+- **Observed (1,370 player-games):** average signed gap (explained minus forecast mean): pts +0.054,
+  reb +0.022, ast -0.014, fg3m 0.000; average absolute gap: pts 0.394 (3.9% of the forecast mean),
+  reb 0.174 (4.5%), ast 0.115 (4.7%), fg3m 0.069 (5.6%), minutes 0.000 (the same fit as the forecast
+  minutes model, since no tuned file is loaded). Average absolute distance from the whole-number
+  middle: minutes 0.75, pts 0.87, reb 0.40, ast 0.34, fg3m 0.30. Points rows: 59.4% interventional,
+  40.6% path-dependent. Average absolute contribution to points, by group: form 0.870, role 0.244,
+  opponent 0.227, game flow 0.136, rates 0.104, context 0.104, on floor 0.084, team 0.081, shots
+  0.011. Worked example, Stephen Curry, points, Golden State against Miami, 2025-01-07 (local):
+  explained 23.65, forecast mean 23.00, middle 22, baseline 23.45; game flow +0.72 (his team's
+  garbage-time minutes), form -0.37, opponent -0.16, rates -0.14, role +0.08, context +0.05.
+- **Against expectation:** yes, in the good direction. The gaps are smaller than guessed (3.9% to
+  5.6% against 5% to 20%). The minutes gap is exactly zero, not the 0.5 guessed, because the two
+  minutes models are the same fit when no tuned file exists. The path-dependent share (40.6% for
+  points) is as high as in the season table (40.8%), not higher. The gap to the whole-number middle
+  (0.3 to 0.9) is mostly rounding and the skew of the ranges, not a model difference.
+- **Decision:** keep. Read each reason as "why the explained model moves". The weekly sheet prints
+  the explained and baseline values so a reason such as "+0.39 pts" has a number to add to. If
+  tuned settings are used, the minutes gap will no longer be zero, and the gap table printed on each
+  run will show by how much.
+
+### F6. The weekly sheet and its flags (`nbaprops.weeksheet`, plan step 7)
+- **Question:** can one table per week carry the ranges, chances, reasons, scenarios and flags the
+  week-ahead format needs?
+- **Built:** one command runs F1 to F5 in process and writes `weeksheet.parquet` (one row per
+  player and scheduled game), `weeksheet.html` (a self-contained page: sort, filter, show or hide
+  column groups, and definitions of every column and flag) and `weeksheet_info.json`. Columns:
+  player, team, opponent, home or away, game date, tip-off (Eastern), days ahead; for minutes, pts,
+  reb, ast, fg3m, pts+reb and pts+reb+ast, the simB middle and 10%, 25%, 75%, 90% points beside the
+  current method's; chances of 20+ and 30+ points, 10+ rebounds, 10+ assists, 3+ threes, a
+  double-double and a triple-double; the three largest reasons for minutes, pts, reb, ast and fg3m;
+  the two scenarios for rows whose role is in question; and the flags.
+  - Flag (a), starter out, on the teammates of an absent regular: he started at least 7 of his
+    team's last 10 games before the absence, missed the team's most recent 1 to 3 games in a row,
+    and his latest game was for this team (a traded player is not out). A guess from history: the
+    flag does not know tonight's inactive list. His own row carries `own_out` and `missed_last`
+    instead (his forecast reads as "if he plays").
+  - Flag (b), role change, on his own last 5 games against the 15 before them (at least 8 of the
+    15): the share of games started differs by 0.4 or more, or his average minutes differ by 8.0 or
+    more (raised from 5.0 after the first trial). Shown with direction and figures.
+  - Flag (c), rest disadvantage: his team has fewer rest days than the opponent (rest days are days
+    since the previous game, played or scheduled). A rest count of 1 is a back-to-back and is named.
+  - Role in question: start share over his last 10 games played between 0.2 and 0.8 (at least 5
+    games), or the role-change flag through its start-share arm. A start share of exactly 0 or 1
+    is left out. Those rows get "if he starts" and "if he sits" (F4).
+  - Fits: the five ahead models are fitted once (F2). Two refits could not be avoided: the one-step
+    reasons models (F5) and the simulation parameters, which take seconds.
+- **Expected (written before the first real run; 2025-01-06, 7 days):** about 1,370 rows; the
+  starter-out flag on 10% to 25% of rows; role change on 3% to 10%; rest disadvantage on 15% to 30%
+  (a back-to-back is one game in six); role in question on 15% to 30%. Whole command about 15 to 20
+  minutes.
+- **Observed (trial 2025-01-06, 7 days, 2,000 draws; first trial, then after review):** 1,370 rows,
+  no duplicate player-game. Run time 9 min 33 s (first), 9 min 28 s (after review). Flags, first
+  trial: starter out 630 rows (46.0%; 13 teams had one), role change 374 (27.3%), rest disadvantage
+  319 (23.3%; team back-to-back 17.0% of rows), role in question 479 (35.0%). After review (role
+  change threshold 8.0): role change 216 (15.8%), role in question 261 (19.1%, start-share arm only,
+  shares of 0 or 1 left out), own row flagged 61 (4.5%; missed 1 game 30, 2 games 14, 3 games 17).
+  Rows where the "if he starts" minutes middle is below "if he sits": 30 of 479 at first, 12 of 261
+  after review (all players with a start share of 0.2 to 0.9 whose own starts were shorter games).
+  Review checks (2026-12-03, independent recomputation from box scores before the as-of day): all
+  three flags match with 0 mismatches; the forecast columns equal the forecast table exactly; the
+  chances equal the likelihoods file; the reasons text equals the reasons tables; and a rerun
+  repeats byte for byte, so the sheet depends on nothing from 2025-01-06 onward except the
+  schedule.
+- **Against expectation:** (1) Starter out is on 46% of rows, against 10% to 25%. The flag is a team
+  fact, so every rotation player on a team with a starter out gets it; 13 of 30 teams qualified that
+  Monday. It separates little. (2) Role change was 27.3% at first, against 3% to 10%: the 5-minute
+  arm fired on ordinary noise for rotation players (an average of 5 games moves by 2 to 3 minutes by
+  chance). Raising the threshold to 8.0 gives 15.8%, still above the guess. (3) Role in question was
+  35% at first, against 15% to 30%, mostly because it counted the role-change flag; 19.1% after the
+  review. (4) Rest disadvantage (23.3%) is inside the guess. Run time (9.5 minutes) is below the 15
+  to 20 minutes guessed. (5) The reasons for points are led by form and role, as expected, but the
+  single largest reason is often a role feature ("started his previous game") rather than form.
+- **Caveats:** only the 2025-01-06 trial has the full sheet; the flags are not checked against what
+  happened (for example, whether the guessed-out starters missed the next game). A pandas
+  fragmented-frame warning prints on every run (harmless).
+- **Decision:** keep the flags as team facts, labelled as guesses from history. The thresholds
+  (8.0 minutes, 0.4 share) were not tuned and are Steve's call. The plist is committed but not
+  installed (README, "Scheduling"); it stops on purpose until the test-season go-ahead and a nightly
+  data refresh exist.
+
+### F7. Test seasons, scored once (plan step 1)
+- **Question:** how do the tip-off and ahead models score on every season after 2024-25, and does
+  the simulation's combined range beat the current method on those seasons?
+- **Plan (workplan step 1):** ask Steve first, and only after step 0 has finished. Then, once: both
+  models; minutes x rate on the kept lists, with tuned settings where they exist; fitted through
+  2024-25 and scored on every later season in the table; the simulation's combined ranges beside
+  the current method. Report the average miss, the range coverage, and the closing-line comparison
+  for the tip-off model. This replaces the old 1.3% figure, which was produced before the leak fixes.
+  After this run the settings and lists are frozen for anything published.
+- **Built (code only, not run):** `statmodel --ahead --tuned` and `simulate --test-seasons` (with
+  `--ahead` for the ahead model). Both are off by default; the tip-off paths are unchanged.
+- **Expected (written 2026-12-04, before the run; Steve gave the go-ahead that day):** test
+  seasons are 2025-26 (whole) and 2026-27 through 2026-12-03 (the table was refreshed on
+  2026-12-04). Average miss within about 2% of the 2024-25 validation figures for both models
+  (tip-off about 4.33 minutes, 4.38 points, 1.83 rebounds, 1.29 assists, 0.87 threes; ahead 4.73,
+  4.49, 1.87, 1.31, 0.88), a little worse rather than better, and worse again by a few percent
+  on the 2026-27 part (early season, new rosters, about 7,000 rows). Tip-off model against the
+  closing line: behind by more than the old 1.3% on points, about 2% to 4%, and 1% to 3% behind
+  on rebounds, assists and threes. Share of results inside the 10%-90% range: 78% to 82%.
+  Simulation B's combined totals within 1% to 2% of the current method on average miss, range
+  share within 3 points of 80%. Known limits before the run: game total and spread are blank for
+  games after 2026-11-13 (no game lines captured since), which touches the tip-off model only;
+  the simulation's parameters come from the fixed-setting walk-forward files, while the test
+  predictions use tuned settings.
+- **Observed (run once, 2026-12-04; 35,798 test player-games, seasons 2025-26 and 2026-27
+  through 2026-12-03; tuned settings, kept lists, fitted through 2024-25):**
+  - Average miss, every player-game played, tip-off then ahead: minutes 4.312 / 4.707, points
+    4.334 / 4.445, rebounds 1.807 / 1.841, assists 1.289 / 1.312, threes 0.869 / 0.880, pts+reb
+    5.184 / 5.353, pts+reb+ast 5.619 / 5.829. (A player's 10-game average: 5.290, 4.692, 1.939,
+    1.366, 0.901, 5.685, 6.223.)
+  - Share of results inside the 10%-90% range, current method, tip-off: points 0.815, rebounds
+    0.814, assists 0.799, threes 0.802, pts+reb 0.815, pts+reb+ast 0.815. Ahead: 0.817, 0.814,
+    0.800, 0.802, 0.815, 0.817.
+  - Against the closing line, on player-games that had one (20,071 to 23,104 by market; model's
+    half-point estimate; positive = model misses by more). Tip-off: points +1.10% (4.897 against
+    4.843), rebounds +0.75%, assists +1.06%, threes -0.18%, pts+reb +1.25%, pts+reb+ast +1.32%.
+    Ahead: points +2.78%, rebounds +1.86%, assists +1.92%, threes +0.37%, pts+reb +3.34%,
+    pts+reb+ast +3.89%.
+  - Simulation B beside the current method (tip-off; average miss, share inside 10%-90%):
+    pts+reb 5.146, 0.801 against 5.157, 0.817; pts+reb+ast 5.579, 0.809 against 5.596, 0.818.
+    Ahead: pts+reb 5.313, 0.802 against 5.332, 0.818; pts+reb+ast 5.789, 0.808 against 5.814,
+    0.820. Treating the stats as independent gives 0.740 for pts+reb+ast (too narrow), as on
+    validation. Version A is level with B on miss and about 1 point narrower.
+  - By season, tip-off pts+reb+ast miss (B): 5.600 in 2025-26, 5.495 in the 2026-27 part.
+- **Against expectation:** the miss is not worse than on validation; it is the same or slightly
+  better (points 4.334 against 4.379, minutes 4.312 against 4.330, assists level). The 2026-27
+  part is better than 2025-26, not worse. The tip-off model is 1.1% behind the closing line on
+  points, not the 2% to 4% expected: the old 1.3% figure, made with leaks in the code, was not
+  flattering after all. On threes the tip-off model is level with the line or just ahead. The
+  ranges are a little wide for points and rebounds (0.815 where 0.80 is meant); simulation B's
+  are closer to 0.80 on the combined totals.
+- **Decision:** these are the figures to quote: tip-off 1.1% behind the closing line on points
+  and within 1.4% on every market; ahead 2.8% behind on points and within 3.9%. The settings
+  and kept lists are frozen from here for anything published. A change to either means the
+  test seasons have been used to choose it; say so if it ever happens. Limits of this run: game
+  total and spread blank after 2026-11-13 (tip-off only); simulation parameters from the
+  fixed-setting walk-forward files. Outputs: `statmodel_predictions[_ahead].parquet`,
+  `simulated_test[_ahead].parquet` in `data/tidy_long`.
+
+---
+
+## Part G: in-game model (2026-12-03)
+
+The in-game track predicts the rest of a game from what has happened so far, at game
+minutes 6, 12, 18, 24, 30, 36 and 42 (the checkpoints in `nbaprops.ingame`). Each model's
+final total is stat so far plus rest of game, given as 19 quantiles (5% to 95%).
+
+Shared setup for G1 to G4:
+- **Pre-game prediction:** only from `data/tidy_long/walkforward_ahead.parquet`, the ahead
+  model (no night-of-game inputs). Models that use it train on 2021-2024.
+- **Splits:** train through 2024, validate on 2025. Seasons after 2025 are dropped in the
+  read. Every checkpoint of one game stays in one split. Nothing from after a checkpoint is
+  an input at that checkpoint.
+- **No betting line** is an input to any model. The line appears only as the comparison.
+- **Scored rows:** 2025, 192,605 rows = 27,515 player-games x 7 checkpoints.
+- **Miss:** average absolute gap between the final total and the model's 50% quantile (the
+  median of its range). This is the footing used to compare all four models. The
+  `miss` column in `ingame_scores.parquet` uses each model's own middle (mean for the line
+  and the trees, median for the network), so it is not comparable across models and is not
+  quoted here.
+- **Pinball:** average pinball loss over the 19 quantiles (lower is better).
+- **Inside 80%:** share of finals inside the 10%-90% range. Counts use a randomised position
+  inside each whole number (seed 42).
+- **Expectations:** each was written in the module or script docstring before the first real
+  run, and is quoted as written there.
+
+### G1. Baselines: straight line and pre-game rule (`nbaprops.ingamemodel`, `linear` and `pregame`)
+- **Question:** how well does a plain rule predict the rest of the game, before any tree or
+  network? Is the D8-style straight line a fair reference?
+- **Built:** two baselines, scored beside the models below. `linear` is the D8 straight line,
+  fitted per checkpoint and target on non-calibration train games of 2019-2024 that have a
+  usual game (the player's previous 10 games, 5 needed). A regulars-only run reproduces D8's
+  points figures: 5.45, 4.64, 3.70, 2.65 against D8's 5.41, 4.60, 3.68, 2.63 (the log gives
+  the four values without checkpoint labels). `pregame` is stat so far plus the pre-game
+  prediction times the share of the game left, with a 48-minute game and overtime ignored.
+  Nothing is fitted in the pre-game rule, only its range.
+- **Pre-game prediction alone, 2025, ahead file:** average miss minutes 4.719 (against box
+  minutes), points 4.533, rebounds 1.881, assists 1.318, threes 0.893.
+- **Expected (`ingamemodel` docstring):** the D8-style line about 5% to 8% worse than the
+  trees at 6 and 12 minutes and 1% to 3% worse at 24 and later; the pre-game rule worse than
+  the line at every checkpoint after 6 minutes, since it ignores the pace of the night.
+- **Observed (miss, median footing, line / pre-game rule):**
+  - Points: 4.395 / 4.262 at 6; 4.005 / 3.923 at 12; 3.634 / 3.579 at 18; 3.165 / 3.161 at 24;
+    2.844 / 2.832 at 30; 2.243 / 2.249 at 36; 1.357 / 1.360 at 42.
+  - Minutes: 4.895 / 4.544 at 6; 2.930 / 2.946 at 36; 2.064 / 2.142 at 42.
+  - Pinball, all checkpoints, line / pre-game rule: points 1.143 / 1.127; minutes 1.324 /
+    1.310; rebounds 0.463 / 0.459; assists 0.309 / 0.304; threes 0.198 / 0.196.
+  - Inside 80%, all checkpoints: points 0.789 (line) and 0.790 (rule).
+  - The pre-game rule is better than the line at 6 to 18 minutes on every stat, and level
+    from 24 on, except minutes where the line is 4% better at 24 and 2% better at 30 and 36
+    (first-run figures on the mean footing).
+- **Against expectation:** the rule was not worse than the line; the guess was wrong. The
+  line was also further behind the trees than guessed at 6 and 12 minutes. On the first run's
+  mean footing, trees beat the line on points by 4.0% at 6 minutes and 17.8% at 42.
+- **Decision:** keep both as reference lines. The pre-game rule is the no-fit comparison for
+  the trees and the network; the line is the D8 comparison. Neither is an input to the other
+  models.
+
+### G2. Boosted trees (`nbaprops.ingamemodel`)
+- **Question:** using the pre-game prediction and what has happened so far (stat so far,
+  minutes on the floor, fouls, margin, last stretch, checkpoint), how much better than the
+  baselines are trees at each checkpoint, for minutes, points, rebounds, assists and threes?
+- **Built:** one HistGradientBoosting model per target (poisson loss, as the repo's
+  `boosted()`), all checkpoints pooled with the checkpoint as an input. Fitted on 2021-2024
+  fit games; the number of trees is picked on the early-stopping games (grouped by game).
+  Ranges come from residual quantiles on the calibration games, per checkpoint and per fifth
+  of the predicted rest, so they never use 2025. No column named `rest_` or `final_` is an
+  input. Maximum iterations were raised from 600 to 1500. Trees chosen: minutes 1482, points
+  1099, rebounds 1297, assists 981, threes 609. Minutes sits just under the cap, so it may be
+  slightly under-fitted. Permutation importance by feature group on 2025.
+- **Expected (`ingamemodel` docstring):** points miss about 4.2 at 6 minutes, 3.7 at 12, 3.2
+  at 18, 2.7 at 24, 2.1 at 30, 1.6 at 36 and 1.1 at 42; trees beat the line at every
+  checkpoint, most at 6 and 12; the pre-game group leads early; floor time and margin lead
+  for minutes late; fouls matter for minutes late; share inside 80% 78% to 82%.
+- **Observed (miss, median footing):**
+  - Points: 4.239 at 6; 3.878 at 12; 3.480 at 18; 3.067 at 24; 2.652 at 30; 2.075 at 36;
+    1.199 at 42.
+  - Minutes: 4.441 at 6; 4.042 at 12; 3.543 at 18; 3.087 at 24; 2.855 at 30; 2.452 at 36;
+    1.202 at 42.
+  - Pinball, all checkpoints: points 1.086; minutes 1.157; rebounds 0.443; assists 0.296;
+    threes 0.193.
+  - Inside 80%: 78.5% to 83.3% for the four stats, and 80.3% to 82.1% for minutes, across
+    every checkpoint.
+  - Importance (rise in miss when the group is shuffled, all checkpoints): minutes pre-game
+    38.97%, floor time 38.69%, margin 8.50%; points pre-game 33.79%, floor time 8.47%.
+    At 6 minutes the pre-game group leads every target (minutes 76.01%, points 59.91%). At 42
+    floor time leads (minutes 79.88%, points 16.91%), then margin (minutes 39.39%, points
+    9.41%). The fouls group is under 0.5% for every target and checkpoint.
+- **Against expectation:** the direction held: trees beat the line at every checkpoint for
+  every target. The size did not. Points misses are higher than the guess at every checkpoint
+  from 12 minutes on. The gain over the line is smallest at 6 to 24 minutes and largest at 42,
+  the opposite of the guess (on the first run's mean footing: 4.0%, 3.3%, 4.3%, 3.3%, 6.3%,
+  7.4%, 17.8% at 6 to 42 for points). The fouls group moves nothing, so the foul-trouble
+  guess is not borne out. Raising the tree cap moved the four stats' misses by 0.000 to 0.006.
+- **Decision:**
+  - Include as the in-game reference model, the one to write from, with its ranges.
+  - Keep the fouls group under the start-wide rule. It is a candidate for pruning once the
+    in-game model is pruned, which has not been run.
+  - Revisit the minutes tree cap (1482 of 1500 trees).
+  - Known limits: (1) on-floor and minutes come from reconstructed stints; ESPN does not log
+    between-period changes, so who starts periods 2 to 4 is worked out from that period's
+    plays, and rare gaps are filled from box minutes (0 to 4 period starts a season in
+    2021-2025, 18 scored rows in 2025). A live use must take them from the live feed. (2) The
+    pruned pre-game lists were chosen on 2025, so the pre-game inputs are slightly flattered
+    on that season (the same holds for the rule). (3) Calibration games are a random 10% of
+    the train games, not a later period, so the ranges allow for no drift between seasons.
+
+### G3. Sequence network (`nbaprops.ingameseq`)
+- **Question:** does reading the checkpoints of one player-game in order (a GRU over up to
+  seven steps) beat the boosted trees, which see each checkpoint as a separate row?
+- **Built:** Linear 96 with GELU, a unidirectional GRU of 128, a skip from the input
+  embedding, Linear 128 with GELU, and one head of 5 targets x 19 quantiles. Quantiles are
+  ordered by construction. Inputs are the same as the trees (`ingamemodel.FEATURES`),
+  standardised with fit-row statistics and clipped at plus or minus 8. Training: 86,735 fit
+  sequences, early stopping on 10,782 stop sequences (train games, never 2025). Best epoch 31
+  of 37 (patience 6), 40 seconds on MPS. The calibration slice is not used. AdamW, learning
+  rate 2e-3, batch 512, seed 42. A causality test passes: outputs at a step do not change when
+  later steps change.
+- **Expected (`ingameseq` docstring, before the first run):** trees and network within about
+  1% of each other on the miss at every checkpoint and target, the network a little worse or
+  level; both beat the line at every checkpoint; share inside 80% 78% to 82%, with a little
+  more scatter than the trees; the path might help most at 12 to 30 minutes and for minutes;
+  the trees' lead at 42 may not be matched. No claim that the network wins.
+- **Observed (miss, median footing, trees / network):**
+  - Points: 4.239 / 4.255 at 6; 3.878 / 3.885 at 12; 3.480 / 3.477 at 18; 3.067 / 3.066 at
+    24; 2.652 / 2.650 at 30; 2.075 / 2.072 at 36; 1.199 / 1.209 at 42.
+  - Minutes: 4.441 / 4.436 at 6; 2.452 / 2.427 at 36; 1.202 / 1.211 at 42.
+  - Assists at 6 minutes: 1.194 / 1.214, the largest gap (network 1.7% worse).
+  - Pinball, all checkpoints, trees / network: points 1.086 / 1.084; minutes 1.157 / 1.150;
+    rebounds 0.443 / 0.442; assists 0.296 / 0.297; threes 0.193 / 0.191.
+  - Inside 80% (randomised position): the network 0.79 to 0.86 across targets and checkpoints,
+    the trees 0.77 to 0.83. The network is slightly wide on rebounds, assists and threes late.
+  - The scores file's inclusive `cover80` and its `miss` are not comparable for the network
+    (its median is used for counts, the trees' mean), and are not quoted.
+- **Against expectation:** held. The network is level with the trees, within about 1% on both
+  the median miss and the pinball loss, not worse by a clear margin; it is slightly better on
+  rebounds, threes and minutes in the middle of the game. Both beat the line at every
+  checkpoint. The one gap above 1.5% is assists at 6 minutes, from a single seed, and a second
+  seed was not run.
+- **Not tested:** whether the path helps. No model that sees only the last step was run, so
+  "the network sees the path" is not shown by a saved result. A rough check of feeding each
+  step alone (quoted in the review, not saved) made the network worse, which suggests it does
+  use its history. The attention variant was not built.
+- **Decision:** keep as a second in-game model, level with the trees and not a replacement.
+  Do not claim that the path adds to the trees until the last-step ablation is run.
+
+### G4. Scoring and splits (`eda/ingame_scores.py`, `ingamemodel.score_table`)
+- **Question:** on the same rows and footing, how do the four models compare by checkpoint,
+  target, blowout games and foul-trouble rows, and where do they miss?
+- **Built:** rescoring from the saved predictions only, no refit. `score_table` adds
+  `median_miss` and `cover80_random` to `ingame_scores.parquet`; the tables and the chart use
+  those. Splits: blowout means absolute score margin of 20 or more at the checkpoint (0 rows
+  at 6 minutes, 2.4% at 12, 23.5% at 42; 21,764 rows pooled). Foul trouble means personal
+  fouls so far of 2 or more at 6 or 12 minutes, 3 or more at 18 or 24, 4 or more at 30 or 36
+  and 5 or more at 42 (6,041 rows pooled, 1.6% to 5.2% of rows per checkpoint). Outputs:
+  `data/tidy_long/ingame_split_scores.parquet` and `eda/figures/ingame_points_miss.html`
+  (average miss of final points by game minute, one line per model).
+- **Expected (`eda/ingame_scores.py` docstring, before the first run):** points miss falls with
+  the checkpoint for every model, from about 4.3 at 6 minutes to about 1.2 at 42; network and
+  trees within about 1%; pre-game rule and line 2% to 15% behind; share inside 80% of 79% to
+  83%. Blowouts: minutes misses larger than other rows at 30 to 36, and final points misses
+  smaller at 42 because less is left to happen. Foul trouble: few rows, minutes misses larger
+  than other rows, and no expectation that the models differ from the line on those rows.
+- **Observed (miss, median footing, line / pre-game rule / trees / network):**
+
+  | Target | Checkpoint | Line | Pre-game rule | Trees | Network |
+  |---|---|---|---|---|---|
+  | Points | 6 | 4.395 | 4.262 | 4.239 | 4.255 |
+  | Points | 18 | 3.634 | 3.579 | 3.480 | 3.477 |
+  | Points | 30 | 2.844 | 2.832 | 2.652 | 2.650 |
+  | Points | 42 | 1.357 | 1.360 | 1.199 | 1.209 |
+  | Minutes | 6 | 4.895 | 4.544 | 4.441 | 4.436 |
+  | Minutes | 18 | 4.053 | 3.970 | 3.543 | 3.530 |
+  | Minutes | 30 | 3.396 | 3.385 | 2.855 | 2.833 |
+  | Minutes | 42 | 2.064 | 2.142 | 1.202 | 1.211 |
+
+  - Blowouts, minutes: the trees' miss is larger in blowout rows than in other rows at 6 to
+    36 minutes (3.142 against 2.806 at 30; 2.682 against 2.387 at 36), and far smaller at 42
+    (1.015 against 1.259). The line at 30 in blowouts is 4.337. The line's inside-80% in
+    blowouts is 0.65 to 0.80 for minutes, and the trees and network keep 0.75 to 0.86.
+  - Blowouts, points (trees, all checkpoints): 2.169 in blowouts and 3.040 in other rows.
+  - Foul trouble, minutes: the network is better than the trees at 6 minutes (4.636 against
+    4.776) and 12 (4.146 against 4.220), and worse at 42 (1.455 against 1.316, 496 rows).
+    Foul trouble, points: the network 4.330 against the trees 4.405 at 6, and 3.994 against
+    4.028 at 12.
+  - Pinball and inside-80% by split are in `ingame_split_scores.parquet`.
+- **Against expectation:**
+  - Points misses sit close to the guess at 6 and 42 (4.239 and 1.199 for the trees against
+    about 4.3 and 1.2), and the network-trees match held.
+  - Wrong: blowouts did not simply raise minutes misses at 30 to 36 for the trees. Those
+    rows miss more than the rest, but the trees still beat the line there by about 28% at 30
+    and 36, and by 67% at 42 (1.015 against 3.091), because the starters are already out.
+  - Foul trouble rows were not scored notably worse than the rest relative to the line; each
+    cell rests on 437 to 1,438 rows, so the differences are noisy.
+  - The earlier minutes coverage of 66% for trees at 42 was an artifact of scoring fitted
+    stint minutes against whole-number box minutes, not a weakness of the ranges. On the
+    quantity fitted, minutes coverage is 80% to 82%.
+- **Decision:**
+  - Compare models on `median_miss` and `cover80_random` only. The `miss` and `cover80`
+    columns stay in the file, documented as not comparable.
+  - The blowout and foul-trouble splits are for reading the results, not model inputs.
+  - Do not use the line's range in blowout games; it is too narrow there.
+  - Not done: a tip-off run of the in-game models (no `_tipoff` outputs exist); a last-step
+    ablation of the network; a second network seed.

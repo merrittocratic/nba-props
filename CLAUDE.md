@@ -76,10 +76,12 @@ on pruned lists (`nbaprops.prune`). The 2026-12-02 work (leak audit, 77 new feat
 Part D, pruning, importance, a PyTorch experiment, an in-game checkpoint table and a
 Databricks tuning job) is in `docs/eda_catalog.md`, Part E.
 
-The earlier test-season figure, 1.3% behind the closing line on points and within 1.1% on
-rebounds, assists and threes, was produced before the leak fixes, with three of the four
-leaks in the code. Treat it as optimistic. It has not been re-run, and the test seasons
-were not scored on 2026-12-02.
+The test seasons (2025-26 and 2026-27 through 2026-12-03) were scored once, on 2026-12-04,
+after the leak fixes (catalog F7). Tip-off model: 1.1% behind the closing line on points and
+within 1.4% on every market; average miss 4.33 points, 4.31 minutes. Ahead model: 2.8% behind
+on points, within 3.9% on every market; 4.45 points, 4.71 minutes. The settings and kept
+lists are frozen from that run for anything published; do not re-tune or re-prune against the
+test seasons. The older 1.3% figure (made with leaks in the code) is replaced by these.
 
 It trains on nine seasons in `data/tidy_long/` (ESPN box scores and play-by-play back to
 2018-19; prop lines still start in May 2023). Play-by-play (`nbaprops.plays`) and who is on
@@ -96,11 +98,32 @@ tip-off model is for the closing-line comparison. Say which one a number comes f
 `nbaprops.simulate` is the Monte Carlo layer (versions A and B, scored beside the current
 combined-total method, which stays in `statmodel.final_predictions`), and
 `nbaprops.reasons` splits one prediction into feature contributions (catalog E10 to E12).
-The Databricks tuning search is done and its gain outside minutes is 0.1% or less.
+The Databricks tuning search is done for both models (tip-off `tuned_settings.json`, ahead
+`tuned_settings_ahead.json`); its gain is about 0.2% to 0.4% on minutes and 0.1% or less on
+the four stats.
 
-Not done yet: a test-season run after the leak fixes (waits for Steve's go-ahead), the
-rest of `docs/workplan_montecarlo.md`, predictions for games not yet played, sequence
-models on the in-game checkpoints, and Part C tracking data.
+The week-ahead path (2026-12-03, catalog Part F) produces predictions for games not yet
+played, from the ahead model: `nbaprops.upcoming` (rows for scheduled games, features frozen
+at the as-of day), `forecast` (ranges from the current method and the simulation, side by
+side), `likelihoods` (chance of clearing a mark, double-double, triple-double), `scenarios`
+(if he starts, if he sits, if a named teammate is out), `reasons --forecast-rows`, and
+`weeksheet` (one command, one sortable table and HTML page with flags). All of it has only
+been run for as-of dates in 2024-25; an as-of date after 2025-06-30 stops unless
+`--allow-after-2025` is passed (the test seasons were opened on 2026-12-04). The weekly plist
+(`deploy/launchd/com.merritt.nba-props.weeksheet.plist`) is not installed and would stop at
+that guard; nothing refreshes `data/tidy_long` nightly yet.
+
+The in-game models (2026-12-03, catalog Part G) predict the rest of a game from checkpoints
+at game minutes 6 to 42: `nbaprops.ingamemodel` (two baselines and boosted trees) and
+`nbaprops.ingameseq` (a GRU network), scored by `eda/ingame_scores.py`. Trees and network are
+within about 1% of each other and beat the straight-line fit at every checkpoint. They use
+stints reconstructed after the game, so neither is a live model yet.
+
+Not done yet: a real forecast for the coming week (the table was refreshed through
+2026-12-03 on 2026-12-04; it needs `--allow-after-2025`), the possessions table and sequence
+model on it (`docs/workplan_possessions.md`), the rest of `docs/workplan_montecarlo.md`, comparing the in-game models with
+in-play prices, the Markov chain, MCMC, and Part C tracking data. Open items are listed in
+`docs/project_summary.md`, "What is not done".
 
 ## Production and data
 
@@ -137,6 +160,11 @@ uv run --group model python -m nbaprops.prune --tidy-dir data/tidy_long --ahead 
 uv run --group model python -m nbaprops.walkforward --tidy-dir data/tidy_long [--ahead]   # out-of-sample predictions by season
 uv run --group model python -m nbaprops.simulate --tidy-dir data/tidy_long [--ahead]      # Monte Carlo, validation season
 uv run --group model python -m nbaprops.reasons --tidy-dir data/tidy_long --player "Stephen Curry" --date 2025-01-09 --stat pts --ahead
+uv run --group model python -m nbaprops.weeksheet --tidy-dir data/tidy_long --as-of 2025-01-06 --out-dir DIR   # weekly sheet: upcoming, forecast, likelihoods, scenarios, reasons
+uv run --group model python -m nbaprops.likelihoods --tidy-dir data/tidy_long --check   # chances against outcomes, 2024-25
+uv run --group model python -m nbaprops.ingamemodel --tidy-dir data/tidy_long           # in-game baselines and trees
+uv run --group model --group torch python -m nbaprops.ingameseq --tidy-dir data/tidy_long   # in-game network (after ingamemodel)
+uv run --group eda python eda/ingame_scores.py        # in-game scoring table and chart
 uv run --group model python -m nbaprops.features      # line-based feature table
 uv run --group model python -m nbaprops.<model>       # baseline, negbin, skewnormal
 ```

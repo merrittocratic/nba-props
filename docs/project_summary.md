@@ -38,15 +38,15 @@ price? That put the line inside the models. It was second-step work done first.
 
   **Caveat (2026-12-02):** these test-season scores were produced before the leak fixes of
   2026-12-02. Three of the four leaks were in the code that produced them, so the scores are
-  optimistic. They have not been re-run, and the test seasons were not scored on
-  2026-12-02. The validation figures in the section below are the current reference.
+  optimistic. The re-run after the fixes was made on 2026-12-04 (catalog F7) on a longer test
+  period: tip-off model 1.1% behind the closing line on points, ahead model 2.8%. Quote those.
 
 - **Second-step results so far:** at the main line the closing price beats every model
   that uses it. One lead is open at ladder rungs (+8.9%, se 2.2%, almost all at Bovada);
   a simple no-model version of it (A9) does not pay.
 - **What the stat model has not tried yet:** tracking data (Part C), tuned settings
   (the Databricks search is built; its results are pending), and sequence models on
-  live game action (the in-game checkpoint table is built; no model is fitted on it).
+  live game action (two in-game models are fitted on the checkpoint table, catalog Part G: boosted trees and a sequence network; neither is live).
 
 ## What changed on 2026-12-02
 
@@ -70,7 +70,7 @@ price? That put the line inside the models. It was second-step work done first.
   to 78% inside the 80% range against 79% to 81% for boosted trees. Boosted trees stay the
   main model; the network is untuned.
 - **In-game checkpoints:** 1,671,684 rows over 11,040 games, one per player per checkpoint,
-  reconciled against box scores. No model uses it yet.
+  reconciled against box scores. The in-game models read it (`ingamemodel`, `ingameseq`; catalog Part G).
 - **Tuning:** a Databricks Optuna search (10 serverless tasks). Results pending.
 
 Tuning (Databricks Optuna search), first pass, 2026-12-02. Expected: gains under 1%
@@ -115,6 +115,18 @@ points. Both methods are kept side by side; `statmodel.final_predictions` is unc
 group and feature, in units of the stat, with SHAP values (catalog E12).
 
 Expectations, observed results and the caveats are in `docs/eda_catalog.md`, Part E.
+
+**In-game models (2026-12-03).** Two models now read the in-game checkpoint table at game
+minutes 6 to 42. Boosted trees (`nbaprops.ingamemodel`) and a GRU sequence network
+(`nbaprops.ingameseq`) predict the rest of the game for minutes, points, rebounds, assists
+and threes, each as a 19-quantile range, with a straight-line and a pre-game rule as
+baselines. Pre-game predictions come from the ahead model (`walkforward_ahead.parquet`),
+trained through 2024 and validated on 2025; no betting line is an input. On 2025 the trees
+beat the straight line at every checkpoint for every stat (points miss 4.239 at 6 minutes,
+1.199 at 42, median footing). The network is level with the trees, within about 1%. It does
+not show a gain from the path of the game, because the last-step-only check has not been
+run. Expectations, observed results, the blowout and foul-trouble splits and the caveats are
+in `docs/eda_catalog.md`, Part G.
 
 ## How the scripts fit together
 
@@ -213,10 +225,17 @@ regenerate) and prints the numbers quoted in the catalog.
 | `prune` | Prunes each of the five stat models: group test, then importance rounds; writes the kept lists and the removal record |
 | `statmodel` | The main model: predicts minutes, points, rebounds, assists and threes with no prop line; four model families side by side; `--kept` and `--tuned` use pruned lists and tuned settings |
 | `torchmodel` | PyTorch network for the five targets with 19 quantiles each (an experiment; needs the `torch` group) |
-| `ingame` | In-game checkpoint table, one row per player per checkpoint; no model yet |
+| `ingame` | In-game checkpoint table, one row per player per checkpoint; read by the two in-game models below |
+| `ingamemodel` | In-game models at each checkpoint (game minutes 6 to 42): straight-line and pre-game baselines, and boosted trees for minutes, points, rebounds, assists and threes, each with a 19-quantile range; `--tip-off` exists but has not been run (catalog Part G) |
+| `ingameseq` | In-game sequence network (GRU) over one player-game's checkpoints, with the same inputs, split and scoring as `ingamemodel`; needs the `torch` group (catalog Part G) |
 | `walkforward` | Predictions for each season from models fitted on earlier seasons only; tip-off or ahead (`--ahead`) |
 | `simulate` | Monte Carlo draws of each validation player-game (versions A and B), scored beside the current combined-total method |
-| `reasons` | One prediction split into contributions by feature group and feature (SHAP), in units of the stat |
+| `reasons` | One prediction split into contributions by feature group and feature (SHAP), in units of the stat; `--forecast-rows` does the same for the week-ahead forecast rows |
+| `upcoming` | Feature rows for games not yet played (next 7 days): one row per rotation player per scheduled game, built by `wide` itself with the ahead features; `upcoming_left_out` says who was left out and why |
+| `forecast` | Week-ahead forecast table: the five ahead models fitted on every game before the as-of day (minutes x rate), with the current method's ranges and the simulation's side by side (catalog Part F) |
+| `likelihoods` | Chances of clearing a mark (pts, reb, ast, threes, pts+reb, pts+reb+ast, double-double, triple-double) from the simulation draws; `--check` scores them on 2024-25 (Part F) |
+| `scenarios` | "If he starts", "if he sits" and "if a named teammate is out": the same simulation with a chosen minutes input; `--check` scores them on 2024-25 (Part F) |
+| `weeksheet` | Runs upcoming, forecast, likelihoods, scenarios and reasons in one command; writes one sortable table, an HTML view and the flags (starter out, role change, rest disadvantage). Its launchd plist is committed but not installed (Part F) |
 | `deploy/databricks/` | `tune.py` (one Optuna task), `tune_job.json` (10 tasks), `collect.py` (writes the tuned settings) |
 | `baseline` | Over/under at the main line: market price, recalibrated price, boosted trees |
 | `negbin` | Full distribution of the stat (negative binomial), all six markets, plus the ladder test |
@@ -368,18 +387,52 @@ Two limits to keep in mind:
   games, not a clean out-of-sample number.
 - **One test period.** A season and a bit, and for the ladder test mostly one sportsbook.
 
+## Week-ahead predictions (status 2026-12-03)
+
+The week-ahead track (catalog Part F) is built end to end for the
+ahead model, which is the main model for content: rows for the games not yet played, the
+forecast with ranges from the current method and from the simulation, chances for the markets,
+the "starts" and "sits" scenarios, the reasons, and one weekly sheet (`weeksheet`). Every trial
+so far used 2024-25 dates (2025-01-06 and 2025-02-08) with fixed settings; nothing after season
+2025 has been fitted, scored or printed. On 2024-25 the chances sit close to the diagonal (pts and
+reb within 3 points of stated in every bin), and the starts scenario cuts the minutes miss from
+7.550 to 5.647 on the validation rows. The weekly sheet's flags are guesses from history and have
+not yet been checked against what happened. The ahead model was tuned on Databricks after those trials
+(catalog F0): minutes 4.743 to 4.732 on 2024-25 (0.22%), the four stats 0.1% or less; the
+settings are kept in `tuned_settings_ahead.json` and the forecast uses them by default. The test seasons were scored once on 2026-12-04 (catalog F7): the tip-off model is 1.1% behind
+the closing line on points and within 1.4% on every market, the ahead model 2.8% behind on
+points and within 3.9%; settings and kept lists are frozen from that run. `data/tidy_long` was
+refreshed through the games of 2026-12-03 the same day. Not run yet: a real forecast for the
+coming week.
+
 ## What is not done
 
 - Running the pinned model against every sportsbook's main line and alternate rungs.
 - A model of the *earlier* price (open or morning), where the EDA says information is
   not yet priced in.
 - Part C tracking features (shot locations are already in hand from the plays table).
-- For the stat model: tuning the ahead model; a test-season
-  run after the 2026-12-02 leak fixes; sequence models on the in-game checkpoints; a second
+- For the stat model: a second
   PyTorch version (the first is untuned); the optional arfs first cut from the pruning plan
   (not run).
 - Running the rest of this inside Databricks. The tuning search is the first job; the stat
   model still runs on the laptop.
-- Monte Carlo: version C, charts and the teammates step (`docs/workplan_montecarlo.md`);
-  predictions for games not yet played and "if he starts / if he sits" scenarios.
-- A Markov chain of possessions; a hierarchical (MCMC) model of per-36 rates.
+- Monte Carlo: version C, charts and the teammates step (`docs/workplan_montecarlo.md`).
+- Week-ahead: a real forecast for the coming week (needs a refresh of `data/tidy_long`, a
+  nightly rebuild of `features_wide.parquet` that nothing runs yet; the refresh was done by
+  hand on 2026-12-04: ESPN results with `outcomes`, then `tidy`, `features`, `plays`, `wide`); the weekly sheet's launchd plist is not installed; the teammate-out scenario is not
+  on the sheet.
+- Week-ahead, smaller items: the trial figures in catalog F2 to F6 were produced with fixed
+  settings, before the tuned file existed, and the F2 minutes row is stale; the sheet's flags
+  have not been checked against what happened; the role-change minutes threshold (8.0) is a
+  guess; the reasons explain the one-step model, not minutes x rate (gap about 4% to 6%).
+- In-game models, open items from the 2026-12-03 review: live use needs live on-floor time
+  (the stints here are reconstructed after the game); the pruned lists behind the pre-game
+  inputs were chosen on 2024-25; the network is one seed, and the last-step-only check (does
+  the path help) has not been run; `ingameseq` must be rerun after `ingamemodel`; no test of
+  the padding mask or of the split in `prepare`; `--tip-off` not run. Comparing with in-play
+  prices (`data/inplay`) is the next step and has not been started.
+- Still wanted by Steve, not started (carried over from the week-ahead plan, 2026-12-03):
+  1. MCMC: a hierarchical model of per-36 rates, whose draws can feed the simulation.
+  2. A Markov chain of possessions from the play-by-play.
+  3. The rest of the Monte Carlo plan: version C, charts, two teammates together.
+  (The sequence model on in-game data, first on that list, is now built: catalog Part G.)
