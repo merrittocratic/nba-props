@@ -108,16 +108,65 @@ game flow 0.13, rates 0.12, team 0.10. Median absolute gap 1.04 points; 10.6% of
 player-games have a gap of 3 points or more. Methods for points: interventional 57.4%,
 path-dependent difference 40.8%, league baseline 1.8%; the two main methods agree on group
 sizes except opponent (0.31 against 0.13). About 25 minutes with --jobs 8.
+Forecast rows (--forecast-rows): the same split for the upcoming games of nbaprops.upcoming.
+
+    uv run --group model python -m nbaprops.reasons --tidy-dir data/tidy_long --forecast-rows \
+        <dir>/upcoming.parquet --as-of 2025-01-06 --out-dir <dir> \
+        [--forecast-table <dir>/forecast.parquet] [--example "Stephen Curry"] [--stats pts]
+
+Ahead lists only. For each target the explained model is fitted on games played on an Eastern
+day strictly before the as-of date (forecast.played_before, the forecast's own cut) and each
+forecast row is split against that player's previous 20 games in that set (never against
+another forecast row). Writes forecast_reasons_groups.parquet and
+forecast_reasons_features.parquet to --out-dir, in the shape of reasons_groups_ahead and
+reasons_features_ahead (actual is blank), plus as_of; with --forecast-table the forecast's
+expected value (forecast_pred_mean), its middle estimate (forecast_mid, the current method's
+q50) and gap_to_forecast = explained prediction - forecast_pred_mean are added.
+
+What is explained is NOT the forecast's number. The forecast is minutes x rate (a minutes model
+and a per-36 rate model, each on its own list, tuned settings if a tuned file is present). The
+explained prediction is the untuned one-step boosted model (Poisson loss, minutes and rate in one
+fit on the union list), and the minutes model for minutes, which follows statmodel.TUNED when a
+tuned file has been loaded (boosted(name="minutes") reads it) and is untuned otherwise; the
+one-step stat models are never tuned (the ahead tuning job has no one-step entries). The two
+agree in direction, not to the decimal; the gap is printed on every run. The contributions add
+up to the explained prediction minus its baseline, not to the forecast's number.
+
+Expected (written before the first run, 2026-12-03; as-of 2025-01-06, 7 days, ahead lists): the
+explained prediction is close to the forecast's expected value on average (average signed gap
+within 0.2 points on points, 0.1 on rebounds and assists, 0.05 on threes, 0.5 on minutes) and
+the average absolute gap is about 5% to 10% of the forecast's mean for points, rebounds and
+assists, larger (10% to 20%) for threes. Nearly every row has a player baseline (20 earlier
+games); the path-dependent method is used more than in the season table because forecast rows
+have blank features for players back from absence.
+
+Observed (2026-12-03; as-of 2025-01-06, 7 days, 1,370 player-games, fixed settings, ahead lists;
+3.7 minutes with 4 jobs, after the lock). Against expectation in size: the explained prediction is
+closer to the forecast than expected. Average signed gap (explained minus forecast expected value):
+pts +0.054, reb +0.022, ast -0.014, fg3m 0.000. Average absolute gap: pts 0.394 (3.9% of the
+forecast mean), reb 0.174 (4.5%), ast 0.115 (4.7%), fg3m 0.069 (5.6%), so below the 5% to 10% and
+10% to 20% guessed. Minutes: gap exactly 0.000, because with no tuned file the forecast's minutes
+model and this one are the same fit (same list, same fixed settings, same rows); with tuned
+settings in use the minutes gap will not be zero. The explained value is not the forecast's
+middle estimate either: average absolute distance to the current method's q50 (a whole number)
+is 0.87 for pts, 0.40 reb, 0.34 ast, 0.30 fg3m, 0.75 minutes. Methods for points: interventional
+59.4%, path-dependent difference 40.6% (threes 54.2%, assists 47%); the blank-feature share is as
+high as in the season table, not higher. Median absolute gap to baseline: pts 0.88, reb 0.32, ast
+0.22, fg3m 0.12, minutes 1.78. Worked example, Stephen Curry points, Golden State against Miami
+(2025-01-07 local): explained 23.65, forecast expected value 23.00, middle estimate 22, baseline
+23.45; game flow +0.72 (his team's garbage-time minutes), form -0.37, opponent -0.16.
 """
 
 from __future__ import annotations
 
 import argparse
+from datetime import date, timedelta
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
+from nbaprops import forecast
 from nbaprops.statmodel import (
     LATE_GROUPS,
     STATS,
@@ -528,12 +577,20 @@ def season_frames(
     top: int = 6,
     jobs: int = 1,
     season: int = VALIDATION,
+    targets: np.ndarray | None = None,
+    backgrounds: list[np.ndarray] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """(group rows, top-feature rows) for every row of `season` in `df`, for one stat."""
+    """(group rows, top-feature rows) for every row of `season` in `df`, for one stat.
+
+    `targets` (row positions) and `backgrounds` (one array of positions per target) replace the
+    season rows and the player's previous games; forecast_reasons uses them."""
     df = df.reset_index(drop=True)
     x = df[cols].to_numpy(float)
-    targets = np.flatnonzero((df.season == season).to_numpy())
-    res = split_rows(model, x, targets, earlier_games(df, targets), jobs)
+    if targets is None:
+        targets = np.flatnonzero((df.season == season).to_numpy())
+    if backgrounds is None:
+        backgrounds = earlier_games(df, targets)
+    res = split_rows(model, x, targets, backgrounds, jobs)
     info = dictionary.set_index("name")
     group = np.array([info.group[c] for c in cols])
     names = list(dict.fromkeys(group))
@@ -621,6 +678,181 @@ def season_summary(groups: pd.DataFrame) -> str:
     )
 
 
+# --------------------------------------------------------------------------- forecast rows
+
+
+def forecast_reasons(
+    wide_rows: pd.DataFrame,
+    rows: pd.DataFrame,
+    as_of: date,
+    lists: dict[str, list[str]],
+    dictionary: pd.DataFrame,
+    stats: list[str] | None = None,
+    top: int = 6,
+    jobs: int = 1,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(group rows, top-feature rows) for the upcoming `rows`, as season_frames gives them.
+
+    For each target the explained model is fitted on the rows of `wide_rows` played on an
+    Eastern-time day before `as_of` (forecast.played_before, the forecast's own cut); rows on
+    or after the as-of day are dropped first and never reach a fit or a baseline. Each
+    forecast row is split against the player's previous BACKGROUND_GAMES games in that fitted
+    set (never against another forecast row), exactly as the season table does. `actual` is
+    blank. Columns added: as_of, and per stat the explained model's prediction is `prediction`.
+    """
+    train = forecast.played_before(wide_rows, as_of).reset_index(drop=True)
+    rows = rows.reset_index(drop=True)
+    pos = train.groupby("player_key").indices
+    order = train.tip_utc.to_numpy()
+    backgrounds = []
+    for key in rows.player_key:
+        idx = pos.get(key, np.array([], dtype=int))
+        idx = idx[np.argsort(order[idx], kind="stable")]
+        backgrounds.append(idx[-BACKGROUND_GAMES:])
+    all_groups, all_feats = [], []
+    for stat in stats or TARGETS:
+        cols = lists[model_name(stat)]
+        missing = [c for c in cols if c not in rows]
+        if missing:
+            raise KeyError(f"forecast rows lack features of {stat}: {missing[:5]}")
+        model = boosted(name=model_name(stat)).fit(train[cols].to_numpy(float), train[stat])
+        keep = list(dict.fromkeys([*KEYS[:-1], "player_key", *cols]))
+        both = pd.concat(
+            [
+                train[[*keep, "season", stat]],
+                rows.assign(**{stat: np.nan})[[*keep, "season", stat]],
+            ],
+            ignore_index=True,
+        )
+        targets = np.arange(len(train), len(both))
+        groups, feats = season_frames(
+            both, model, cols, stat, dictionary, top, jobs, targets=targets, backgrounds=backgrounds
+        )
+        for frame in (groups, feats):
+            frame.insert(0, "as_of", str(as_of))
+        all_groups.append(groups)
+        all_feats.append(feats)
+    return pd.concat(all_groups, ignore_index=True), pd.concat(all_feats, ignore_index=True)
+
+
+def attach_forecast(frame: pd.DataFrame, fc: pd.DataFrame) -> pd.DataFrame:
+    """Add the forecast's own numbers for the same row and series, and the gap to them.
+
+    forecast_pred_mean: the forecast's expected value (rate x minutes / 36 for a stat);
+    forecast_mid: its middle estimate (cur_q50, a whole number); gap_to_forecast: the explained
+    model's prediction minus forecast_pred_mean."""
+    one = fc.rename(columns={"series": "stat", "pred_mean": "forecast_pred_mean"})
+    one = one[["espn_game_id", "espn_player_id", "stat", "forecast_pred_mean", "cur_q50"]]
+    one = one.rename(columns={"cur_q50": "forecast_mid"})
+    out = frame.merge(one, on=["espn_game_id", "espn_player_id", "stat"], how="left")
+    if "prediction" in out:  # the group rows; the feature rows carry no prediction
+        out["gap_to_forecast"] = out.prediction - out.forecast_pred_mean
+    return out
+
+
+def gap_summary(groups: pd.DataFrame) -> str:
+    """How far the explained prediction is from the forecast's own estimate, per stat."""
+    one = groups.drop_duplicates(["espn_game_id", "espn_player_id", "stat"])
+    one = one[one.forecast_pred_mean.notna()]
+    if one.empty:
+        return "no forecast rows were attached, so the gap to the forecast is not reported"
+    g = one.groupby("stat", sort=False)
+    tab = pd.DataFrame(
+        {
+            "rows": g.size(),
+            "explained mean": g.prediction.mean(),
+            "forecast mean": g.forecast_pred_mean.mean(),
+            "avg gap": g.gap_to_forecast.mean(),
+            "avg abs gap": g.gap_to_forecast.apply(lambda s: s.abs().mean()),
+            "avg abs gap, % of forecast": g.apply(
+                lambda d: 100 * d.gap_to_forecast.abs().sum() / d.forecast_pred_mean.sum()
+            ),
+            "avg abs vs middle est.": g.apply(
+                lambda d: (d.prediction - d.forecast_mid).abs().mean()
+            ),
+        }
+    )
+    return (
+        "Explained prediction (untuned one-step boosted model; minutes model for minutes, tuned"
+        " only if tuned settings are loaded) against"
+        " the forecast's own estimate (minutes x rate), same rows:\n" + tab.round(3).to_string()
+    )
+
+
+def example_text(groups: pd.DataFrame, feats: pd.DataFrame, player: str, stat: str) -> str:
+    """One worked example: the first forecast row of `player` for `stat`."""
+    g = groups[(groups.stat == stat) & groups.player_name.str.contains(player, regex=False)]
+    if g.empty:
+        return f"no forecast row for {player} ({stat})"
+    first = g.sort_values("tip_utc").iloc[0]
+    g = g[g.espn_game_id == first.espn_game_id]
+    f = feats[
+        (feats.stat == stat)
+        & (feats.espn_game_id == first.espn_game_id)
+        & (feats.espn_player_id == first.espn_player_id)
+    ].sort_values("rank")
+    u = UNITS[stat]
+    lines = [
+        f"{first.player_name}, {first.team} vs {first.opponent}, {first.tip_utc}: {u}"
+        f" (as of {first.as_of})",
+        f"  explained prediction {first.prediction:.2f}, baseline {first.baseline:.2f}"
+        f" ({first.baseline_kind} baseline, {first.n_background} earlier games; {first.method})",
+        f"  forecast's own expected value {first.forecast_pred_mean:.2f}, middle estimate"
+        f" {first.forecast_mid:.0f}; explained minus forecast {first.gap_to_forecast:+.2f}",
+        "  groups (net, up, down):",
+    ]
+    for _, r in g.sort_values("contribution", key=abs, ascending=False).iterrows():
+        lines.append(f"    {r.contribution:+.2f} ({r.up:+.2f}, {r.down:+.2f}) {r.group}")
+    lines.append("  top features:")
+    for _, r in f.iterrows():
+        lines.append(f"    {r.contribution:+.2f} {r.group} - {r.meaning} (value {_fmt(r.value)})")
+    return "\n".join(lines)
+
+
+def run_forecast(args: argparse.Namespace) -> int:
+    as_of = date.fromisoformat(args.as_of)
+    if as_of > forecast.LAST_DAY_2025 and not args.allow_after_2025:
+        print(f"STOP: as-of {as_of} is after season {VALIDATION}; test seasons are closed.")
+        return 2
+    tidy = args.tidy_dir
+    out_dir = args.out_dir or tidy
+    rows = pd.read_parquet(args.forecast_rows)
+    if rows.season.max() > VALIDATION and not args.allow_after_2025:
+        print(f"STOP: the rows are in season {rows.season.max()}, after {VALIDATION}.")
+        return 2
+    dictionary = pd.read_parquet(tidy / "features_wide_dictionary.parquet")
+    lists, note = feature_lists(tidy, dictionary, True)
+    print(note, flush=True)
+    stats = args.stats or TARGETS
+    need = sorted({c for s in stats for c in lists[model_name(s)]})
+    cut = pd.Timestamp(as_of + timedelta(days=1), tz="UTC")
+    filters = [("tip_utc", "<", cut)]
+    if not args.allow_after_2025:
+        filters.append(("season", "<=", VALIDATION))
+    wide = pd.read_parquet(
+        tidy / "features_wide.parquet",
+        columns=list(dict.fromkeys([*KEYS, "player_key", *TARGETS, *need])),
+        filters=filters,
+    )
+    groups, feats = forecast_reasons(
+        wide, rows, as_of, lists, dictionary, stats, args.top, args.jobs
+    )
+    if args.forecast_table is not None:
+        fc = pd.read_parquet(args.forecast_table)
+        groups, feats = attach_forecast(groups, fc), attach_forecast(feats, fc)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for name, frame in (("groups", groups), ("features", feats)):
+        path = out_dir / f"forecast_reasons_{name}.parquet"
+        frame.to_parquet(path, index=False)
+        print(f"wrote {path} ({len(frame):,} rows)")
+    if "forecast_pred_mean" in groups:
+        print(gap_summary(groups))
+    print(season_summary(groups))
+    if args.example:
+        print(example_text(groups, feats, args.example, args.example_stat))
+    return 0
+
+
 def _fmt(v: float) -> str:
     if pd.isna(v):
         return "blank"
@@ -697,7 +929,18 @@ def main() -> None:
     ap.add_argument("--jobs", type=int, default=4, help="processes for --season-table")
     ap.add_argument("--ahead", action="store_true", help="no late groups (ahead model)")
     ap.add_argument("--top", type=int, default=6, help="individual features up and down")
+    ap.add_argument("--forecast-rows", type=Path, help="upcoming.parquet: explain forecast rows")
+    ap.add_argument("--as-of", help="YYYY-MM-DD, with --forecast-rows; the fit sees earlier days")
+    ap.add_argument("--out-dir", type=Path, help="with --forecast-rows (default: tidy dir)")
+    ap.add_argument("--forecast-table", type=Path, help="forecast.parquet, for the gap columns")
+    ap.add_argument("--example", help="print one worked example for this player (--forecast-rows)")
+    ap.add_argument("--example-stat", default="pts", choices=TARGETS)
+    ap.add_argument("--allow-after-2025", action="store_true", help="live run, test seasons open")
     args = ap.parse_args()
+    if args.forecast_rows:
+        if not args.as_of:
+            ap.error("--as-of is required with --forecast-rows")
+        raise SystemExit(run_forecast(args))
     if args.season_table:
         groups, feats = season_table(args.tidy_dir, args.ahead, args.stats, args.top, args.jobs)
         tag = "_ahead" if args.ahead else ""

@@ -109,8 +109,15 @@ def load(tidy: Path):
     return games, box, plays, stints, lines
 
 
-def team_games(games: pd.DataFrame, box: pd.DataFrame) -> pd.DataFrame:
-    """One row per team per game: its own totals, the opponent's, and possessions."""
+def team_games(
+    games: pd.DataFrame, box: pd.DataFrame, future: pd.DataFrame | None = None
+) -> pd.DataFrame:
+    """One row per team per game: its own totals, the opponent's, and possessions.
+
+    `future` (nbaprops.upcoming) is a games table of scheduled games, which must also be in
+    `games`. Each gets two placeholder rows with blank totals, so the rolling team figures
+    can be read off at them (they only ever see earlier rows).
+    """
     played = box[~box.did_not_play]
     sums = ["pts", "reb", "ast", "fg3m", "fg3a", "fgm", "fga", "ftm", "fta", "oreb", "dreb",
             "stl", "blk", "tov", "pf"]  # fmt: skip
@@ -119,6 +126,13 @@ def team_games(games: pd.DataFrame, box: pd.DataFrame) -> pd.DataFrame:
     # Left in, they count as games with zero possessions and drag the pace averages down.
     tg = tg[tg.fga > 0]
     tg["poss"] = tg.fga + 0.44 * tg.fta - tg.oreb + tg.tov
+    if future is not None:
+        rows = [
+            {"espn_game_id": g.espn_game_id, "team": t}
+            for g in future.itertuples()
+            for t in (g.home_team, g.away_team)
+        ]
+        tg = pd.concat([tg, pd.DataFrame(rows)], ignore_index=True)
     other = tg.rename(columns={c: f"opp_{c}" for c in [*sums, "poss"]})
     other = other.rename(columns={"team": "opponent"})
     tg = tg.merge(other, on="espn_game_id")
@@ -564,11 +578,25 @@ AVAILABILITY_WORDS = {
 }
 
 
-def build(tidy: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """The wide feature table and its dictionary."""
-    games, box, plays, stints, lines = load(tidy)
+def build(
+    tidy: Path,
+    inputs: tuple | None = None,
+    future: tuple[pd.DataFrame, pd.DataFrame] | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """The wide feature table and its dictionary.
+
+    inputs: (games, box, plays, stints, lines) already loaded (and, for nbaprops.upcoming,
+    cut off at a date); default load(tidy).
+    future: (scheduled games, scheduled player rows) for nbaprops.upcoming. Each scheduled
+    player gets one extra row at the end of his history with blank results, so every
+    feature on it comes from earlier games only. The groups read from tonight's box score
+    (availability, teammates out, game market) are not built then.
+    """
+    games, box, plays, stints, lines = load(tidy) if inputs is None else inputs
     doc = Dictionary()
-    tg = team_games(games, box)
+    if future is not None:
+        games = pd.concat([games, future[0]], ignore_index=True)
+    tg = team_games(games, box, None if future is None else future[0])
 
     p = box[~box.did_not_play & box.minutes.notna()].merge(
         tg[["espn_game_id", "team", "opponent", "tip_utc", "season", "season_type", "post",
@@ -595,6 +623,14 @@ def build(tidy: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
         p = p.merge(
             on_floor_games(plays, stints), on=["espn_game_id", "espn_player_id"], how="left"
         )
+    if future is not None:
+        scheduled = future[1].merge(
+            tg[["espn_game_id", "team", "opponent", "tip_utc", "season", "season_type", "post",
+                "team_game_no", "team_season_game_no"]],
+            on=["espn_game_id", "team"],
+        )  # fmt: skip
+        scheduled["starter"], scheduled["did_not_play"] = False, False
+        p = pd.concat([p, scheduled], ignore_index=True)
     p = p.sort_values(["espn_player_id", "tip_utc"], kind="stable").reset_index(drop=True)
 
     f: dict = {}  # feature name -> values, in p's row order
@@ -622,23 +658,24 @@ def build(tidy: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
                 f"Tonight's opponent: {meaning[c]}")  # fmt: skip
 
     dressed = dressed_tonight(box, tg)
-    rotation = expected_rotation(p, dressed)
-    avail = availability(rotation, tg)
-    mine = p[["espn_game_id", "team"]].merge(avail, on=["espn_game_id", "team"], how="left")
-    theirs = p[["espn_game_id", "opponent"]].merge(
-        avail.rename(columns={"team": "opponent"}), on=["espn_game_id", "opponent"], how="left"
-    )
-    for c, words in AVAILABILITY_WORDS.items():
-        doc.add(f, f"team_{c}", mine[c].to_numpy(), "availability", f"His team: {words}")
-    for c in ("out_n", "out_minutes", "out_pts", "out_starters", "out_top_pts"):
-        doc.add(f, f"opp_{c}", theirs[c].to_numpy(), "availability",
-                f"Tonight's opponent: {AVAILABILITY_WORDS[c]}")  # fmt: skip
-    doc.add(f, "starting", p.starter.astype(float), "availability",
-            "He is in tonight's starting lineup (1 or 0)")  # fmt: skip
+    if future is None:  # read from tonight's box score: not known ahead
+        rotation = expected_rotation(p, dressed)
+        avail = availability(rotation, tg)
+        mine = p[["espn_game_id", "team"]].merge(avail, on=["espn_game_id", "team"], how="left")
+        theirs = p[["espn_game_id", "opponent"]].merge(
+            avail.rename(columns={"team": "opponent"}), on=["espn_game_id", "opponent"], how="left"
+        )
+        for c, words in AVAILABILITY_WORDS.items():
+            doc.add(f, f"team_{c}", mine[c].to_numpy(), "availability", f"His team: {words}")
+        for c in ("out_n", "out_minutes", "out_pts", "out_starters", "out_top_pts"):
+            doc.add(f, f"opp_{c}", theirs[c].to_numpy(), "availability",
+                    f"Tonight's opponent: {AVAILABILITY_WORDS[c]}")  # fmt: skip
+        doc.add(f, "starting", p.starter.astype(float), "availability",
+                "He is in tonight's starting lineup (1 or 0)")  # fmt: skip
 
-    attempts = f["fga_avg10"] + 0.44 * f["fta_avg10"]
-    for name, (values, meaning) in pairs.features(p, rotation, plays, stints, attempts).items():
-        doc.add(f, name, values, pairs.GROUP, meaning)
+        attempts = f["fga_avg10"] + 0.44 * f["fta_avg10"]
+        for name, (values, meaning) in pairs.features(p, rotation, plays, stints, attempts).items():
+            doc.add(f, name, values, pairs.GROUP, meaning)
 
     ctx = p[["espn_game_id", "team", "opponent"]].merge(
         tg[["espn_game_id", "team", "team_rest_days"]], on=["espn_game_id", "team"], how="left"

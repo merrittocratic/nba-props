@@ -1,0 +1,39 @@
+{
+ "events": [
+  {
+   "id": "401909450",
+   "date": "2026-12-05T00:00Z",
+   "shortName": "PHI @ ATL",
+   "season": {
+    "year": 2027,
+    "type": 2,
+    "slug": "regular-season"
+   },
+   "status": {
+    "type": {
+     "name": "STATUS_SCHEDULED"
+    }
+   },
+   "competitions": [
+    {
+     "competitors": [
+      {
+       "homeAway": "home",
+       "team": {
+        "id": "1",
+        "displayName": "Atlanta Hawks"
+       }
+      },
+      {
+       "homeAway": "away",
+       "team": {
+        "id": "20",
+        "displayName": "Philadelphia 76ers"
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

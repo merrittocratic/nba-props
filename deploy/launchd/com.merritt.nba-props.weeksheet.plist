@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Week-ahead sheet on the Mac Mini, nightly at 04:30 local time. DO NOT INSTALL YET.
+
+  As committed this job writes nothing, on purpose: it passes no as-of option and no
+  allow-after-2025 option, so the as-of day is today (a day in a test season), and
+  `python -m nbaprops.weeksheet` prints STOP and exits 2 before building anything. The test
+  seasons stay closed until Steve gives the go-ahead. When they are opened, add
+  the allow-after-2025 option to ProgramArguments here (or remove the guard in weeksheet.main) in the same
+  change as the go-ahead, not before.
+
+  Also missing, and needed first: nothing rebuilds data/tidy_long before 04:30 (no box-score
+  refresh, no `python -m nbaprops.wide` rebuild of features_wide.parquet). Without a nightly
+  refresh ahead of this job (a wrapper script or an earlier plist, timed on the Mini) the sheet
+  would be fitted on stale rows with only a WARNING line in the log.
+
+  What it runs: `python -m nbaprops.weeksheet` (upcoming, forecast, likelihoods, scenarios,
+  reasons); writes data/tidy_long/weeksheet.parquet and eda/figures/weeksheet.html. The job needs
+  no secret and no Odds API credit; it goes through with-secrets.sh only because that is the
+  repo's launcher (it prints a warning when ODDS_API_KEY is not in the Keychain, which is fine).
+  Needs on the Mini, not in git: data/tidy_long (ESPN seasons back to 2018-19, features_wide,
+  kept_features_ahead_*.txt, walkforward_ahead.parquet) and the model dependency group.
+  Install lines are in the README "Scheduling" section once the job is added there (not yet);
+  until then, from the repo root: sed -e "s|__REPO__|$PWD|g" -e "s|__HOME__|$HOME|g" this file,
+  then launchctl bootstrap gui/$(id -u). __REPO__ and __HOME__ are substituted at install time.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.merritt.nba-props.weeksheet</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>__REPO__/scripts/with-secrets.sh</string>
+    <string>uv</string>
+    <string>run</string>
+    <string>--group</string>
+    <string>model</string>
+    <string>python</string>
+    <string>-m</string>
+    <string>nbaprops.weeksheet</string>
+    <string>--tidy-dir</string>
+    <string>data/tidy_long</string>
+  </array>
+
+  <key>WorkingDirectory</key>
+  <string>__REPO__</string>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:__HOME__/.local/bin</string>
+  </dict>
+
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>4</integer>
+    <key>Minute</key>
+    <integer>30</integer>
+  </dict>
+
+  <key>StandardOutPath</key>
+  <string>__REPO__/data/logs/weeksheet.log</string>
+  <key>StandardErrorPath</key>
+  <string>__REPO__/data/logs/weeksheet.log</string>
+</dict>
+</plist>
