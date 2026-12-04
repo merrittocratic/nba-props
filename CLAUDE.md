@@ -169,6 +169,11 @@ uv run --group model python -m nbaprops.features      # line-based feature table
 uv run --group model python -m nbaprops.<model>       # baseline, negbin, skewnormal
 ```
 
+CI (`.github/workflows/ci.yml`) installs the base dependencies only. A test file that imports
+scikit-learn, scipy, shap or torch (directly or through an `nbaprops` module) must start with
+`pytest.importorskip("sklearn")` (or `"shap"`, `"torch"`) before those imports, as the existing
+model tests do, or CI fails at collection.
+
 Add `--group model` to the pytest command to include the model tests. The torch and tuning
 tests need `--group torch` and `--with optuna`, as in the first pytest line.
 
