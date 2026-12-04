@@ -1,0 +1,136 @@
+{
+  "run_name": "nba-props tuning, ahead model: minutes plus 4 rate models",
+  "tasks": [
+    {
+      "task_key": "minutes",
+      "spark_python_task": {
+        "python_file": "/Workspace/Shared/nba-props/tune.py",
+        "parameters": [
+          "--model",
+          "minutes",
+          "--trials",
+          "50",
+          "--timeout-minutes",
+          "180",
+          "--ahead"
+        ]
+      },
+      "environment_key": "default",
+      "timeout_seconds": 16200,
+      "max_retries": 0
+    },
+    {
+      "task_key": "rate_pts",
+      "spark_python_task": {
+        "python_file": "/Workspace/Shared/nba-props/tune.py",
+        "parameters": [
+          "--model",
+          "rate_pts",
+          "--trials",
+          "50",
+          "--timeout-minutes",
+          "180",
+          "--ahead"
+        ]
+      },
+      "environment_key": "default",
+      "timeout_seconds": 16200,
+      "max_retries": 0,
+      "depends_on": [
+        {
+          "task_key": "minutes"
+        }
+      ],
+      "run_if": "ALL_DONE"
+    },
+    {
+      "task_key": "rate_reb",
+      "spark_python_task": {
+        "python_file": "/Workspace/Shared/nba-props/tune.py",
+        "parameters": [
+          "--model",
+          "rate_reb",
+          "--trials",
+          "50",
+          "--timeout-minutes",
+          "180",
+          "--ahead"
+        ]
+      },
+      "environment_key": "default",
+      "timeout_seconds": 16200,
+      "max_retries": 0,
+      "depends_on": [
+        {
+          "task_key": "minutes"
+        }
+      ],
+      "run_if": "ALL_DONE"
+    },
+    {
+      "task_key": "rate_ast",
+      "spark_python_task": {
+        "python_file": "/Workspace/Shared/nba-props/tune.py",
+        "parameters": [
+          "--model",
+          "rate_ast",
+          "--trials",
+          "50",
+          "--timeout-minutes",
+          "180",
+          "--ahead"
+        ]
+      },
+      "environment_key": "default",
+      "timeout_seconds": 16200,
+      "max_retries": 0,
+      "depends_on": [
+        {
+          "task_key": "minutes"
+        }
+      ],
+      "run_if": "ALL_DONE"
+    },
+    {
+      "task_key": "rate_fg3m",
+      "spark_python_task": {
+        "python_file": "/Workspace/Shared/nba-props/tune.py",
+        "parameters": [
+          "--model",
+          "rate_fg3m",
+          "--trials",
+          "50",
+          "--timeout-minutes",
+          "180",
+          "--ahead"
+        ]
+      },
+      "environment_key": "default",
+      "timeout_seconds": 16200,
+      "max_retries": 0,
+      "depends_on": [
+        {
+          "task_key": "minutes"
+        }
+      ],
+      "run_if": "ALL_DONE"
+    }
+  ],
+  "environments": [
+    {
+      "environment_key": "default",
+      "spec": {
+        "environment_version": "4",
+        "dependencies": [
+          "scikit-learn==1.9.1",
+          "pandas==3.1.0",
+          "pyarrow==26.0.0",
+          "optuna==5.1.0",
+          "mlflow==3.18.0"
+        ]
+      }
+    }
+  ],
+  "timeout_seconds": 34200,
+  "performance_target": "STANDARD"
+}

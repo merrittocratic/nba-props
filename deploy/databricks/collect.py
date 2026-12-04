@@ -5,6 +5,9 @@ Run locally after the tuning job finishes (no cost: a file copy from the volume)
   uv run python deploy/databricks/collect.py                  # downloads via the CLI
   uv run python deploy/databricks/collect.py --local-dir DIR  # reads tuned/*.json from DIR
 
+  uv run python deploy/databricks/collect.py --ahead          # ahead model: tuned_ahead/
+                                                              # -> tuned_settings_ahead.json
+
 Downloading uses `databricks fs cp -r --profile DEFAULT` on <volume>/stat_model/tuned. Smoke
 files (smoke_*.json) are skipped. Prints a table of inner-split and 2025 misses, fixed
 against tuned.
@@ -21,8 +24,8 @@ ORDER = ["minutes", "rate_pts", "rate_reb", "rate_ast", "rate_fg3m",
          "onestep_pts", "onestep_reb", "onestep_ast", "onestep_fg3m", "ridge"]  # fmt: skip
 
 
-def download(volume: str, profile: str, dest: Path) -> None:
-    src = f"dbfs:{volume}/stat_model/tuned"
+def download(volume: str, profile: str, dest: Path, folder: str = "tuned") -> None:
+    src = f"dbfs:{volume}/stat_model/{folder}"
     subprocess.run(
         ["databricks", "fs", "cp", "-r", "--overwrite", src, str(dest), "--profile", profile],
         check=True,
@@ -81,14 +84,19 @@ def main() -> None:
     ap.add_argument("--local-dir", help="folder already holding tuned/*.json")
     ap.add_argument("--volume", default=VOLUME)
     ap.add_argument("--profile", default="DEFAULT")
-    ap.add_argument("--out", default="data/tidy_long/tuned_settings.json")
+    ap.add_argument("--ahead", action="store_true", help="ahead model: reads tuned_ahead/")
+    ap.add_argument("--out", help="default data/tidy_long/tuned_settings[_ahead].json")
     args = ap.parse_args()
+    if args.out is None:
+        name = "tuned_settings_ahead.json" if args.ahead else "tuned_settings.json"
+        args.out = f"data/tidy_long/{name}"
 
     if args.local_dir:
         settings = read_all(Path(args.local_dir))
     else:
         with tempfile.TemporaryDirectory() as tmp:
-            download(args.volume, args.profile, Path(tmp))
+            folder = "tuned_ahead" if args.ahead else "tuned"
+            download(args.volume, args.profile, Path(tmp), folder)
             settings = read_all(Path(tmp))
     if not settings:
         raise SystemExit("no tuned/*.json files found")

@@ -29,8 +29,16 @@ l2 1.0, max_features 0.5, no depth limit), so the search can only match or beat 
 inner split. The search uses a high tree cap (2000) with early stopping on a random 10
 percent slice deciding the tree count; the fixed setting keeps its own cap of 600.
 
+Ahead model (--ahead, added 2026-12-03). Reads kept_features_ahead_<model>.txt (the lists
+pruned without the late groups: availability, teammates out, game market) and writes to
+tuned_ahead/ so the tip-off settings in tuned/ are untouched. Everything else is the same.
+Expectation (written before the run, gates nothing): as with the tip-off model, minutes
+improves by about 0.4 percent on 2025 (4.743 to about 4.72) and minutes x rate on the four
+stats by 0.1 percent or less.
+
 Usage (see deploy/databricks/README.md):
   tune.py --model minutes --trials 50 --timeout-minutes 60
+  tune.py --model minutes --trials 50 --timeout-minutes 180 --ahead
 """
 
 import argparse
@@ -82,9 +90,10 @@ def read_list(path: str) -> list[str] | None:
         return [line.strip() for line in handle if line.strip()]
 
 
-def load_kept_lists(stat_dir: str) -> dict[str, list[str] | None]:
+def load_kept_lists(stat_dir: str, ahead: bool = False) -> dict[str, list[str] | None]:
     names = ["minutes", *[f"rate_{s}" for s in STATS]]
-    return {n: read_list(f"{stat_dir}/kept_features_{n}.txt") for n in names}
+    stem = "kept_features_ahead_" if ahead else "kept_features_"
+    return {n: read_list(f"{stat_dir}/{stem}{n}.txt") for n in names}
 
 
 def resolve_features(model: str, kept: dict, dictionary: list[str]) -> list[str]:
@@ -99,13 +108,13 @@ def resolve_features(model: str, kept: dict, dictionary: list[str]) -> list[str]
         names = kept.get(key)
         if names is None:
             say("!" * 78)
-            say(f"!! kept_features_{key}.txt is MISSING: using ALL {len(dictionary)} features")
+            say(f"!! kept list for {key} is MISSING: using ALL {len(dictionary)} features")
             say("!" * 78)
             return list(dictionary)
         known = set(dictionary)
         extra = [n for n in names if n not in known]
         if extra:
-            say(f"warning: {len(extra)} names in kept_features_{key}.txt not in dictionary, "
+            say(f"warning: {len(extra)} names in the kept list for {key} not in dictionary, "
                 f"ignored (first: {extra[:3]})")  # fmt: skip
         return [n for n in names if n in known]
 
@@ -312,7 +321,7 @@ def final_validation(model, kind, target, table, cols, best, tuned_dir, sets, pr
             with open(mpath) as handle:
                 saved = json.load(handle)["best_params"]
             mparams = {k: v for k, v in saved.items() if k != "max_iter"}
-            mcap, source = int(saved.get("max_iter", SEARCH_MAX_ITER)), "tuned (tuned/minutes.json)"
+            mcap, source = int(saved.get("max_iter", SEARCH_MAX_ITER)), f"tuned ({mpath})"
         else:
             mparams, mcap, source = FIXED_PARAMS, FIXED_MAX_ITER, "fixed setting (no tuned minutes)"
         say(f"[{model}] minutes model for minutes x rate: {source}")
@@ -459,6 +468,11 @@ def main(argv=None) -> dict:
     ap.add_argument("--volume", default=VOLUME_DEFAULT)
     ap.add_argument("--experiment", default=EXPERIMENT_DEFAULT)
     ap.add_argument("--smoke", action="store_true", help="tiny sample, 2 trials, cheap check")
+    ap.add_argument(
+        "--ahead",
+        action="store_true",
+        help="ahead model: the ahead kept lists, results in tuned_ahead/",
+    )
     args = ap.parse_args(argv)
 
     start = time.time()
@@ -466,13 +480,14 @@ def main(argv=None) -> dict:
     ridge_trials = 2 if args.smoke else args.ridge_trials
     prefix = "smoke_" if args.smoke else ""
     stat_dir = f"{args.volume}/stat_model"
-    tuned_dir = f"{stat_dir}/tuned"
+    tuned_dir = f"{stat_dir}/tuned_ahead" if args.ahead else f"{stat_dir}/tuned"
     mc = machine()
     say(f"model {args.model}; cores {mc['cores']}, memory {mc['memory_gb']} GB; "
-        f"trials {trials}, timeout {args.timeout_minutes} min; smoke {args.smoke}")  # fmt: skip
+        f"trials {trials}, timeout {args.timeout_minutes} min; smoke {args.smoke}; "
+        f"ahead {args.ahead}; results in {tuned_dir}")  # fmt: skip
 
     dictionary = pd.read_parquet(f"{stat_dir}/features_wide_dictionary.parquet").name.tolist()
-    kept = load_kept_lists(stat_dir)
+    kept = load_kept_lists(stat_dir, ahead=args.ahead)
     sets = feature_sets(args.model, kept, dictionary)
     if args.smoke:
         sets = {k: v[:SMOKE_FEATURES] for k, v in sets.items()}
@@ -486,12 +501,14 @@ def main(argv=None) -> dict:
     assert table.season.max() <= LAST_SEASON
 
     mlflow = setup_mlflow(args.experiment)
-    run_name = f"tune-{'smoke-' if args.smoke else ''}{args.model}"
+    tags = ("ahead-" if args.ahead else "") + ("smoke-" if args.smoke else "")
+    run_name = f"tune-{tags}{args.model}"
     with open_run(mlflow, run_name=run_name):
         try:
             mlflow.log_params({"model": args.model, "trials": trials,
                                "timeout_minutes": args.timeout_minutes,
-                               "features": len(needed), "smoke": args.smoke})  # fmt: skip
+                               "features": len(needed), "smoke": args.smoke,
+                               "ahead": args.ahead})  # fmt: skip
         except Exception as err:
             say(f"warning: mlflow param logging failed: {err}")
 
@@ -504,7 +521,7 @@ def main(argv=None) -> dict:
                     per_target[target] = ridge_study(
                         target, table, cols, ridge_trials, per_timeout, mlflow, tuned_dir, prefix
                     )
-            result = {"model": "ridge", "targets": per_target}
+            result = {"model": "ridge", "ahead": args.ahead, "targets": per_target}
         else:
             kind, target = parse_model(args.model)
             cols = sets["main"]
@@ -518,6 +535,7 @@ def main(argv=None) -> dict:
             fixed_miss, fixed_trees = fixed_inner(kind, target, table, cols, study)
             result = {
                 "model": args.model,
+                "ahead": args.ahead,
                 "best_params": best_params_clean(best),
                 "fixed_params": {**FIXED_PARAMS, "max_iter": FIXED_MAX_ITER},
                 "best_trial_number": study.best_trial.number,

@@ -89,6 +89,26 @@ uv run python deploy/databricks/collect.py            # downloads tuned/*.json, 
 Writes `data/tidy_long/tuned_settings.json` and prints fixed against tuned, on the inner
 split (fit on seasons through 2023, check on 2024) and on 2025.
 
+## Ahead model (added 2026-12-03)
+
+`tune.py --ahead` reads `kept_features_ahead_<model>.txt` and writes to `tuned_ahead/` on
+the volume, so the tip-off settings in `tuned/` are untouched. `tune_job_ahead.json` runs
+five tasks (minutes, then the four rate models side by side) with the second pass's limits:
+50 trials, 180-minute studies, task timeout 16200 s (4.5 h). Worst case 22.5 task-hours:
+about $32 at the assumed 4 DBU/hour; the 2026-12-02 runs billed far less (about $8 for
+about 24 task-hours).
+
+```sh
+V=dbfs:/Volumes/themerrittocracytest/nba_props/landing/stat_model
+for n in minutes rate_pts rate_reb rate_ast rate_fg3m; do
+  databricks fs cp data/tidy_long/kept_features_ahead_$n.txt $V/kept_features_ahead_$n.txt --overwrite --profile DEFAULT
+done
+databricks workspace import /Workspace/Shared/nba-props/tune.py --file deploy/databricks/tune.py \
+  --format AUTO --overwrite --profile DEFAULT
+databricks jobs submit --json @deploy/databricks/tune_job_ahead.json --no-wait --profile DEFAULT
+uv run python deploy/databricks/collect.py --ahead    # writes data/tidy_long/tuned_settings_ahead.json
+```
+
 ## What a task does
 
 Drops every row after season 2025 on load; fits on season <= 2023 and scores on 2024 for
