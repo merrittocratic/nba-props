@@ -1,0 +1,238 @@
+{
+ "timestamp": "2026-12-05T12:25:38Z",
+ "status": "success",
+ "season": {
+  "year": 2027,
+  "type": 2,
+  "name": "Regular Season",
+  "displayName": "2026-27"
+ },
+ "injuries": [
+  {
+   "id": "1",
+   "displayName": "Atlanta Hawks",
+   "injuries": [
+    {
+     "id": "-61855",
+     "shortComment": "Dort (shoulder) won't return to Friday's game against the 76ers.",
+     "status": "Day-To-Day",
+     "date": "2026-12-05T07:00Z",
+     "athlete": {
+      "displayName": "Luguentz Dort",
+      "links": [
+       {
+        "href": "https://www.espn.com/nba/player/_/id/4397020/luguentz-dort"
+       }
+      ]
+     },
+     "type": {
+      "id": "6",
+      "name": "INJURY_STATUS_DAYTODAY",
+      "description": "day-to-day",
+      "abbreviation": "DD"
+     },
+     "details": {
+      "fantasyStatus": {
+       "description": "GTD",
+       "abbreviation": "GTD"
+      },
+      "type": "Shoulder",
+      "location": "Arm",
+      "detail": "Bruise",
+      "side": "Left",
+      "returnDate": "2026-12-12"
+     }
+    },
+    {
+     "id": "539622",
+     "shortComment": "Newell underwent surgery Tuesday for a plantar plate tear in his left great toe, and he will be re-evaluated in approximately four months, Brad Rowland of the Locked On Podcast Network reports.",
+     "status": "Out",
+     "date": "2026-11-17T21:16Z",
+     "athlete": {
+      "displayName": "Asa Newell",
+      "links": [
+       {
+        "href": "https://www.espn.com/nba/player/_/id/4873201/asa-newell"
+       }
+      ]
+     },
+     "type": {
+      "id": "4",
+      "name": "INJURY_STATUS_OUT",
+      "description": "out",
+      "abbreviation": "O"
+     },
+     "details": {
+      "fantasyStatus": {
+       "description": "OUT",
+       "abbreviation": "OUT"
+      },
+      "type": "Toe",
+      "location": "Leg",
+      "side": "Left",
+      "returnDate": "2027-03-17"
+     }
+    },
+    {
+     "id": "539621",
+     "shortComment": "McCollum (calf) will miss at least four weeks, per Brad Rowland of the Locked On Podcast Network.",
+     "status": "Out",
+     "date": "2026-11-17T21:08Z",
+     "athlete": {
+      "displayName": "CJ McCollum",
+      "links": [
+       {
+        "href": "https://www.espn.com/nba/player/_/id/2490149/cj-mccollum"
+       }
+      ]
+     },
+     "type": {
+      "id": "4",
+      "name": "INJURY_STATUS_OUT",
+      "description": "out",
+      "abbreviation": "O"
+     },
+     "details": {
+      "fantasyStatus": {
+       "description": "OUT",
+       "abbreviation": "OUT"
+      },
+      "type": "Calf",
+      "location": "Leg",
+      "detail": "Strain",
+      "side": "Left",
+      "returnDate": "2026-12-19"
+     }
+    },
+    {
+     "id": "538842",
+     "shortComment": "Gueye (foot) is ready to begin on-court activities and will be re-evaluated in four weeks, Brad Rowland of the Locked On Podcast Network reports.",
+     "status": "Out",
+     "date": "2026-11-13T00:06Z",
+     "athlete": {
+      "displayName": "Mouhamed Gueye",
+      "links": [
+       {
+        "href": "https://www.espn.com/nba/player/_/id/4712863/mouhamed-gueye"
+       }
+      ]
+     },
+     "type": {
+      "id": "4",
+      "name": "INJURY_STATUS_OUT",
+      "description": "out",
+      "abbreviation": "O"
+     },
+     "details": {
+      "fantasyStatus": {
+       "description": "OUT",
+       "abbreviation": "OUT"
+      },
+      "type": "Foot",
+      "location": "Leg",
+      "detail": "Fracture",
+      "side": "Left",
+      "returnDate": "2026-12-12"
+     }
+    }
+   ]
+  },
+  {
+   "id": "20",
+   "displayName": "Philadelphia 76ers",
+   "injuries": [
+    {
+     "id": "542305",
+     "shortComment": "Wade (hamstring) has been ruled out for Friday's game against Atlanta.",
+     "status": "Out",
+     "date": "2026-12-03T22:07Z",
+     "athlete": {
+      "displayName": "Dean Wade",
+      "links": [
+       {
+        "href": "https://www.espn.com/nba/player/_/id/3912848/dean-wade"
+       }
+      ]
+     },
+     "type": {
+      "id": "4",
+      "name": "INJURY_STATUS_OUT",
+      "description": "out",
+      "abbreviation": "O"
+     },
+     "details": {
+      "fantasyStatus": {
+       "description": "OUT",
+       "abbreviation": "OUT"
+      },
+      "type": "Hamstring",
+      "location": "Leg",
+      "side": "Left",
+      "returnDate": "2026-12-08"
+     }
+    },
+    {
+     "id": "542302",
+     "shortComment": "Brown (hamstring) is out for Friday's game against Atlanta.",
+     "status": "Out",
+     "date": "2026-12-03T22:04Z",
+     "athlete": {
+      "displayName": "Jaylen Brown",
+      "links": [
+       {
+        "href": "https://www.espn.com/nba/player/_/id/3917376/jaylen-brown"
+       }
+      ]
+     },
+     "type": {
+      "id": "4",
+      "name": "INJURY_STATUS_OUT",
+      "description": "out",
+      "abbreviation": "O"
+     },
+     "details": {
+      "fantasyStatus": {
+       "description": "OUT",
+       "abbreviation": "OUT"
+      },
+      "type": "Hamstring",
+      "location": "Leg",
+      "side": "Left",
+      "returnDate": "2026-12-08"
+     }
+    },
+    {
+     "id": "533362",
+     "shortComment": "Hukporti has sustained a season-ending ruptured right Achilles tendon, per Shams Charania of ESPN.",
+     "status": "Out",
+     "date": "2026-10-06T19:17Z",
+     "athlete": {
+      "displayName": "Ariel Hukporti",
+      "links": [
+       {
+        "href": "https://www.espn.com/nba/player/_/id/4871141/ariel-hukporti"
+       }
+      ]
+     },
+     "type": {
+      "id": "4",
+      "name": "INJURY_STATUS_OUT",
+      "description": "out",
+      "abbreviation": "O"
+     },
+     "details": {
+      "fantasyStatus": {
+       "description": "OFS",
+       "abbreviation": "OFS"
+      },
+      "type": "Achilles",
+      "location": "Leg",
+      "detail": "Surgery",
+      "side": "Right",
+      "returnDate": "2027-10-01"
+     }
+    }
+   ]
+  }
+ ]
+}

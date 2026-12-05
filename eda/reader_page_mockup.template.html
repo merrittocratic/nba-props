@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NBA Ranges Reader Page</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+/* Layout idea: a scoreboard column. One stat at a time, one range bar per player on a
+   shared scale, detail only on request. */
+:root {
+  --paper: #f3f5f7;
+  --card: #ffffff;
+  --ink: #15233b;
+  --muted: #5b6779;
+  --rule: #d9dee6;
+  --range: #1f7a8c;
+  --range-soft: #b9dbe2;
+  --flag: #a45a00;
+  --flag-soft: #fbefdc;
+  --market: #7a3fb0;
+  --display: "Barlow Condensed", "Arial Narrow", Arial, sans-serif;
+  --body: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --paper: #0f1622; --card: #18212f; --ink: #e8edf4; --muted: #9aa7b8; --rule: #2b3748;
+    --range: #5cc0d3; --range-soft: #24505b; --flag: #f0b45c; --flag-soft: #3a2c14; --market: #c9a2f2;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #0f1622; --card: #18212f; --ink: #e8edf4; --muted: #9aa7b8; --rule: #2b3748;
+  --range: #5cc0d3; --range-soft: #24505b; --flag: #f0b45c; --flag-soft: #3a2c14; --market: #c9a2f2;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--paper); color: var(--ink); font: 400 15px/1.45 var(--body); }
+.wrap { max-width: 980px; margin: 0 auto; padding: 20px 16px 48px; display: flex; flex-direction: column; gap: 18px; }
+h1, h2, h3 { font-family: var(--display); margin: 0; text-wrap: balance; letter-spacing: .01em; }
+h1 { font-size: 34px; font-weight: 700; line-height: 1.05; }
+h2 { font-size: 24px; font-weight: 600; }
+h3 { font-size: 18px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
+p { margin: 0; }
+.muted { color: var(--muted); }
+.small { font-size: 13px; }
+.num { font-variant-numeric: tabular-nums; }
+header.top { display: flex; flex-direction: column; gap: 8px; }
+.brand { font-family: var(--display); font-weight: 600; text-transform: uppercase; letter-spacing: .12em; color: var(--range); font-size: 15px; }
+.toy { max-width: 66ch; }
+.mock { align-self: flex-start; border: 1px dashed var(--flag); color: var(--flag); background: var(--flag-soft); padding: 4px 10px; border-radius: 4px; font-size: 13px; }
+.tabs, .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible, summary:focus-visible { outline: 2px solid var(--range); outline-offset: 2px; }
+.tab { background: none; border: 0; border-bottom: 3px solid transparent; padding: 6px 10px; font-family: var(--display); font-size: 20px; font-weight: 600; color: var(--muted); }
+.tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--range); }
+.tabs { border-bottom: 1px solid var(--rule); }
+.chip { background: var(--card); border: 1px solid var(--rule); border-radius: 999px; padding: 5px 12px; font-size: 14px; }
+.chip[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.controls { display: flex; flex-direction: column; gap: 10px; }
+.controls .label { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.key { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; font-size: 13px; color: var(--muted); }
+.key .demo { position: relative; width: 120px; height: 14px; }
+.leaders { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+.leader { background: var(--card); border: 1px solid var(--rule); border-radius: 6px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+.leader .big { font-family: var(--display); font-size: 30px; font-weight: 700; line-height: 1; }
+.game { background: var(--card); border: 1px solid var(--rule); border-radius: 6px; padding: 14px 14px 10px; display: flex; flex-direction: column; gap: 10px; }
+.game-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; align-items: baseline; }
+.teams { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.team { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.team-note { font-size: 12.5px; color: var(--flag); background: var(--flag-soft); border-radius: 4px; padding: 3px 8px; margin: 2px 0 4px; }
+.axis, .row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(110px, 1.1fr) 5.4em; gap: 8px; align-items: center; }
+.axis { font-size: 11px; color: var(--muted); height: 16px; }
+.axis .ticks { position: relative; height: 100%; }
+.axis .ticks span { position: absolute; transform: translateX(-50%); }
+.row { width: 100%; background: none; border: 0; border-top: 1px solid var(--rule); padding: 6px 0; text-align: left; }
+.row:hover .name { text-decoration: underline; }
+.name { overflow-wrap: anywhere; font-weight: 500; }
+.name .dot { color: var(--flag); font-weight: 600; }
+.track { position: relative; height: 14px; }
+.track .grid { position: absolute; inset: 0; border-left: 1px solid var(--rule); }
+.track .grid i { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--rule); }
+.track .outer { position: absolute; top: 4px; height: 6px; background: var(--range-soft); border-radius: 3px; }
+.track .inner { position: absolute; top: 1px; height: 12px; background: var(--range); border-radius: 2px; }
+.track .mid { position: absolute; top: -2px; height: 18px; width: 3px; margin-left: -1.5px; background: var(--ink); border-radius: 1px; }
+.track .mkt { position: absolute; top: 2px; width: 10px; height: 10px; margin-left: -5px; transform: rotate(45deg); background: var(--card); border: 2px solid var(--market); }
+.vals { text-align: right; font-size: 13.5px; white-space: nowrap; }
+.vals small { display: block; font-size: 12px; color: var(--market); }
+.lines-note { font-size: 12.5px; color: var(--muted); }
+.lines-note strong { color: var(--market); font-weight: 600; }
+.mk { color: var(--market); }
+.row.away .track, .row.away .vals { opacity: .4; }
+.row.out .why { grid-column: 2 / 4; font-size: 13px; color: var(--flag); }
+.row.out .name { color: var(--muted); }
+.name .redo { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
+.name .tag { display: block; font-size: 12px; font-weight: 500; color: var(--flag); }
+.detail { border-top: 1px dashed var(--rule); padding: 8px 0 12px; display: flex; flex-direction: column; gap: 10px; font-size: 13.5px; }
+.detail table { border-collapse: collapse; width: 100%; }
+.detail th, .detail td { text-align: right; padding: 2px 6px; border-bottom: 1px solid var(--rule); }
+.detail th:first-child, .detail td:first-child { text-align: left; padding-left: 0; }
+.detail th { font-weight: 500; color: var(--muted); font-size: 12px; }
+.chances { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 4px 14px; }
+.chance { display: flex; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--rule); }
+.flagline { color: var(--flag); }
+.more { align-self: flex-start; background: none; border: 0; padding: 4px 0; color: var(--range); font-size: 13.5px; text-decoration: underline; }
+.sketch { background: var(--card); border: 1px solid var(--rule); border-radius: 6px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.sketch svg { max-width: 100%; height: auto; }
+.sketch p { max-width: 66ch; }
+footer { border-top: 1px solid var(--rule); padding-top: 14px; display: flex; flex-direction: column; gap: 8px; }
+footer p { max-width: 70ch; }
+[hidden] { display: none !important; }
+@media (max-width: 640px) {
+  .teams { grid-template-columns: minmax(0, 1fr); }
+  h1 { font-size: 28px; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <span class="brand">The Merrittocracy</span>
+    <h1>What our NBA model expects this week, in ranges</h1>
+    <p class="toy">This is a toy model, built for writing, for fun and for learning how prediction markets work. It gives a range for each player and the chance of a few round marks. It is not betting advice and it makes no picks.</p>
+    <span class="mock">Mockup for review. Week-ahead ranges are real model output made <span id="asof"></span>. Sportsbook lines are real where our last capture has them (one game so far). The injury report is ESPN's, <span id="injasof"></span>, a day newer than the ranges. The other two tabs are sketches.</span>
+  </header>
+
+  <div class="tabs" role="tablist" aria-label="Views">
+    <button class="tab" role="tab" id="tab-week" aria-selected="true" aria-controls="view-week">Week ahead</button>
+    <button class="tab" role="tab" id="tab-day" aria-selected="false" aria-controls="view-day">Game day</button>
+    <button class="tab" role="tab" id="tab-live" aria-selected="false" aria-controls="view-live">In game</button>
+  </div>
+
+  <section id="view-week" role="tabpanel" aria-labelledby="tab-week" style="display:flex;flex-direction:column;gap:16px">
+    <div class="controls">
+      <div><div class="label">Game day (tip times Eastern)</div><div class="chips" id="days"></div></div>
+      <div><div class="label">Stat</div><div class="chips" id="stats"></div></div>
+      <div class="key" aria-hidden="true">
+        <span class="demo track"><span class="outer" style="left:5%;width:90%"></span><span class="inner" style="left:30%;width:38%"></span><span class="mid" style="left:47%"></span></span>
+        <span>Pale bar: where he lands 8 times in 10. Solid bar: the middle half. Dark mark: the middle estimate.</span>
+      </div>
+      <div class="key" aria-hidden="true">
+        <span class="demo track" style="width:24px"><span class="mkt" style="left:50%"></span></span>
+        <span>Diamond: the sportsbooks' average line for that player, where books have posted one. "Model +1.5" means our middle estimate is 1.5 above that line. Shown for comparison; the model never sees the line.</span>
+      </div>
+      <p class="small muted">Made days ahead, before anyone knows who is starting or resting. Each range assumes the player plays his usual role. Tap a player for every stat and the chances. A star marks a player with a note: he has missed games, or his role is unsettled. A player ESPN's injury report lists as out gets no range. A dimmed row is a player who has missed his team's last two games or more without being listed: his range only applies if he plays. When a regular is listed as out, his teammates' ranges are redone without him and the row says so; the change is usually small, about a point.</p>
+    </div>
+    <div class="leaders" id="leaders"></div>
+    <div id="games" style="display:flex;flex-direction:column;gap:14px"></div>
+  </section>
+
+  <section id="view-day" role="tabpanel" aria-labelledby="tab-day" hidden>
+    <div class="sketch">
+      <h2>Game day: the same ranges, redone once lineups are known</h2>
+      <p>Sketch with made-up numbers. On the day of a game the model also knows who is out and who is starting, so a range can move and usually tightens. The page would show the week-ahead range in grey behind the game-day range, with a line saying what changed.</p>
+      <svg viewBox="0 0 640 150" role="img" aria-label="Sketch: a week-ahead points range of 14 to 36 drawn in grey above a game-day range of 19 to 38">
+        <g font-family="IBM Plex Sans, Arial, sans-serif" font-size="13" fill="currentColor">
+          <text x="0" y="22" font-weight="600">Example Guard, points</text>
+          <text x="0" y="62" opacity=".7">Week ahead</text><text x="560" y="62" opacity=".7">14 to 36</text>
+          <rect x="190" y="52" width="264" height="6" rx="3" fill="var(--rule)"></rect>
+          <rect x="262" y="48" width="108" height="14" rx="2" fill="var(--muted)" opacity=".55"></rect>
+          <text x="0" y="98">Game day</text><text x="560" y="98">19 to 38</text>
+          <rect x="250" y="88" width="228" height="6" rx="3" fill="var(--range-soft)"></rect>
+          <rect x="310" y="84" width="96" height="14" rx="2" fill="var(--range)"></rect>
+          <rect x="352" y="80" width="3" height="22" fill="currentColor"></rect>
+          <rect x="372" y="84" width="10" height="10" transform="rotate(45 377 89)" fill="var(--card)" stroke="var(--market)" stroke-width="2"></rect>
+          <text x="0" y="134" fill="var(--flag)">What changed: the team's second scorer is out tonight.</text>
+        </g>
+      </svg>
+      <h3>The market beside it</h3>
+      <p>Sketch with made-up numbers. On game day every market has a line, so each player would carry one diamond (the average of everything below) and this breakdown on tap.</p>
+      <table class="num" style="border-collapse:collapse;max-width:520px;font-size:13.5px">
+        <tr><th style="text-align:left;font-weight:500;color:var(--muted)">Example Guard, points</th><th style="text-align:right;font-weight:500;color:var(--muted)">Line</th><th style="text-align:right;font-weight:500;color:var(--muted)">From</th></tr>
+        <tr><td>Sportsbooks, average</td><td style="text-align:right">27.8</td><td style="text-align:right">9 books, 27.5 to 28.5</td></tr>
+        <tr><td>Kalshi, even-chance point</td><td style="text-align:right">27.1</td><td style="text-align:right">prices at 25+ and 30+</td></tr>
+        <tr><td>Polymarket</td><td style="text-align:right">27.5</td><td style="text-align:right">over/under market</td></tr>
+        <tr><td class="mk"><strong>All markets, average</strong></td><td class="mk" style="text-align:right"><strong>27.5</strong></td><td style="text-align:right">shown as the diamond</td></tr>
+        <tr><td>Our model, middle estimate</td><td style="text-align:right">28</td><td style="text-align:right">range 19 to 38</td></tr>
+      </table>
+      <p class="small muted">Kalshi sells "25 or more" and "30 or more" contracts and has no single line, so its number is the point where its prices imply an even chance. Its player markets are thin, so the page would say how many contracts stand behind it.</p>
+    </div>
+  </section>
+
+  <section id="view-live" role="tabpanel" aria-labelledby="tab-live" hidden>
+    <div class="sketch">
+      <h2>In game: how the range for the final total closes as the game goes on</h2>
+      <p>Sketch with made-up numbers. During a game the model reads what has happened so far and gives a range for where each player finishes. The band is the 8-in-10 range for his final points; the line is what he has scored. This view is the furthest from being built: it needs live data on who is on the floor.</p>
+      <svg viewBox="0 0 640 260" role="img" aria-label="Sketch: a band for final points that starts at 14 to 36 before the game and narrows to 27 to 31 by minute 42, with the points scored so far rising to 27">
+        <g font-family="IBM Plex Sans, Arial, sans-serif" font-size="12" fill="currentColor">
+          <g stroke="var(--rule)" stroke-width="1">
+            <line x1="50" y1="220" x2="620" y2="220"></line><line x1="50" y1="170" x2="620" y2="170"></line>
+            <line x1="50" y1="120" x2="620" y2="120"></line><line x1="50" y1="70" x2="620" y2="70"></line>
+            <line x1="50" y1="20" x2="620" y2="20"></line>
+          </g>
+          <text x="40" y="224" text-anchor="end">0</text><text x="40" y="174" text-anchor="end">10</text>
+          <text x="40" y="124" text-anchor="end">20</text><text x="40" y="74" text-anchor="end">30</text>
+          <text x="40" y="24" text-anchor="end">40</text>
+          <polygon fill="var(--range-soft)" points="50,40 121,45 192,48 263,52 334,58 405,62 476,65 548,65 548,85 476,90 405,102 334,112 263,125 192,135 121,145 50,150"></polygon>
+          <polyline fill="none" stroke="var(--range)" stroke-width="2" points="50,95 121,92 192,90 263,86 334,82 405,78 476,76 548,75"></polyline>
+          <polyline fill="none" stroke="currentColor" stroke-width="2.5" points="50,220 121,200 192,185 263,165 334,150 405,120 476,100 548,85"></polyline>
+          <circle cx="548" cy="85" r="4"></circle>
+          <text x="556" y="60" fill="var(--range)">middle estimate</text>
+          <text x="556" y="100">scored so far</text>
+          <text x="50" y="240">Tip</text><text x="192" y="240" text-anchor="middle">12</text><text x="334" y="240" text-anchor="middle">24</text>
+          <text x="476" y="240" text-anchor="middle">36</text><text x="548" y="240" text-anchor="middle">42</text>
+          <text x="335" y="256" text-anchor="middle" opacity=".7">Game minute (a game is 48)</text>
+        </g>
+      </svg>
+    </div>
+  </section>
+
+  <footer class="small muted">
+    <p><strong>How to read a range.</strong> If the model is honest, a player finishes inside his pale bar in about 8 games of every 10 and outside it in the other 2. A wide bar is the model saying it does not know, which is common for players whose minutes swing.</p>
+    <p><strong>What this is.</strong> A toy model from The Merrittocracy, trained on nine seasons of box scores and play-by-play. It does not see betting lines: where a line is shown, it is there so you can see what the market expects beside what the model expects. Nothing here is advice to bet on anything.</p>
+  </footer>
+</div>
+
+<script>
+var DATA = /*DATA*/null;
+var STATS = [
+  {k: "pts", label: "Points", unit: "points", step: 10},
+  {k: "reb", label: "Rebounds", unit: "rebounds", step: 5},
+  {k: "ast", label: "Assists", unit: "assists", step: 5},
+  {k: "fg3m", label: "Threes made", unit: "threes", step: 2},
+  {k: "pra", label: "Points + rebounds + assists", unit: "combined", step: 20},
+  {k: "min", label: "Minutes", unit: "minutes", step: 10}
+];
+var CHANCES = [["c20", "20 or more points"], ["c30", "30 or more points"], ["r10", "10 or more rebounds"],
+  ["a10", "10 or more assists"], ["t3", "3 or more threes"], ["dd", "Double-double"], ["td", "Triple-double"]];
+var GROUP_WORDS = {form: "recent form", role: "role on the team", context: "game context", opponent: "the opponent", "game flow": "game flow", "on floor": "who he shares the floor with", team: "his team",
+  rates: "shooting rates", schedule: "schedule and rest", shots: "shot mix", lineup: "lineups", pace: "pace"};
+var WHY_KEY = {pts: "pts", reb: "reb", ast: "ast", fg3m: "fg3m", min: "minutes", pra: "pts"};
+var DEFAULT_ROWS = 5;
+var state = {day: null, stat: "pts", open: {}, more: {}};
+
+function el(tag, cls, text) {
+  var e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+function pct(p) {
+  if (p < 0.01) return "under 1%";
+  if (p > 0.99) return "over 99%";
+  return Math.round(p * 100) + "%";
+}
+function dayLabel(d) {
+  var dt = new Date(d + "T12:00:00");
+  return dt.toLocaleDateString("en-US", {weekday: "short", month: "short", day: "numeric"});
+}
+function tipLabel(tip) {
+  var hm = tip.split(" ")[2].split(":"), h = +hm[0];
+  return ((h + 11) % 12 + 1) + ":" + hm[1] + (h >= 12 ? " pm" : " am") + " ET";
+}
+function statDef(k) { return STATS.filter(function (s) { return s.k === k; })[0]; }
+function scaleMax(k) {
+  var m = 0, step = statDef(k).step;
+  DATA.players.forEach(function (p) { m = Math.max(m, p.s[k][4]); });
+  return Math.ceil(m / step) * step;
+}
+function lineText(v) { return v.toFixed(1); }
+function gapText(mid, line) { var g = mid - line; return (g > 0 ? "+" : g < 0 ? "\u2212" : "") + Math.abs(g).toFixed(1); }
+function shortDay(d) { return new Date(d + "T12:00:00").toLocaleDateString("en-US", {month: "short", day: "numeric"}); }
+function missText(p) { return "missed the last " + (p.miss[0] === 1 ? "game" : p.miss[0] + " games"); }
+function injText(i) {
+  var s = i.st === "Suspension" ? "Suspended" : (i.st === "Out" ? "Out" : "Day-to-day");
+  if (i.what && i.st !== "Suspension") s += " (" + i.what + ")";
+  if (i.season) return s + ", for the season";
+  return i.back ? s + ", expected back about " + shortDay(i.back) : s;
+}
+function track(q, max, step, mk) {
+  var t = el("span", "track"), g = el("span", "grid");
+  for (var v = step; v <= max; v += step) { var i = el("i"); i.style.left = (v / max * 100) + "%"; g.appendChild(i); }
+  t.appendChild(g);
+  var o = el("span", "outer"); o.style.left = (q[0] / max * 100) + "%"; o.style.width = Math.max((q[4] - q[0]) / max * 100, 1) + "%";
+  var n = el("span", "inner"); n.style.left = (q[1] / max * 100) + "%"; n.style.width = Math.max((q[3] - q[1]) / max * 100, 1) + "%";
+  var m = el("span", "mid"); m.style.left = (q[2] / max * 100) + "%";
+  t.appendChild(o); t.appendChild(n); t.appendChild(m);
+  if (mk) { var d = el("span", "mkt"); d.style.left = (Math.min(mk[0], max) / max * 100) + "%"; t.appendChild(d); }
+  return t;
+}
+function axis(max, step) {
+  var a = el("div", "axis"), ticks = el("span", "ticks num");
+  a.appendChild(el("span")); a.appendChild(ticks); a.appendChild(el("span", "vals", "8 in 10"));
+  for (var v = 0; v <= max; v += step) { var s = el("span", null, String(v)); s.style.left = (v / max * 100) + "%"; ticks.appendChild(s); }
+  return a;
+}
+function whyText(p) {
+  var raw = p.w[WHY_KEY[state.stat]];
+  if (!raw) return null;
+  var def = statDef(state.stat === "pra" ? "pts" : state.stat);
+  var parts = raw.split(", ").map(function (bit) {
+    var i = bit.lastIndexOf(" "), name = bit.slice(0, i), v = parseFloat(bit.slice(i + 1));
+    return (GROUP_WORDS[name] || name) + " (" + (v >= 0 ? "up " : "down ") + Math.abs(v).toFixed(1) + ")";
+  });
+  return "Biggest pushes on his " + def.unit + " estimate, against a typical game for him: " + parts.join(", ") + ".";
+}
+function detail(p) {
+  var d = el("div", "detail");
+  if (p.inj) d.appendChild(el("p", "flagline", "ESPN injury report: " + injText(p.inj) + ". " + p.inj.note + (p.inj.out ? " The numbers below are what the model would give if he played." : "")));
+  var tbl = el("table", "num"), head = el("tr");
+  ["Stat", "8 in 10", "Middle half", "Middle estimate", "Books' average line", "Model minus line"].forEach(function (h) { head.appendChild(el("th", null, h)); });
+  tbl.appendChild(head);
+  STATS.forEach(function (s) {
+    var q = p.s[s.k], tr = el("tr");
+    [s.label, q[0] + " to " + q[4], q[1] + " to " + q[3], String(q[2])].forEach(function (c) { tr.appendChild(el("td", null, c)); });
+    var mk = p.m && p.m[s.k], cell = el("td", mk ? "mk" : "muted");
+    if (mk) cell.textContent = lineText(mk[0]) + " (" + mk[1] + (mk[1] === 1 ? " book" : " books") + (mk[2] === mk[3] ? ", all at " + mk[2] : ", " + mk[2] + " to " + mk[3]) + ")";
+    else cell.textContent = s.k === "min" ? "no market" : "not posted";
+    tr.appendChild(cell);
+    tr.appendChild(el("td", mk ? "mk" : "muted", mk ? gapText(q[2], mk[0]) : ""));
+    tbl.appendChild(tr);
+  });
+  d.appendChild(tbl);
+  var ch = el("div", "chances num");
+  CHANCES.forEach(function (c) {
+    var line = el("div", "chance"); line.appendChild(el("span", null, c[1])); line.appendChild(el("strong", null, pct(p.c[c[0]])));
+    ch.appendChild(line);
+  });
+  d.appendChild(ch);
+  if (p.miss) d.appendChild(el("p", "flagline", "He has " + missText(p) + " his team played (last played " + shortDay(p.miss[1]) + "). The range is built from his usual games and only applies if he plays; the model does not read injury reports."));
+  if (p.rc) d.appendChild(el("p", "flagline", "His role has moved lately (" + p.rc.replace(/^(up|down): /, "") + ")."));
+  if (p.wo) {
+    var k = state.stat, was = p.u[k], now = p.s[k];
+    d.appendChild(el("p", null, "Redone with " + p.wo.join(" and ") + " out. " + statDef(k).label + ": " + now[0] + " to " + now[4] + " (middle " + now[2] + "), against " + was[0] + " to " + was[4] + " (middle " + was[2] + ") in his usual role. The chances below are not redone."));
+  }
+  if (p.ifs) d.appendChild(el("p", null, "His role is not settled. Points if he starts: " + p.ifs.starts[0] + " to " + p.ifs.starts[2] +
+    " (middle " + p.ifs.starts[1] + "). If he comes off the bench: " + p.ifs.sits[0] + " to " + p.ifs.sits[2] + " (middle " + p.ifs.sits[1] + ")."));
+  var why = whyText(p);
+  if (why) d.appendChild(el("p", "muted", why));
+  return d;
+}
+function teamBlock(game, team, max, step) {
+  var box = el("div", "team");
+  box.appendChild(el("h3", null, team + (team === game.home ? " (home)" : " (away)")));
+  var note = game.notes[team];
+  var rows = DATA.players.filter(function (p) { return p.g === game.id && p.t === team; });
+  var hurt = rows.filter(function (p) { return p.inj; }).sort(function (a, b) { return (b.inj.out ? 1 : 0) - (a.inj.out ? 1 : 0); });
+  if (hurt.length) box.appendChild(el("div", "team-note", "Injury report: " + hurt.map(function (p) { return p.n + ", " + injText(p.inj).replace(/^./, function (c) { return c.toLowerCase(); }); }).join("; ") + "."));
+  var gone = rows.filter(function (p) { return p.miss && !p.inj; }).sort(function (a, b) { return b.miss[0] - a.miss[0]; });
+  if (gone.length) box.appendChild(el("div", "team-note", "Not on the injury report, but has not played lately: " + gone.map(function (p) { return p.n + " (" + missText(p) + ", last played " + shortDay(p.miss[1]) + ")"; }).join("; ") + ". Every range here assumes usual roles."));
+  box.appendChild(axis(max, step));
+  var showAll = state.more[game.id];
+  rows.slice(0, showAll ? rows.length : DEFAULT_ROWS).forEach(function (p) {
+    var key = game.id + "|" + p.n, q = p.s[state.stat];
+    var b = el("button", "row"); b.type = "button"; b.setAttribute("aria-expanded", state.open[key] ? "true" : "false");
+    var name = el("span", "name", p.n);
+    if (p.miss || p.ifs || p.rc || p.inj) { name.appendChild(el("span", "dot", " *")); }
+    if (p.inj && p.inj.out) {
+      b.className = "row out"; b.appendChild(name); b.appendChild(el("span", "why", injText(p.inj)));
+      b.addEventListener("click", function () { state.open[key] = !state.open[key]; render(); });
+      box.appendChild(b);
+      if (state.open[key]) box.appendChild(detail(p));
+      return;
+    }
+    var away = p.miss && p.miss[0] >= 2;
+    if (p.inj) name.appendChild(el("span", "tag", injText(p.inj)));
+    else if (away) name.appendChild(el("span", "tag", missText(p)));
+    else if (p.wo) name.appendChild(el("span", "redo", "without " + p.wo.join(", ")));
+    if (away) b.className = "row away";
+    var mk = p.m && p.m[state.stat], vals = el("span", "vals num", q[0] + " to " + q[4]);
+    if (mk) vals.appendChild(el("small", null, "line " + lineText(mk[0])));
+    if (mk && !away) vals.appendChild(el("small", null, "model " + gapText(q[2], mk[0])));
+    b.appendChild(name); b.appendChild(track(q, max, step, mk)); b.appendChild(vals);
+    b.addEventListener("click", function () { state.open[key] = !state.open[key]; render(); });
+    box.appendChild(b);
+    if (state.open[key]) box.appendChild(detail(p));
+  });
+  return box;
+}
+function leaders(games) {
+  var ids = {}; games.forEach(function (g) { ids[g.id] = g; });
+  var pool = DATA.players.filter(function (p) { return ids[p.g] && !(p.inj && p.inj.out); });
+  var box = document.getElementById("leaders"); box.textContent = "";
+  [["c30", "Most likely to score 30 or more"], ["dd", "Most likely double-double"], ["td", "Most likely triple-double"]].forEach(function (c) {
+    var best = pool.slice().sort(function (a, b) { return b.c[c[0]] - a.c[c[0]]; })[0];
+    if (!best) return;
+    var card = el("div", "leader");
+    card.appendChild(el("span", "small muted", c[1]));
+    card.appendChild(el("span", "big num", pct(best.c[c[0]])));
+    card.appendChild(el("span", null, best.n));
+    card.appendChild(el("span", "small muted", best.t));
+    box.appendChild(card);
+  });
+}
+function render() {
+  var def = statDef(state.stat), max = scaleMax(state.stat);
+  var games = DATA.games.filter(function (g) { return g.date === state.day; });
+  leaders(games);
+  var host = document.getElementById("games"); host.textContent = "";
+  games.forEach(function (g) {
+    var card = el("article", "game"), head = el("div", "game-head");
+    head.appendChild(el("h2", null, g.away + " at " + g.home));
+    head.appendChild(el("span", "muted num", tipLabel(g.tip) + " \u00b7 " + def.label));
+    card.appendChild(head);
+    var ln = el("p", "lines-note");
+    if (state.stat === "min") ln.textContent = "Books do not post a line for minutes.";
+    else if (g.lines) {
+      var when = new Date(g.lines.ts).toLocaleString("en-US", {timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit"});
+      ln.appendChild(el("strong", null, "Sportsbook lines"));
+      ln.appendChild(document.createTextNode(": the average across " + g.lines.n + " sportsbooks, as of " + when + " ET. Prediction markets (Kalshi, Polymarket) had not listed this game yet."));
+    } else ln.textContent = "No sportsbook lines yet. Books usually post player lines the day before a game.";
+    card.appendChild(ln);
+    var teams = el("div", "teams");
+    teams.appendChild(teamBlock(g, g.away, max, def.step)); teams.appendChild(teamBlock(g, g.home, max, def.step));
+    card.appendChild(teams);
+    var more = el("button", "more", state.more[g.id] ? "Show fewer players" : "Show more players"); more.type = "button";
+    more.addEventListener("click", function () { state.more[g.id] = !state.more[g.id]; render(); });
+    card.appendChild(more);
+    host.appendChild(card);
+  });
+  document.querySelectorAll("#days .chip").forEach(function (c) { c.setAttribute("aria-pressed", c.dataset.v === state.day ? "true" : "false"); });
+  document.querySelectorAll("#stats .chip").forEach(function (c) { c.setAttribute("aria-pressed", c.dataset.v === state.stat ? "true" : "false"); });
+}
+function chips(hostId, items, onPick) {
+  var host = document.getElementById(hostId);
+  items.forEach(function (it) {
+    var b = el("button", "chip", it[1]); b.type = "button"; b.dataset.v = it[0];
+    b.addEventListener("click", function () { onPick(it[0]); render(); });
+    host.appendChild(b);
+  });
+}
+(function init() {
+  var days = [], count = {};
+  DATA.games.forEach(function (g) { if (!count[g.date]) { count[g.date] = 0; days.push(g.date); } count[g.date]++; });
+  state.day = days[0];
+  document.getElementById("asof").textContent = dayLabel(DATA.as_of);
+  document.getElementById("injasof").textContent = DATA.inj_asof ? "checked " + new Date(DATA.inj_asof).toLocaleString("en-US", {timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit"}) + " ET" : "not loaded";
+  chips("days", days.map(function (d) { return [d, dayLabel(d) + " \u00b7 " + count[d] + (count[d] === 1 ? " game" : " games")]; }), function (v) { state.day = v; });
+  chips("stats", STATS.map(function (s) { return [s.k, s.label]; }), function (v) { state.stat = v; });
+  var tabs = ["week", "day", "live"];
+  tabs.forEach(function (t) {
+    document.getElementById("tab-" + t).addEventListener("click", function () {
+      tabs.forEach(function (o) {
+        document.getElementById("tab-" + o).setAttribute("aria-selected", o === t ? "true" : "false");
+        document.getElementById("view-" + o).hidden = o !== t;
+      });
+    });
+  });
+  render();
+})();
+</script>
+</body>
+</html>
