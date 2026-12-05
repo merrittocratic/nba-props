@@ -136,6 +136,18 @@ trees: minutes 1.2% ahead at 30 and 1.7% at 36, threes 0.5% to 2.6% ahead, point
 assists level. Attention was run (one seed) and gave no gain; the history-hidden model has three
 seeds and the GRU is 0.4% ahead of it on minutes (2.7% at 36).
 
+The Markov chain (started 2026-12-05): `nbaprops.chain` is step 1, a league-average game played
+one possession at a time from counted tables (no teams, players or substitutions yet). Against
+2024-25 its averages are within about 1%, its margins are 7% too wide and overtime is half
+the real rate (the score is in the state but not used), its totals 15% too narrow (no team
+pace or strength). Next: team strength and pace, the score in the chain, players, substitutions.
+
+The absence correction (2026-12-05, catalog F8): `nbaprops.absent.adjust_shift` lowers every
+forecast a little (points 0.35, minutes 0.45) and adds a share of the teammate-out effect
+(points 0.65) where a listed player is out. Fitted on 2020-21 to 2023-24 with absences known
+the day before only; the reader page mockup applies it. The weekly sheet's absence flag now
+covers 1 to 20 missed team games.
+
 Not done yet: a real forecast for the coming week (the table was refreshed through
 2026-12-03 on 2026-12-04; it needs `--allow-after-2025`), the rest of `docs/workplan_montecarlo.md`,
 comparing the in-game and possession models with in-play prices, the Markov chain (the next
@@ -153,7 +165,9 @@ version C, and Part C tracking data. The possessions table and its sequence mode
   working there. Pull before starting work.
 - **Injury report** (`nbaprops.injuries`, 2026-12-05): ESPN's public injuries page, one free
   request every 30 minutes, stored only when the list changed. Its plist
-  (`deploy/launchd/com.merritt.nba-props.injuries.plist`) is not installed on the Mini yet.
+  (`deploy/launchd/com.merritt.nba-props.injuries.plist`) was installed on the Mini on
+  2026-12-05, with the live lineups test (`livegame` plist, meant to run about three game
+  nights, then be judged with `--check` and thinned or unloaded).
   `nbaprops.absent` (2026-12-05) joins it to the teammate-out scenario: listed-out players
   are marked out and their teammates' ranges redone (about +0.6 points on average against
   everyone playing; the change against the plain forecast is negative on average, see its
@@ -197,6 +211,8 @@ uv run --group model --group torch python -m nbaprops.possseq --tidy-dir data/ti
 uv run --group model --group torch python -m nbaprops.possnet --tidy-dir data/tidy_long --only gru_s42   # possession network, one model at a time
 uv run --group model python -m nbaprops.posstrees --tidy-dir data/tidy_long   # step trees (one step at a time)
 uv run --group eda --group model --group torch python eda/possession_scores.py   # possession scores and chart, no fit
+uv run python -m nbaprops.chain --check               # Markov chain of possessions (team chain), against 2024-25
+uv run --group model python eda/absence_adjust.py --known   # two-part absence correction (five fits, about 20 minutes)
 uv run python -m nbaprops.injuries [--dry-run]        # ESPN injury report, one fetch
 uv run python -m nbaprops.livegame [--dry-run] [--for 285]   # live game summaries from ESPN (lineups test)
 uv run python -m nbaprops.livegame --replay           # rebuild lineups from plays so far, past games, no fetch
