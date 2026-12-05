@@ -119,10 +119,29 @@ at game minutes 6 to 42: `nbaprops.ingamemodel` (two baselines and boosted trees
 within about 1% of each other and beat the straight-line fit at every checkpoint. They use
 stints reconstructed after the game, so neither is a live model yet.
 
+The possession work (2026-12-04, catalog Part H) cuts every game into possessions
+(`nbaprops.possessions`, 1,761,606 for the seasons to 2024-25), builds one step per possession
+for each player-game (`possseq`, 2019 to 2025), and fits a GRU that reads those steps in order
+(`possnet`) and boosted trees given one step at a time (`posstrees`). Scored on 2024-25 on the
+same 27,515 player-games at minutes 6 to 42 (`eda/possession_scores.py`). One network ties the
+checkpoint trees on minutes, points, rebounds and assists, and is 0.6% to 2.9% ahead on threes
+(seed mean against the trees). The minutes gain at 30 and 36 is small for one seed; the average
+of three seeds is 2.3% and 2.7% ahead, but only about 0.5% against the averaged checkpoint
+models. Trees given one step at a time match the checkpoint trees, so the gain is from reading
+the sequence, not from finer steps. Limits: lineups are rebuilt after the game, so nothing is
+live. A second round (2026-12-05, catalog H7) added a step at each clock mark, so the possession
+models now read at the same clock as the checkpoint models (the old 9-second handicap is gone:
+minutes at 42 went from 0.471 to 0.455, level with the trees). Seed mean against the checkpoint
+trees: minutes 1.2% ahead at 30 and 1.7% at 36, threes 0.5% to 2.6% ahead, points, rebounds and
+assists level. Attention was run (one seed) and gave no gain; the history-hidden model has three
+seeds and the GRU is 0.4% ahead of it on minutes (2.7% at 36).
+
 Not done yet: a real forecast for the coming week (the table was refreshed through
-2026-12-03 on 2026-12-04; it needs `--allow-after-2025`), the possessions table and sequence
-model on it (`docs/workplan_possessions.md`), the rest of `docs/workplan_montecarlo.md`, comparing the in-game models with
-in-play prices, the Markov chain, MCMC, and Part C tracking data. Open items are listed in
+2026-12-03 on 2026-12-04; it needs `--allow-after-2025`), the rest of `docs/workplan_montecarlo.md`,
+comparing the in-game and possession models with in-play prices, the Markov chain (the next
+plan: next-possession probabilities and a substitution rule), live use, MCMC, simulation
+version C, and Part C tracking data. The possessions table and its sequence model are done
+(catalog Part H). Open items are listed in
 `docs/project_summary.md`, "What is not done".
 
 ## Production and data
@@ -130,8 +149,15 @@ in-play prices, the Markov chain, MCMC, and Part C tracking data. Open items are
 - **Earnest runs capture on the Mac Mini** through launchd (`deploy/launchd/`):
   `nbaprops.capture` every 15 minutes and `nbaprops.live` every 5 minutes during games.
   Anything changed in the capture path (`capture`, `live`, `snapshots`, `odds_api`,
-  `kalshi`, `polymarket`, `budget`, `recorder`, `storage`, `http`) must keep working
-  there. Pull before starting work.
+  `kalshi`, `polymarket`, `budget`, `recorder`, `storage`, `http`, `injuries`, `livegame`) must keep
+  working there. Pull before starting work.
+- **Injury report** (`nbaprops.injuries`, 2026-12-05): ESPN's public injuries page, one free
+  request every 30 minutes, stored only when the list changed. Its plist
+  (`deploy/launchd/com.merritt.nba-props.injuries.plist`) is not installed on the Mini yet.
+  `nbaprops.absent` (2026-12-05) joins it to the teammate-out scenario: listed-out players
+  are marked out and their teammates' ranges redone (about +0.6 points on average against
+  everyone playing; the change against the plain forecast is negative on average, see its
+  docstring). The reader page mockup uses both. The history starts when the job starts.
 - **Odds API credits are limited** (20K tier since 2026-11-25). Do not add or widen a
   pull without saying what it costs first.
 - **Data is not in git.** The laptop copy is `data/tidy_mini/` (see
@@ -165,6 +191,19 @@ uv run --group model python -m nbaprops.likelihoods --tidy-dir data/tidy_long --
 uv run --group model python -m nbaprops.ingamemodel --tidy-dir data/tidy_long           # in-game baselines and trees
 uv run --group model --group torch python -m nbaprops.ingameseq --tidy-dir data/tidy_long   # in-game network (after ingamemodel)
 uv run --group eda python eda/ingame_scores.py        # in-game scoring table and chart
+uv run --group model python -m nbaprops.possessions --tidy-dir data/tidy_long   # possessions table (step 1)
+uv run --group eda python eda/22_possessions_first_look.py   # first look at the possessions table
+uv run --group model --group torch python -m nbaprops.possseq --tidy-dir data/tidy_long   # sequence input, 2019 to 2025
+uv run --group model --group torch python -m nbaprops.possnet --tidy-dir data/tidy_long --only gru_s42   # possession network, one model at a time
+uv run --group model python -m nbaprops.posstrees --tidy-dir data/tidy_long   # step trees (one step at a time)
+uv run --group eda --group model --group torch python eda/possession_scores.py   # possession scores and chart, no fit
+uv run python -m nbaprops.injuries [--dry-run]        # ESPN injury report, one fetch
+uv run python -m nbaprops.livegame [--dry-run] [--for 285]   # live game summaries from ESPN (lineups test)
+uv run python -m nbaprops.livegame --replay           # rebuild lineups from plays so far, past games, no fetch
+uv run python -m nbaprops.livegame --check --data-dir data/mini   # judge captured live games
+uv run python -m nbaprops.injuries --data-dir data/mini --tidy data/tidy_long   # injuries.parquet
+uv run --group model python -m nbaprops.absent --tidy-dir data/tidy_long --as-of 2025-01-06   # teammates' ranges redone for players the injury list has out
+uv run --group model python eda/reader_page_mockup.py # reader page mockup (lines, injuries)
 uv run --group model python -m nbaprops.features      # line-based feature table
 uv run --group model python -m nbaprops.<model>       # baseline, negbin, skewnormal
 ```

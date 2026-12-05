@@ -1,6 +1,6 @@
 # nba-props: where things stand
 
-Written 2026-11-29, stat model figures updated 2026-11-30 and 2026-12-02. A high-level map of the repo: how the scripts fit together, what the
+Written 2026-11-29, stat model figures updated 2026-11-30 and 2026-12-02, possession work added 2026-12-04. A high-level map of the repo: how the scripts fit together, what the
 EDA found, which models exist, and how they were trained and tested. Detail lives in
 `README.md` (how to run things) and `docs/eda_catalog.md` (every EDA entry).
 
@@ -128,6 +128,24 @@ not show a gain from the path of the game, because the last-step-only check has 
 run. Expectations, observed results, the blowout and foul-trouble splits and the caveats are
 in `docs/eda_catalog.md`, Part G.
 
+**Possession models (2026-12-04, catalog Part H).** Every game is cut into possessions
+(`nbaprops.possessions`; 1,761,606 possessions for the seasons to 2024-25, box-score checks in
+H1). `possseq` gives each player-game one step per possession, `possnet` is a GRU that reads
+those steps in order and gives a 19-quantile range for the rest of the game, and `posstrees`
+asks the same question of boosted trees given one step at a time. Scored on 2024-25 against the
+checkpoint models, on the same 27,515 player-games at game minutes 6 to 42 (H6). One network
+ties the checkpoint trees on minutes, points, rebounds and assists, and is ahead on threes (the
+seed mean is 0.6% to 2.9% below the trees' pinball loss on threes). On minutes the seed mean is
+0.7% and 0.8% ahead at 30 and 36 and 4.1% behind at 42; the average of the three seeds' quantiles
+is 2.3% and 2.7% ahead at 30 and 36, but against the averaged checkpoint models that is about
+0.5%. Trees given one step at a time match the checkpoint trees, so the gain comes from reading
+the sequence, not from finer steps. A second round (2026-12-05, catalog H7) added a step at each clock mark, so the possession
+models now read at the same clock as the checkpoint models (the old 9-second handicap is gone:
+minutes at 42 went from 0.471 to 0.455, level with the trees). Seed mean against the checkpoint
+trees: minutes 1.2% ahead at 30 and 1.7% at 36, threes 0.5% to 2.6% ahead, points, rebounds and
+assists level. Attention was run (one seed) and gave no gain; the history-hidden model has three
+seeds and the GRU is 0.4% ahead of it on minutes (2.7% at 36). Lineups are rebuilt after the game, so none of this is live.
+
 ## How the scripts fit together
 
 Data flows left to right. Each stage is a module run as `python -m nbaprops.<name>`.
@@ -206,6 +224,8 @@ The same tables, except `plays`, are loaded in Databricks under
 | `19_scoring_by_quarter.py` | D8: scoring by quarter and the game so far |
 | `20_feature_importance.py` | Charts of the permutation importances written by `nbaprops.importance` |
 | `21_half_life.py` | B11: how fast form fades, the best half-life by stat and tier of player |
+| `22_possessions_first_look.py` | Part H2: first look at the possessions table (points per possession, length, shot shares, substitution patterns) |
+| `possession_scores.py` | Part H6: possession models scored like for like against the checkpoint models, splits, time bands and the chart |
 | `gameplay.py` | Shared loaders for the Part D scripts (nine-season tables) |
 | `charts.py` | Shared chart styling |
 
@@ -228,6 +248,10 @@ regenerate) and prints the numbers quoted in the catalog.
 | `ingame` | In-game checkpoint table, one row per player per checkpoint; read by the two in-game models below |
 | `ingamemodel` | In-game models at each checkpoint (game minutes 6 to 42): straight-line and pre-game baselines, and boosted trees for minutes, points, rebounds, assists and threes, each with a 19-quantile range; `--tip-off` exists but has not been run (catalog Part G) |
 | `ingameseq` | In-game sequence network (GRU) over one player-game's checkpoints, with the same inputs, split and scoring as `ingamemodel`; needs the `torch` group (catalog Part G) |
+| `possessions` | Cuts every game into possessions (both teams', in game order) from the plays and stints: `possessions.parquet` (one row per possession, with the five on the floor for each team, how it started and ended) and `possession_events.parquet` (one row per counted play); checks against the box score (catalog Part H1) |
+| `possseq` | Sequence input for the possession network: one sequence per player-game, one step per possession, 47 inputs a step, rest-of-game targets; 2019 to 2025 under `data/tidy_long/possseq/`, not in git (Part H3) |
+| `possnet` | Possession network: a GRU that reads a player's steps in order and gives a 19-quantile range for the rest of the game; three seeds, a history-hidden model and a reset diagnostic; writes `possession_predictions.parquet` for 2025 (Part H4) |
+| `posstrees` | Step trees: boosted trees on one step at a time, no sequence, the finer-steps reference; adds `steptrees` columns to the predictions file (Part H5) |
 | `walkforward` | Predictions for each season from models fitted on earlier seasons only; tip-off or ahead (`--ahead`) |
 | `simulate` | Monte Carlo draws of each validation player-game (versions A and B), scored beside the current combined-total method |
 | `reasons` | One prediction split into contributions by feature group and feature (SHAP), in units of the stat; `--forecast-rows` does the same for the week-ahead forecast rows |
@@ -405,6 +429,71 @@ points and within 3.9%; settings and kept lists are frozen from that run. `data/
 refreshed through the games of 2026-12-03 the same day. Not run yet: a real forecast for the
 coming week.
 
+## What the Markov chain plan should take from this
+
+Written 2026-12-04 from the possession work (catalog Part H). The chain gets its own plan.
+
+1. **The network cannot supply next-possession probabilities as it stands.** It predicts the
+   rest-of-game totals of one player after a possession, reads one player at a time, and has
+   no view of the other nine. It was never asked what happens next. To supply the chain it needs
+   a next-possession head (the ending, the points given the ending, and the length, trained with
+   cross-entropy, one sequence per game), a credit head (which of the five on the floor takes
+   the shot, the assist, the rebound, the turnover or the foul drawn; this needs the ten player
+   slots with a mask, since 0.31% of possessions are not five a side), and a substitution model.
+   Earlier shares are a strong start for the credit head: a player's share of his team's shots
+   while on the floor carries over (slope 0.948 on his earlier share, spread about +/-8 points a
+   game, H2). Probabilities would be scored by log loss on 2024-25, a different yardstick from
+   the pinball loss used here.
+2. **How much state a chain needs.** A model that sees only the current step (running totals,
+   floor time, stretch on or off the floor, margin, time left) is within about 1% of the
+   full-history network on points everywhere and on minutes to minute 24. History helps minutes
+   later: the seed mean is 0.9%, 2.3% and 3.4% better than the one-step network at 30, 36 and 42.
+   So a chain whose state is the current step is a fair first version, and the hard part is
+   minutes late in a game, which is substitution. Blowout rows (22% to 24% of rows from minute 36)
+   are where neither the trees nor the network gained; margin and time left must be in the
+   substitution rule.
+3. **Be exact about dead balls.** Substitutions come at dead balls just after a possession ends.
+   Reading "after possession k" misses them in 3% to 4% of player-games at a mid-quarter clock
+   time, and that alone cost about 5% on minutes at minute 42. A chain should treat "possession
+   ends, dead-ball substitutions, next possession starts" as separate moves, and take the lineup
+   for possession k+1 at its start (`start_stint`), not at the end of possession k.
+4. **Substitution patterns (H2).** A team starts a possession with a different five from its
+   previous one in 9.6% of possessions (P1 7.4%, P2 11.0%, P3 9.3%, P4 10.7%, overtime 10.4%). A
+   stint change falls inside a possession in 5.4%, mostly between free throws. The first
+   possession of a period has a different five from the last of the period before in 75.9%. Runs
+   of one identical five last 9.95 possessions on average (median 8; 10th percentile 2, 90th
+   22); 7.5% of runs last one possession and 40.4% last ten or more. A team uses about 15
+   distinct fives a game (max 32). Lineup changes are bursty and tied to period breaks and dead
+   balls, not a constant per-possession hazard.
+5. **What the possessions table could not capture.**
+   - Lineups come from stints rebuilt after the game. Who starts periods 2 to 4 is worked out from
+     the whole period's plays; 0.04% of 2024-25 stints are guessed from box minutes. Nothing is
+     live.
+   - Lineup changes inside a possession show only through `start_stint`, `end_stint` and each
+     event's own stint.
+   - The fouled player is known only through free throws. Offensive fouls and non-shooting fouls
+     before the bonus name no one. Technical fouls are not counted, and technical free throws
+     attach to whatever possession is open.
+   - Team rebounds and team turnovers have no player. Steals and blocks are not among the event
+     kinds used.
+   - Timeouts, the bonus and team-foul counts, and the shot clock are not columns. Length runs from
+     the previous possession's end, so it includes dead time (8.6% of possessions exceed 24
+     seconds).
+   - 0.03% of possessions end as `other`, and 1,407 start `unrecorded` (feed gaps). The same team
+     has two possessions in a row in 0.89%, nearly all at period starts.
+   - Points over possessions equal the final score in 99.72% of games; event totals match the box
+     score in 99.9% (points), 99.1% (rebounds) and 99.8% (assists). The checkpoint file's finals
+     differ from the events' in 0.04%, 0.70% and 0.29% of player-games, a floor on any miss.
+   - The All-Star and exhibition games stay in the parquet files and must be filtered. Seasons
+     after 2024-25 were not read.
+6. **Yardsticks for a chain's simulated totals,** on the same rows and footing (27,515
+   player-games, median miss, pinball over 19 quantiles, randomised cover). At minute 24, points
+   pinball: 1.130 for the trees, 1.124 for the averaged checkpoint models (ck_ens) and 1.124 for
+   gru_ens; minutes pinball 1.158, 1.149 and 1.152. The pre-game rule gives 1.163 on points and
+   1.299 on minutes. A chain that cannot beat the pre-game rule at half-time is not yet useful for
+   totals. Its value would be joint outcomes (combined markets, players who move together), which
+   none of these models give.
+
 ## What is not done
 
 - Running the pinned model against every sportsbook's main line and alternate rungs.
@@ -436,3 +525,12 @@ coming week.
   2. A Markov chain of possessions from the play-by-play.
   3. The rest of the Monte Carlo plan: version C, charts, two teammates together.
   (The sequence model on in-game data, first on that list, is now built: catalog Part G.)
+- Possession work (catalog Part H; the possessions table, its sequence input, the network and
+  the step trees are built): the Markov chain itself (next-possession probabilities, who gets
+  the stat, a substitution rule, simulated games); comparing the in-game and possession models
+  with in-play prices (`data/inplay`); live use (the stints are reconstructed after the game, and
+  nothing captures who is on the floor in real time); MCMC; simulation version C; Part C tracking
+  data. Open choices for Steve: attention model C (not run, 1 second over its rule), two more
+  seeds of the history-hidden model, more trees for the minutes step trees (at the 1,500 cap),
+  and a partial step at the checkpoint clock to remove the read handicap (needs a rebuild and a
+  retrain).

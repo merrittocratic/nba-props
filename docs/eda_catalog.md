@@ -2434,3 +2434,727 @@ Shared setup for G1 to G4:
   - Do not use the line's range in blowout games; it is too narrow there.
   - Not done: a tip-off run of the in-game models (no `_tipoff` outputs exist); a last-step
     ablation of the network; a second network seed.
+
+## Part H: possessions table and sequence model on it (2026-12-04)
+
+Part H builds the possessions table (`nbaprops.possessions`, step 1 of
+the possessions work plan, now removed) and checks it with a first look (`eda/22_possessions_first_look.py`,
+step 2). Season labels are ESPN's (2019 = 2018-19, 2025 = 2024-25). The plays, stints, games and
+box-score files also hold 2025-26 and 2026-27; those seasons are cut at load, before any other
+computation, and nothing after 2024-25 is read into a result. Preseason, season_type 5 and game
+401838140 are dropped as `nbaprops.ingame` says. Entries H3 to H6 (sequence input, network,
+step trees, scoring and the path check) follow H2 in the same format.
+
+### H1. Possessions table (`nbaprops.possessions`)
+- **Question:** can every game be cut into possessions, in game order, from the plays and
+  stints, so that a sequence model and a later Markov chain can read them? Do points,
+  rebounds, assists and threes rebuilt from the possession events match the box score as well
+  as the plays themselves do?
+- **Built:** `data/tidy_long/possessions.parquet` (one row per possession) and
+  `data/tidy_long/possession_events.parquet` (one row per counted player event; each counted
+  play is in exactly one possession). Read 4,183,335 plays in 8,889 games (seasons up to 2025);
+  built in 21 seconds; 27 seconds for the whole run with checks. Result: 1,761,606 possessions
+  and 6,263,163 events. Plays with a side that had to be guessed: 9. Clocks clipped into their
+  period: 0. Possessions over 60 seconds: 47 (feed gaps).
+- **Rules for the special cases** (as written in the module docstring; the code matches them
+  after the review fixes):
+  - Offensive rebound and tip-in: the possession continues; `n_oreb` and `n_fga` count them. A
+    defensive rebound ends it (`miss_def_rebound`).
+  - Team rebound: counted like a player rebound with a null player; offensive or defensive by
+    side against the offense.
+  - Dead-ball rebound (after a missed non-final free throw, a missed technical, or a missed last
+    keep-the-ball free throw): filed as an event, no flow change, not in `n_oreb`.
+  - And-one: the made shot ends the possession (`made_two` or `made_three`); the same team's
+    free throw within 10 seconds and the shooting foul are filed in it (`and_one` True). A
+    missed and-one free throw rebounded by the shooter's team opens a new possession with start
+    `offensive_rebound`; rebounded by the defense, the next possession keeps start `after_make`.
+  - Free-throw trip: ends as `free_throws` on a made last free throw or a defensive rebound of a
+    missed last one; an offensive rebound of that miss continues it.
+  - Substitution between free throws: no flow effect; `start_stint` and `end_stint` differ and
+    each event carries its own stint.
+  - Technical foul: not counted as a foul; its free throw is filed in the open possession with no
+    flow change; by the other team its point goes to `points_defense`. With no team in the feed
+    it goes to the offense (wrong side in one game, 401469046).
+  - Flagrant and clear-path free throws: the fouled team keeps the ball, made or missed. If the
+    shooter's team is the offense the possession continues; otherwise it ends as `free_throws`
+    and a new one opens for the shooter's team.
+  - Away-from-play and transition take fouls: the single free throw, typed plain '1 of 1' in the
+    feed, is recognised by the last foul row before it at the same clock (about 1,300). It
+    follows the keep-the-ball rule, except straight after its own team's basket, where it is
+    treated as an and-one.
+  - Jump ball: the opening tip does nothing. A held ball marks the possession; if the other team
+    acts next it ends as `other` and the next starts `jump_ball` (17 cases).
+  - End-of-period heave: an ordinary shot; a miss with no rebound ends as `end_period`. No 'Heave
+    Jump Shot' rows exist through 2024-25. Possessions with no action are dropped and their
+    events merged into the previous one.
+  - Late plays after the period-end row: filed in the last possession, no flow change.
+  - Missing or out-of-order clock: the order from `plays.py` is trusted; seconds are clipped into
+    their period (0 clipped). No possession ends before it starts, and none starts before the
+    previous one ends.
+  - Scoring play with a missing team: side from the player's stint side, else the current
+    offense (9 plays).
+  - Unrecorded: an acting team without the ball and no ending logged closes the open possession
+    as `other` and starts a new one as `unrecorded`. If the open possession had no action yet, it
+    is handed to the acting team and its start becomes `unrecorded`.
+  - Start margin and lineups: `margin_start` is the offense's score minus the defense's just
+    before the first action; the lineups are the stint at the first action.
+- **Checks** (rebuilt after the review fixes):
+  - (a) Points over possessions equal the final score: 99.72% of games; 0.15% off by 1 or 2
+    points; 0.13% off by more.
+  - (b) Player-games checked against the box score: 189,162. Possessions and raw plays give the
+    same figures in every stat (possessions equal plays in 100.00%):
+    - pts: exact 99.91%, miss 0.003
+    - reb: exact 99.12%, miss 0.009
+    - ast: exact 99.76%, miss 0.003
+    - fg3m: exact 99.98%, miss 0.000
+  - (c) Possessions minus FGA - OREB + TOV + 0.44 FTA, per team-game: mean -2.23, mean absolute
+    2.41, within 2: 47.7%.
+  - (c2) The same from the plays (team rebounds and turnovers in, dead-ball team rebounds out):
+    mean +0.81, mean absolute 1.15, within 2: 83.8%.
+  - (d) The two teams' counts differ by at most 2: 98.3% of games (mean gap 0.84; largest gap 5).
+  - (e) By season (ESPN label): possessions per team per game, median length in seconds, points
+    per possession:
+    - 2019: 100.1, 14.0, 1.109
+    - 2020: 100.4, 14.0, 1.113
+    - 2021: 99.0, 14.0, 1.131
+    - 2022: 98.0, 14.2, 1.126
+    - 2023: 99.2, 14.0, 1.153
+    - 2024: 98.3, 14.1, 1.157
+    - 2025: 98.7, 14.0, 1.148
+  - (f) Possessions with five players a side: 99.69%.
+  - (g) Same team as the possession before: 0.89% of possessions (period_start 13,633;
+    offensive_rebound 1,056; unrecorded 772; after_make 190; after_def_rebound 41;
+    after_free_throws 19; after_turnover 19).
+  - Endings: miss_def_rebound 34.1%, made_two 29.0%, turnover 14.1%, made_three 12.6%,
+    free_throws 9.3%, end_period 0.9%, other 0.0%.
+  - Starts: after_make 41.1%, after_def_rebound 35.3%, after_turnover 13.9%, after_free_throws
+    7.5%, period_start 2.0%, unrecorded 0.1%, offensive_rebound 0.1%, jump_ball 0.0%.
+  - Length: median 14 seconds, 99th percentile 33, 99.9th percentile 43; 0.58% have zero length.
+    Start and end checks: no possession ends before it starts, and none starts before the
+    previous one ends.
+- **Expected (`possessions` module docstring, written before the first build):** about 95 to 105
+  possessions per team per game in every season (the league's pace was 98 to 101 over these
+  years); median possession length 13 to 16 seconds, counted from the end of the last possession,
+  so dead time (timeouts, free-throw stoppages) is in it; points per possession 1.10 to 1.18 by
+  season, rising over the seasons with the three-point era. Against the box-score estimate
+  FGA - OREB + TOV + 0.44 x FTA the count should be within 2 on average (I expect a mean
+  difference under 1 and a mean absolute difference near 1.5, since the 0.44 is itself an
+  approximation). The two teams' counts in a game differ by at most 2 in 97% of games or more.
+  Points over possessions equal the final score in 99% or more of games; the misses are the
+  feed's, not the table's, because the feed's scoring plays disagree with the box score in about
+  1% of games. Rebuilt from the possession events, each player's points, rebounds, assists and
+  threes equal what nbaprops.plays.player_totals gets from the raw plays in every player-game (the
+  table only re-files plays), and equal the box score in 98.5% to 99.5% of player-games, the same
+  as the plays themselves. Five players a side in 99% or more of possessions (99.6% of stints are
+  five a side).
+- **Observed:** 8,889 games, 1,761,606 possessions (98.0 to 100.4 possessions per team per game), median
+  length 14.0 to 14.2 seconds, points per possession 1.109 in 2019 rising to 1.157 in 2024 and
+  1.148 in 2025. Points over possessions equal the final score in 99.72% of games. Exact box-score
+  matches as in (b). Five a side in 99.69%. Endings and starts as listed above.
+- **Against expectation:**
+  - Met: (a) points over possessions (99.72% against 99% or more); (b) the box-score matches
+    (99.12% to 99.98% exact, against 98.5% to 99.5% written); (d) the two teams within 2
+    (98.3% against 97% or more); (e) the season ranges (98.0 to 100.4 possessions, 14.0 to 14.2
+    seconds, 1.109 to 1.157 points per possession); (f) five a side (99.69% against 99% or more).
+  - Missed: (c). The mean is -2.23 and the mean absolute 2.41, against a mean difference under 1
+    and an absolute near 1.5, and the share within 2 is 47.7%. Cause, from the review: the
+    estimate subtracts only the players' offensive rebounds, while about 3.3 live offensive
+    rebounds per team-game are credited to the team (each keeps a possession going); the
+    box-score file has player rows only, so team turnovers (about 0.7 a team-game) are missing
+    from it. Adding team turnovers alone makes the gap worse (-2.90). With team rebounds and
+    turnovers counted from the plays (c2), the figures are mean +0.81 and absolute 1.15. The
+    table is not the cause; the estimate is the loose part.
+  - The Expected paragraph reads as written before the build; that cannot be proven from the
+    files, and it was not edited after the build.
+- **Decision:**
+  - Keep the table as the base for step 2 and for the sequence input (step 3).
+  - The 11 All-Star and exhibition games are still in the table (season_type 2 in
+    `games.parquet`: 401752955, 401752956, 401752957, 401623259, 401524696, 401410564,
+    401306581, 401197813, 401197814, 401098037, 401098038). The first look leaves them out by
+    team; the sequence input must do the same.
+  - Game 401468786 (2022-23) has plays for three periods only; 24 other games have scoring plays
+    that disagree with the final score (feed gaps). Step 3 targets should come from the box
+    score, or these games should be dropped.
+  - 1,407 unrecorded starts and 564 `other` endings remain (0.1% of possessions; feed-order
+    glitches not fixable without re-sorting the feed). 47 possessions over 60 seconds are feed gaps.
+  - For step 3, these columns describe the possession's own outcome or later and must not be
+    inputs when predicting from before it: `ending`, `points`, `points_defense`, `end_seconds`,
+    `length`, `first_action_seconds`, `n_oreb`, `n_fga`, `n_fta`, `and_one`, `shooter_id`,
+    `assister_id`, `rebounder_id`, `turnover_id`, `fouled_id`, `n_events`, `end_stint`, and every
+    `possession_events` row of that possession.
+  - For step 3, `margin_start`, the two `score_start` columns, `offense_players`,
+    `defense_players` and `start_stint` are as of the first action, not `start_seconds`:
+    technical free-throw points before the first action are included (6,905 possessions), and
+    dead-ball substitutions after `start_seconds` are included (4.1% of possessions). Predict
+    at `start_seconds` with the previous possession's end state, or at the first action with
+    these columns; pick one and test it.
+  - About 1.3% of defensive-rebound events and 0.3% of offensive-rebound events fall after their
+    possession's `end_seconds`. Running totals should be built from event `game_seconds`, not
+    from possession membership.
+
+### H2. First look at the table (`eda/22_possessions_first_look.py`)
+- **Question:** does the table look like basketball? Three charts (points per possession by
+  ending and season; possession length by margin, time left and period; a player's share of his
+  team's shots while on the floor) and the substitution patterns.
+- **Built:** the script reads the two parquet files (2018-19 to 2024-25) and leaves out the 11
+  All-Star and exhibition games (teams with under 100 games in the table). Figures are from the
+  final rerun: 1,759,408 possessions, 8,878 games. Each chart was recomputed independently from
+  `possessions.parquet` in review and matched. Possession: one team's turn with the ball.
+  Points: the offense's points in it, free throws included. Length: seconds from the end of the
+  last possession to the end of this one. Margin: the offense's lead (+) or deficit (-) at its
+  first action. Time left: seconds left in the period when the possession started (regulation
+  only). Share: a player's shot attempts divided by his team's shot attempts in the possessions
+  that started with him on the floor.
+- **Chart 1, points per possession by ending and season.**
+  - **Expected (script docstring, written before drawing):** made_three about 3.05 to 3.15 (and-one
+    free throws add a little); made_two about 2.05 to 2.15; miss_def_rebound and turnover 0.00 to
+    0.02 (only technical free throws add anything); free_throws 1.3 to 1.7; end_period under 0.1;
+    other under 0.5. Within an ending the seasons agree to within 0.05. The overall rate is about
+    1.11 in 2018-19 rising to about 1.15; the rise comes from the mix (the share of made_three
+    rises from about 13% to about 16% of possessions, turnovers about 13% to 14% fall slightly),
+    not from points within an ending.
+  - **Observed (final rerun):** made_two 2.06 to 2.07; made_three 3.01 (98.8% of made-three
+    possessions score exactly 3; and-ones 0.9%); miss_def_rebound 0.006 to 0.007; turnover 0.006 to
+    0.007; free_throws 1.60 to 1.63; end_period 0.01 to 0.02; other 0.06 to 0.15. Overall by season
+    1.108, 1.112, 1.130, 1.124, 1.152, 1.156, 1.147. made_three share 11.35%, 12.23%, 12.81%,
+    12.68%, 12.42%, 12.99%, 13.62%. Turnover share 13.99%, 14.43%, 13.83%, 14.01%, 14.11%, 13.75%,
+    14.44%. Reviewer check: 2024-25 overall 1.1469; points by ending never impossible (made_two
+    never under 2, made_three never under 3; 99.4% of miss_def_rebound and turnover possessions
+    score 0, the rest are technical free throws).
+  - **Against expectation:** made_three points were 3.01, below the 3.05 to 3.15 written. The
+    made_three share started lower and rose less than expected. The turnover share was flat, not
+    falling. The rest was met.
+- **Chart 2, possession length by margin, time left and period (median / mean seconds).**
+  - **Expected (script docstring):** margin bands within 1.5 seconds across bands; leaders (+10 or
+    more) slower than trailers by 0.5 to 1.5 seconds. By time left: the last minute the shortest
+    (median 8 to 11 seconds, cut by the horn), 8 to 12 minutes left about 14 to 16 seconds; no band
+    over 18 seconds. By period: periods 1 to 3 within 1 second of each other; period 4 shorter by
+    0.5 to 2 seconds; overtime 0.5 to 2 seconds shorter than period 4 or equal.
+  - **Observed (final rerun):**
+    - Margin: -20 or worse 14.0 / 14.13; -19 to -10 14.0 / 14.33; -9 to -5 14.0 / 14.51; -4 to -1
+      14.9 / 14.74; tied 15.0 / 14.95; 1 to 4 14.0 / 14.45; 5 to 9 14.0 / 14.54; 10 to 19 15.0 /
+      14.82; 20 or more 14.0 / 14.51.
+    - Time left in period: 0 to 1 min 11.0 / 11.96; 1 to 2 min 14.0 / 14.09; 2 to 4 min 15.0 /
+      14.83; 4 to 8 min 15.0 / 14.78; 8 to 12 min 15.0 / 14.98.
+    - Period: P1 14.0 / 14.30; P2 14.0 / 14.42; P3 14.0 / 14.60; P4 15.0 / 14.92; overtime 15.9 /
+      15.32. No negative length; longest 102 seconds; margin -78 to +76.
+    - Reviewer check: over 24 seconds, 8.6% of possessions; 41% of those have an offensive
+      rebound. Over 24 seconds with no offensive rebound, free throw or foul: 3.9% of possessions,
+      78% of them after a make (the clock runs before the inbound, and length counts from the
+      previous possession's end), median 26 seconds, 99th percentile 33. After a defensive
+      rebound with no offensive rebound, free throw or foul: 1.1% over 24 seconds, 0.06% over 28.
+  - **Against expectation:** period 4 is 0.3 seconds longer than period 3, not shorter, and
+    overtime is longer still. Length includes dead time (fouls, timeouts). The leader-trailer gap
+    is at the low end: +10 to +19 averages 14.8 against 14.1 to 14.3 for trailers by 10 or more
+    (+20 or more is 14.5). The last-minute median of 11.0 is at the edge of the 8 to 11 range.
+    The margin bands and the 8 to 12 minute band were met.
+- **Chart 3, share of team shots while on the floor, this game against his earlier games in the
+  same season.**
+  - **Method:** his shots over his team's shots in possessions that started with him in the
+    offense's five. The earlier share uses only prior games of that season, needing 300 team shots
+    seen; player-games with under 15 team shots on the floor are left out. 138,382 of 188,116
+    player-games are used.
+  - **Expected (script docstring):** five-player average 19% to 21%, since five players share one
+    ball and shots of players who leave a possession midway are excluded; band means within 1
+    point of the earlier share; 10th to 90th percentile about +/-6 points, what a game of 20 to 30
+    shots gives by chance; slope of the mean on the earlier share 0.8 to 1.0; the five shares sum
+    to 85% to 99% of the team's shots in a possession.
+  - **Observed (final rerun):** mean share 19.0% (all rows), 19.5% (filtered); slope 0.948;
+    correlation 0.655; mean absolute gap 4.8 points. The five on-floor players' shots are 99.9% of
+    team shots; the count exceeds the team's in 4 of 1,390,088 possessions. Bands (earlier mean /
+    game mean / p10 / p90 / n):
+    - under 10%: 0.088 / 0.099 / 0.033 / 0.171 / 2,573
+    - 10% to 14.9%: 0.130 / 0.134 / 0.061 / 0.211 / 29,392
+    - 15% to 19.9%: 0.175 / 0.176 / 0.100 / 0.255 / 48,694
+    - 20% to 24.9%: 0.223 / 0.222 / 0.143 / 0.303 / 33,600
+    - 25% to 29.9%: 0.271 / 0.269 / 0.191 / 0.348 / 17,973
+    - 30% or more: 0.319 / 0.313 / 0.232 / 0.394 / 6,150
+    - Reviewer check: one player-game recomputed by hand from the two tables (game 401161167,
+      8 of 51 = 15.7%); shot_attempt events 1,573,731 against the sum of n_fga 1,573,689.
+  - **Against expectation:** the spread runs about -8 to +8 points, wider than the +/-6 written.
+    The under-10% band is 1.1 points off its earlier mean. The sum is 99.9%, above the 85% to 99%
+    written, because almost every shot is by a player in the five at the first action. The
+    five-player average, band means within 1 point (except the under-10% band), and slope were met.
+- **Substitution patterns.**
+  - **Expected:** not recorded (the script docstring has no expectation for these).
+  - **Observed (final rerun, 1,759,408 possessions):**
+    - Stint changes inside a possession (either team): 95,139 of 1,759,408 = 5.4%. By period: P1
+      4.31%, P2 6.47%, P3 5.30%, P4 5.58%, overtime 4.89%.
+    - A team's possession (offense or defense) starts with a different five from that team's
+      previous possession: 9.6% overall. By period: P1 7.39% (874,194 rows), P2 10.98% (884,772),
+      P3 9.31% (873,850), P4 10.70% (847,418), overtime 10.43% (20,826). The first possession of a
+      period against the last of the period before: 75.9% differ.
+    - Runs of an identical five (353,641 runs): mean 9.95 possessions, median 8, 10th percentile 2,
+      90th 22, 99th 35, max 100. 7.5% of runs last 1 possession; 40.4% last 10 or more; 12.9% last
+      20 or more. 7.1% of possessions sit in runs of 1 to 4; 50.0% in runs of 15 or more. Distinct
+      fives per team-game: mean 14.9, median 15, max 32.
+    - Reviewer check: the 9.59% different-five rate and the 5.40% inside-possession rate were
+      recomputed independently (before the exhibition filter).
+  - **Against expectation:** not recorded (no expectation written).
+- **Sanity:** five a side in 99.69%; 99.1 possessions per team-game; start <= first action <= end
+  in 100% of possessions; offense and defense lists never overlap.
+- **Decision:**
+  - Keep the table as built. No rebuild for these charts. Use the figures with the exhibition
+    games left out.
+  - The 11 All-Star and exhibition games remain in `possessions.parquet` and
+    `possession_events.parquet`. The script leaves them out; the sequence input must too.
+    Four of them have an untimed fourth quarter with a 622 to 720 second first possession. The
+    script drops them in `load()` by side with under 100 games in the table; that moved no figure
+    by more than 0.02, and the slope from 0.946 to 0.948. The longest possession left is 102
+    seconds; 32 last over 60 seconds (feed gaps).
+  - 5,528 possessions (0.31%, 288 games) are not five a side: 2,624 and 2,627 have a four-man
+    side, 225 a six-man side, 21 a three-man side. 5,510 are in 2018-19 and 2019-20 (3,410 and
+    2,100); 2022-23 to 2024-25 have 18 in total. They come from stints, not the possession walk.
+    Any player-slot input needs a mask.
+  - `shot_attempt` events (1,573,731) exceed the sum of `n_fga` (1,573,689) by 42, and two shot
+    events have no player id. Negligible; not chased.
+  - The plan asked for "that player's season share" in chart 3. The script uses his earlier games
+    in the same season only (300 team shots seen), the leak-free form; the chart subtitle says so.
+    This entry records the same.
+  - The first-look review found no impossible values and no table error. The expected-versus-observed
+    misses above are recorded as found and are not reasons to change the table.
+
+### H3. Sequence input (`nbaprops.possseq`)
+- **Question:** can every player-game be turned into one step per possession of its game, in
+  order, so that the inputs at a step use only that possession and what came before it, and the
+  targets (what is left of the game after that step) add up exactly to the final line?
+- **Built:** `data/tidy_long/possseq/<season>/` for 2019 to 2025: `X.npy` (47 inputs a step,
+  float16), `Y.npy` (rest of game: minutes x 100, pts, reb, ast, fg3m, int16), `S.npy` (8 values
+  a sequence), `index.parquet` and `meta.json`. Not in git; 3.6 GB on disk for the seven seasons.
+  Seven seasons: 37,244,479 steps, 189,882 sequences, 8,878 games (the 11 All-Star and
+  exhibition games left out, as in H2). 2025: 5,542,561 steps, 28,023 sequences (1,315 games),
+  197.8 steps a game. Built in 5 to 6 seconds a season. Pre-game predictions come only from
+  `walkforward_ahead.parquet`; 2019 and 2020 have none (`has_pregame` 0). Nothing after 2025 is
+  read: `load_season` stops above 2025 and every read is cut by season first.
+- **Expected (`possseq` module docstring, written 2026-12-04 before the full build):** table
+  weight: 189,000 player-games over 2018-19 to 2024-25 (21.3 players a game) at about 198
+  possessions a game is about 37 million steps; at 47 half-precision inputs plus 5 int16 targets
+  that is 104 bytes a step, about 3.9 GB for X and Y together, about 560 MB for the largest
+  season. Average steps per game 198 (99 possessions a team; 196 to 200 by season), so a
+  sequence is about 28 times the checkpoint table's 7 steps. Build time under 10 minutes for all
+  seasons on the laptop. Reconciliation against `ingame_predictions.parquet` (2025 player-games,
+  the like-for-like step: last possession ended by the checkpoint, so one may be in progress and
+  the table's so-far counts include plays of that possession up to the checkpoint clock): share
+  of so-far values equal about 99% or more at 12, 24 and 36 minutes (a quarter ends a possession)
+  and 88% to 97% at 6, 18, 30 and 42 for points, 93% to 98% for rebounds, 95% to 99% for assists,
+  97% to 99.5% for threes; the average gap in points about 0.05 to 0.2 at the mid-quarter
+  checkpoints and near 0 at quarter ends; floor minutes gap 0.05 to 0.15 at the mid-quarter
+  checkpoints and under 0.02 at quarter ends. Margin equal in 90% or more. So far + rest = final
+  (events and stints) exact for all four counts; against the box-score finals in the checkpoint
+  file equal in about 99% (pts 99.9, reb 99.1, ast 99.8, fg3m 99.98, as H1 (b)); final minutes
+  within 0.05 in 99%. Players with no possession ended by the checkpoint: none after minute 6 (a
+  possession ends in every 6 minutes).
+- **Observed (first full build, 2026-12-04; reconciliation re-derived in review):**
+  - Steps: 37,244,479 built (the docstring's estimate of 37.25 million was a little high).
+    104 bytes a step. A rebuild of 2025 gave byte-identical X, Y and
+    S (md5 checked). Build about 5.7 seconds for 2025.
+  - Reconciliation against the checkpoint file (2025, 27,515 player-games, all found, none
+    without a step at any checkpoint): so-far points equal 99.94% to 100.00% at every checkpoint;
+    rebounds 99.81% to 100.00%; assists and threes 100.00%; margin 98.71% to 100.00%. Floor
+    minutes within 0.05 minutes: 61.9% to 63.6% at 6, 18, 30 and 42; 96.8% to 97.0% at 12, 24 and
+    36. Average floor-minute gap 0.07 (about 4 seconds, averaged over players).
+  - So far + rest = final, against the checkpoint file's finals: points 99.96%, rebounds 99.30%,
+    assists 99.71%, threes 100.00%, minutes within 0.05 in 100%. The index's own finals (events
+    and stints) against the file: points 99.96%, rebounds 99.30%, assists 99.71%, threes 100.00%,
+    minutes within 0.05 in 100%.
+  - Clock: the step read sits behind the checkpoint clock by 8.8 seconds on average at minute 18
+    (median 7, largest 46) and 0.7 seconds at minute 36. Not adjusted.
+  - Last step of a game: rest minutes average 0.055 (largest 0.4), the stint time after the last
+    possession's step time; rest counts are 0.
+  - Leak check (review): on real 2025 and 2019 games, cut after random steps with everything later
+    removed, the inputs of steps up to the cut were bit-identical in 6,575 and 6,560 cuts (0
+    differing). Four builders with a deliberate leak were caught in 83 to 100 of 100 cuts each.
+    Tests: 10 pass in `tests/test_possseq.py`, including the real-game cut test added in review.
+  - Precision: minutes are stored to 0.01 minute; X is float16, so floor minutes above 32 carry
+    about 0.03 minute of resolution. The reconciliation's minutes tolerance is 0.05 for that
+    reason.
+- **Against expectation:**
+  - Met: the table weight (about 37 million steps, 3.6 GB on disk against 3.9 GB estimated for X
+    and Y), the steps a game (197.8), the build time (far under 10 minutes), the quarter-end
+    figures, the margin and the rest figures.
+  - Wrong: the counts at the mid-quarter checkpoints. Expected 88% to 97% for points and 93% to
+    98% for rebounds; observed 99.9% or more. A player's events sit at the end of a possession,
+    so the possession in progress at a checkpoint has almost none of them before the checkpoint
+    clock. Only the minutes show the in-progress gap (62% within 0.05 minutes at the mid-quarter
+    checkpoints).
+  - So, like for like, the possession models have essentially the checkpoint models' information
+    on counts and about 4 seconds less floor time on average. The clock gap that matters for
+    timing is 8.8 seconds at minute 18. Not adjusted, as ordered.
+- **Decision:**
+  - Keep the 47 inputs as built and use all of them in the first network (start wide: none
+    removed on evidence).
+  - Lineup inputs (on-floor flags, floor minutes, stretches, time since the lineup last changed,
+    `started`) rest on stints rebuilt after the game, as in the checkpoint models; 0.04% of
+    2024-25 stints are guessed from box minutes. Like-for-like comparison is fair, but these are
+    not live inputs.
+  - `started` (the first possession's lineup) agrees with the box-score starter flag in 99.996%
+    of 2025 rows; three team-games in seven seasons have four starters, kept.
+  - `end_other` (0.03% of possessions) is decided by which team acts next; kept.
+  - Sequences are read forwards only. The number of steps in a game and the sequence length are
+    not inputs.
+  - Scoring uses the checkpoint file's finals. The index's events-and-stints finals differ from
+    the file's in 0.04% (pts), 0.70% (reb) and 0.29% (ast) of player-games; that miss is shared
+    with the checkpoint models.
+  - Five-a-side is handled by per-player flags, not by dropping the 0.31% of possessions that are
+    not five a side.
+
+### H4. Possession network (`nbaprops.possnet`)
+- **Question:** does a network that reads every possession of the game in order, for one player,
+  predict his rest of the game better than the checkpoint trees and network on the same
+  27,515 player-games? If it does, is the gain the path (the sequence), the seed, or the form of
+  the model?
+- **Built:** one network per model, 60 inputs a step (the 47 sequence inputs and the 8 per-sequence
+  values, standardised on the fit steps and clipped to +-8, plus five "left" forms of the pre-game
+  prediction). Outputs 19 quantiles (5% to 95%) for each of five targets, pinball loss over every
+  real step, targets divided by the fit standard deviation so the five weigh alike. Architecture:
+  Linear(60, 96), GELU, a unidirectional GRU(96, 128), dropout 0.1, concatenated with an
+  embedding, Linear(224, 128), GELU, head of 5 x 19. Quantiles are the lowest value plus softplus
+  steps, so they are ordered by construction. Training: AdamW (lr 2e-3, weight decay 0.01),
+  gradient-norm clip 1, 128 sequences a batch, early stopping on the stop games (patience 4), a
+  30-minute cap that was never reached, MPS. Data: 86,735 fit and 10,782 stop sequences from
+  2021 to 2024 (the seasons with a pre-game prediction), split by game with `ingamemodel.split_games`
+  (seed 42, the same game set as the checkpoint network); 19.2 million steps on the device; no
+  steps sampled.
+  - **Models** (named as in `possession_predictions.parquet`): `gru_s42`, `gru_s43`, `gru_s44`
+    (model A, GRU, seeds 42, 43, 44); `gru_ens` (the three seeds' quantiles averaged and re-sorted);
+    `nohist` (model B, the same layers with the GRU replaced by a per-step feed-forward layer, so
+    the history is hidden; seed 42 only); `gru_reset` (diagnostic, not trained: seed 42's weights
+    with the hidden state reset to zero at every step). Model C (attention, causal mask) is coded
+    and its mask tested, but it was not run: the rule was to run it only if one seed of A trained
+    in 1,200 seconds or less, and `gru_s42` took 1,201.1 seconds.
+  - **Training:** `gru_s42` best epoch 12 of 16, 1,201 s; `gru_s43` 19 of 23, 1,712 s; `gru_s44`
+    21 of 25, 1,838 s; `nohist` 12 of 16, 139 s. All stopped early on the stop games.
+  - **Predictions:** `data/tidy_long/possession_predictions.parquet` (2025 only; 412,725 rows =
+    27,515 player-games x 15 read minutes, 3 to 45). Each read is at the last step with
+    t_k <= minute x 60 that meets ingame's period rule. Every read found a step (no fallback).
+    Final quantiles are so far plus the rest quantile, sorted, not below so far.
+  - **Tests:** `tests/test_possnet.py` (17 pass): the causal property for all three kinds on small
+    random tensors, padding that changes neither loss nor gradients, no bidirectional layer, and,
+    on the saved weights of the real 2024-25 sequences, cutting a game after step k or replacing
+    later steps with noise moved outputs at steps up to k by at most 2e-6.
+- **Expected (`possnet` module docstring, written 2026-12-04 before the first real run):** model A
+  (GRU, every possession) against the checkpoint trees, on the 27,515 player-games and the seven
+  checkpoints: pinball loss 1% to 3% lower on minutes and points at 24, 30, 36 and 42 minutes,
+  level (within 1%) at 6 and 12; rebounds, assists and threes within 2% of the trees at every
+  checkpoint, level rather than ahead (small counts, little for the path to add). The possession
+  models are read slightly behind the checkpoint clock, which costs them a little at mid-quarter
+  checkpoints (6, 18, 30, 42), so the gain, if any, shows most at 24 and 36. Median miss moves with
+  pinball, the share inside the 10%-90% range 78% to 84% (randomised position). Seed spread: the
+  three seeds' pinball loss within 0.5% of each other in every cell; the average of the three
+  quantiles (gru_ens) 0.3% to 1% better than the average single seed. History hidden (nohist):
+  level with A within 1% at most checkpoints, because the current step already holds the running
+  totals, floor time and stretch columns; if the path matters it shows as 1% to 2% worse on
+  minutes in the second half; I expect level more than worse. gru_reset (diagnostic): worse than A
+  by 2% to 10% everywhere after minute 12, since the network never saw a zero state in the middle
+  of a game, and worse than nohist. Attention (C), if run: within 1% of A. One seed of A trains in
+  10 to 25 minutes on MPS with early stopping before the cap. If the network only ties the trees,
+  that is what is reported.
+- **Observed (pinball loss of the final total, 27,515 player-games; all = the seven checkpoints
+  together; ck_ens = the saved trees and saved checkpoint network averaged, added in review):**
+
+  | Minutes, pinball | All | 6 | 24 | 30 | 36 | 42 |
+  |---|---|---|---|---|---|---|
+  | Boosted trees (checkpoint) | 1.157 | 1.666 | 1.158 | 1.067 | 0.911 | 0.453 |
+  | Network (checkpoint) | 1.150 | 1.659 | 1.157 | 1.055 | 0.895 | 0.458 |
+  | ck_ens | 1.145 | 1.657 | 1.149 | 1.049 | 0.890 | 0.448 |
+  | gru_s42 | 1.158 | 1.671 | 1.169 | 1.053 | 0.895 | 0.467 |
+  | gru_s43 | 1.155 | 1.668 | 1.161 | 1.057 | 0.900 | 0.464 |
+  | gru_s44 | 1.170 | 1.679 | 1.174 | 1.068 | 0.915 | 0.483 |
+  | gru (seed mean) | 1.161 | 1.672 | 1.168 | 1.059 | 0.904 | 0.471 |
+  | gru_ens | 1.146 | 1.659 | 1.152 | 1.043 | 0.886 | 0.456 |
+  | nohist (seed 42) | 1.169 | 1.672 | 1.170 | 1.069 | 0.925 | 0.487 |
+  | gru_reset (diagnostic) | 2.212 | 1.827 | 2.468 | 2.773 | 2.543 | 1.500 |
+
+  | Points, pinball | All | 6 | 24 | 36 | 42 |
+  |---|---|---|---|---|---|
+  | Boosted trees | 1.086 | 1.568 | 1.130 | 0.764 | 0.448 |
+  | Network | 1.084 | 1.570 | 1.125 | 0.757 | 0.454 |
+  | ck_ens | 1.082 | 1.564 | 1.124 | 0.757 | 0.450 |
+  | gru_s42 | 1.086 | 1.568 | 1.133 | 0.756 | 0.447 |
+  | gru_s43 | 1.090 | 1.578 | 1.134 | 0.759 | 0.447 |
+  | gru_s44 | 1.084 | 1.566 | 1.127 | 0.757 | 0.450 |
+  | gru (seed mean) | 1.086 | 1.570 | 1.131 | 0.757 | 0.448 |
+  | gru_ens | 1.080 | 1.564 | 1.124 | 0.753 | 0.445 |
+  | nohist (seed 42) | 1.088 | 1.567 | 1.131 | 0.767 | 0.452 |
+
+  - Rebounds, assists and threes are in the same log. Rebounds and assists are level with the
+    trees within about 0.5% at every checkpoint. Threes are ahead: the seed mean is 0.6% to 2.9%
+    below the trees' pinball loss at every checkpoint, and every seed is below them.
+  - Median miss on minutes (all checkpoints): boosted 3.089, network 3.081, ck_ens 3.065, gru
+    3.108, gru_ens 3.071, nohist 3.131. Median miss on points (all): boosted 2.941, network 2.945,
+    ck_ens 2.935, gru 2.944, gru_ens 2.928, nohist 2.957.
+  - Share inside the 10%-90% range, minutes, all checkpoints: boosted .809, network .808, ck_ens
+    .809, gru .798, gru_ens .804, nohist .801; gru_s44 .766 (0.74 to 0.78 at each checkpoint).
+  - Gain against the saved trees, minutes, pinball, % (seed mean; gru_ens in brackets): +0.36
+    (-0.46) at 6, +0.39 (-0.64) at 12, +0.30 (-0.75) at 18, +0.84 (-0.56) at 24, -0.69 (-2.27) at
+    30, -0.76 (-2.68) at 36, +4.07 (+0.83) at 42. Against ck_ens, gru_ens: +0.13, +0.10, +0.15,
+    +0.23, -0.61, -0.45, +1.96 at the same minutes. Points against ck_ens, gru_ens: -0.01, +0.16,
+    +0.01, -0.01, -0.21, -0.57, -0.96.
+  - Single seeds against the trees, minutes, %: gru_s42 +0.3, +0.3, +0.2, +0.9, -1.3, -1.7, +3.2;
+    gru_s43 +0.1, -0.3, -0.2, +0.2, -0.9, -1.1, +2.5; gru_s44 +0.7, +1.1, +0.9, +1.4, +0.1, +0.5,
+    +6.6.
+  - Seed spread (largest minus smallest seed, pinball, % of the trees): minutes 0.65 at 6, 1.43
+    at 12, 1.04, 1.18, 1.38, 2.19 at 36, 4.12 at 42; points 0.33 to 0.89.
+  - No-history comparison, gru (seed mean) against nohist, minutes % at 6, 12, ..., 42: +0.05,
+    +0.07, -0.58, -0.17, -0.87, -2.33, -3.35; points +0.19, +0.19, -0.01, -0.02, -0.30, -1.29,
+    -0.91. Seed 42 against nohist (seed 42) on minutes at 30, 36, 42: -1.45, -3.22, -4.20.
+  - Read handicap (review): at 6, 18, 30 and 42 the step read is 8.5 to 9.3 seconds behind the
+    checkpoint clock, and 2.9% to 4.0% of player-games have a different on-floor flag at the step
+    than in the checkpoint table (substitutions at dead balls just after a possession). At 42 on
+    those rows the network's minutes loss is about 1.0 against 0.39 for the trees; on the other
+    rows gru_ens is 3.1% ahead of the trees (0.440 against 0.455).
+  - Training time per seed: 20 to 31 minutes (1,201 s to 1,838 s).
+- **Against expectation:**
+  - The gain over the trees is smaller than the 1% to 3% expected. On minutes the seed mean is
+    0.3% to 0.8% behind the trees at 6 to 24, 0.7% and 0.8% ahead at 30 and 36, and 4.1% behind at
+    42. The average of the three seeds' quantiles (gru_ens) is 2.3% and 2.7% ahead at 30 and 36.
+    Against the averaged checkpoint models (ck_ens) that lead is about 0.5% at 30 and 36, so most
+    of it is averaging, not the path. On points a single network does not beat the trees at 24 to
+    42.
+  - Level in the first quarter and level on rebounds and assists, as expected.
+  - Threes were expected level; they are ahead at every checkpoint, the one clear gain.
+  - Seed spread was larger than the 0.5% expected on minutes: up to 2.2% at 36 and 4.1% at 42.
+    Points, rebounds, assists and threes stayed within about 1%.
+  - Ensemble against single seeds: about 1% to 1.5% better on minutes, more than the 0.3% to 1%
+    expected.
+  - nohist was level on points, as expected, but worse late on minutes: 1.5% to 4.2% worse at 30
+    to 42 (seed 42), not 1% to 2%. The path helps minutes in the second half.
+  - gru_reset was far worse than the 2% to 10% expected: 9% to 221% worse on minutes.
+  - Training took 20 to 31 minutes a seed, longer than the 10 to 25 expected.
+  - Plainly: the network ties the trees on points, rebounds and assists and is ahead on threes.
+    On minutes it is level with the trees in the first half and ahead on minutes in the second
+    half only as an average of three seeds; one seed alone is not ahead.
+- **Decision:**
+  - Report model A as the possession network. Report the seed mean (`gru`) and the seed average
+    (`gru_ens`) together, and say which comparison every number comes from (against the trees, or
+    against the averaged checkpoint models, ck_ens).
+  - `nohist` stays as the history-hidden test (one seed). Two more seeds would cost about 5
+    minutes and are not run; open for Steve.
+  - `gru_reset` is a diagnostic only, not a model.
+  - Attention (C) is not run. It is 1 second over the rule; running it is Steve's call (2 to 4
+    minutes by estimate, not timed).
+  - No further tuning before the chain plan; the settings are kept as trained.
+
+### H5. Step trees (`nbaprops.posstrees`)
+- **Question:** how much of the network's gain is the finer steps and how much is the sequence?
+  Boosted trees refitted on one step at a time, with no sequence, answer the first part.
+- **Built:** the same method as `ingamemodel`'s boosted trees (HistGradientBoostingRegressor,
+  poisson loss, trees counted on the stop games, 1,500-tree cap) for the rest of the game for each
+  of the five targets. 61 features a row: the 47 step columns, the five pre-game predictions, home,
+  started, the five "left" forms, absolute margin and floor share. No sequence input. Fit on a
+  seeded sample of 10 distinct steps per fit sequence (seed 42): 867,350 fit rows, 107,820
+  early-stopping rows, 106,180 calibration rows. Ranges as in `ingamemodel`: calibration misses
+  per 3-minute time band and fifth of the middle. Trees picked: minutes 1,498 (at the cap), points
+  1,252, rebounds 1,231, assists 1,257, threes 578. Output: 95 columns `steptrees__<target>__q05`
+  to `__q95` added to `possession_predictions.parquet` (the file now 682 columns; the other columns
+  byte-equal to before). A rerun gave identical quantiles. Log:
+  `data/tidy_long/possnet/steptrees_log.json`.
+- **Expected (`posstrees` module docstring, written 2026-12-04 before the fit):** about 867,000
+  fit rows (86,735 fit sequences x 10), about 108,000 early-stopping and about 108,000
+  calibration rows; the checkpoint trees fitted on roughly 0.5 to 0.6 million rows, so this is one
+  and a half times as many, drawn from all game times instead of 7. Trees picked: 600 to 1500 for
+  each target (the cap is 1500 and more rows push the count up). Fit time: 5 to 15 minutes a
+  target, 25 to 75 minutes in all on the 12-core laptop. Scores, pinball loss of the final total on
+  the 27,515 player-games at the seven checkpoints: level with the checkpoint trees (within 1%) on
+  points, rebounds, assists and threes at every checkpoint; minutes within 2% of them, and a little
+  better at 30 and 36 (0% to 1.5%) if finer steps matter. Against the GRU ensemble: behind it or
+  level on minutes at 30 and 36 (0% to 2%), level on the other targets. Against nohist (the network
+  with its history hidden, same inputs): level within 1.5%, since both read one step. If the trees
+  at every possession already match the GRU, the path adds nothing and the gain of the GRU over
+  the checkpoint trees (seen in step 4) is "finer steps"; if they sit with the checkpoint trees, it
+  is the sequence. I expect them near the checkpoint trees. Share inside the 10%-90% range 78% to
+  83% (randomised position).
+- **Observed:**
+  - Rows, trees and time as in Built. Fit time 58 to 64 seconds a target; about 5.5 minutes for the
+    whole run. Every one of 412,725 validation reads found a step.
+  - Against the checkpoint trees (boosted), pinball loss, % at 6, 12, ..., 42 minutes: minutes
+    +0.25, +0.29, +0.66, +0.33, +0.17, +0.90, +5.17; points +0.13, +0.21, +0.35, +0.08, +0.09,
+    +0.39, +0.87; rebounds +0.03 to +0.29 at 6 to 36 and +1.44 at 42; assists +0.03 to +0.24 and
+    +1.01 at 42; threes -0.06 to +0.13 and +0.49 at 42.
+  - Against nohist: level, within 0.7% on minutes to 36 and within 0.3% on points at every
+    checkpoint; 2.3% ahead on minutes at 42 (0.476 against 0.487).
+  - Against the seed mean of the network: level within 0.5% on minutes at 6 to 24; 0.9%, 1.7% and
+    1.0% behind on minutes at 30, 36, 42.
+  - Minute-42 handicap (review): on the 852 player-games with a different on-floor flag at the step
+    (3.1%), the step trees' minutes loss is 1.016 against 0.394 for the checkpoint trees; on the
+    other 26,663 rows it is 0.459 against 0.455 (0.9% behind, as at 36). Points at 42 go from 0.9%
+    behind to 0.1%.
+  - Inside 80% (the 10%-90% range): 0.77 to 0.83 for the four stats; 0.785 to 0.815 for minutes.
+- **Against expectation:**
+  - Time: far shorter than expected (about 5.5 minutes, not 25 to 75).
+  - Trees picked: inside the 600 to 1,500 guess except threes (578); minutes sat at the cap, so
+    more trees could help minutes. Not tested.
+  - As expected: level with the checkpoint trees on the four stats (within 0.4% at 6 to 36).
+  - Wrong: minutes at 42 are 5.2% behind the checkpoint trees (expected within 2%), and the other
+    stats at 42 are 0.5% to 1.4% behind (expected within 1%). The guessed cause (the 3-minute
+    bands and their fit pool) was tested in review and is not the main one: the cause is the read
+    handicap above (substitutions in the gap between the step and the clock).
+  - Level with nohist, as guessed, but 2.3% ahead on minutes at 42, which was not expected.
+- **Decision:**
+  - Keep the step trees as the single-step reference. Finer steps alone add nothing against the
+    checkpoint trees; the network's gain comes from reading the sequence.
+  - Minutes trees sit at the 1,500 cap and were not refitted with more trees. Open for Steve.
+  - The 42-minute gap is the read handicap, stated in H6, not a property of the bands. A fix (one
+    extra partial step at the checkpoint clock) needs a rebuild and a retrain; not done.
+
+### H6. Scoring, splits and the path check (`eda/possession_scores.py`)
+- **Question:** on the same rows and footing as G4, how do the possession models compare with the
+  checkpoint models at the seven checkpoints; does the path help, and does it help in the
+  situations where the checkpoint table was weakest (blowouts, foul trouble, players just back);
+  and how do the models look across the game on a three-minute grid?
+- **Built:** rescoring only, no fit. `data/tidy_long/possession_scores.parquet` (5,150 rows: model,
+  split, minute, target, median miss, pinball, inside80; seed range for gru), and
+  `eda/figures/possession_points_miss.html` (the chart). The same 27,515 player-games at each
+  checkpoint as `ingame_predictions.parquet`, finals from that file, no fallback rows. Scores:
+  median miss (miss of each model's 50% quantile, the like-for-like miss), pinball over 19
+  quantiles, and inside80 (randomised position for counts, seed 42). Models: linear, pregame,
+  boosted, network (saved checkpoint models); ck_ens (the saved trees and network averaged,
+  added in review); steptrees; nohist; gru_reset; gru_s42, gru_s43, gru_s44; gru (the mean of the
+  three seeds' scores); gru_ens (the three seeds' quantiles averaged). Splits: blowouts (absolute
+  margin 20 or more at the checkpoint); foul trouble (the G4 rule); just back (on the floor at the
+  read, current stretch 3 minutes or less, played earlier, rest before it 6 game minutes or more;
+  this definition is the implementer's own, as no earlier one existed); floor flag differs (the
+  step and the checkpoint table disagree on who is on the floor, added in review); time bands
+  every 3 game minutes for the possession models only.
+- **Expected (`possession_scores` module docstring, written 2026-12-04 before the first scoring
+  run):** main table: gru (seed mean) against the checkpoint trees, pinball loss: points within 1%
+  at every checkpoint (0.2% to 1.0% lower at 24 to 36 minutes), rebounds and assists within 0.7%,
+  threes 0% to 1.5% lower, minutes 0.3% to 2% lower at 12 to 36 and level or 0.5% to 3% higher at
+  42. The difference is larger than the seed range in a minority of the 35 target-checkpoint cells
+  (about a quarter to a half), mostly minutes at 30 and 36 and points at 36. Inside 80%: 78% to 84%
+  for every model; the trees and the GRU within 1.5 points of each other. Path check: gru (seed
+  mean) against nohist, points within 1% and minutes level at 3 to 24 and 1% to 4% better at 30 to
+  42; against steptrees, points level within 1%, minutes 0% to 3% better at 30 to 42. I expect
+  steptrees to sit near the checkpoint trees (within 1%), so that finer steps alone add little.
+  Splits: blowouts (no rows at 6, about 2% at 12, about a quarter at 42): the GRU's gain over the
+  trees on minutes is larger there at 30 and 36 (2% to 5%) because the sit-down shows in the stretch
+  columns of the last few possessions; foul trouble: 1% to 5% of rows, differences between models
+  noisy and within 3%; just back: 2% to 6% of rows at the checkpoints, the GRU's gain over the trees
+  on minutes 1% to 3%, not reliable on that many rows. Time bands: the possession models' miss falls
+  smoothly from about 4.3 points at 3 minutes to under 1 at 45, with no jump at checkpoint minutes;
+  gru and steptrees within 1.5% of each other at every band; the checkpoint models' lines (7 points)
+  sit on the possession lines within 2% except pregame and linear, which are 2% to 30% above, the
+  gap widest from minute 30 on. If the network only ties the trees, that is what is reported.
+- **Observed (27,515 player-games at each of the seven checkpoints, 192,605 rows for "all"; 412,725
+  rows for the 15-minute grid; figures from the run and the review's separate recomputation, which
+  agrees to 8 decimals in all 440 main-table cells):**
+  - Main table, gru (seed mean) against the checkpoint trees, pinball, % at 6, 12, ..., 42 minutes:
+    points +0.17, +0.32, +0.11, +0.09, -0.31, -0.87, -0.11 (only 36 is beyond the seed range);
+    rebounds -0.34 to +0.64; assists -0.50 to +0.68 (behind at 12, beyond the seed range); threes
+    -0.60, -0.61, -1.05, -1.27, -1.63, -2.13, -2.87 (beyond the seed range at all seven, every
+    seed below the trees); minutes +0.36, +0.39, +0.30, +0.84, -0.69, -0.76, +4.07. Nine of the 35
+    cells are beyond the seed range: threes at all seven checkpoints, assists at 12 (behind) and
+    points at 36 (ahead). None for minutes.
+  - gru_ens against ck_ens (the two saved checkpoint models averaged, the fair yardstick for an
+    average of three): minutes +0.13, +0.10, +0.15, +0.23, -0.61 (interval -1.03 to -0.24), -0.45
+    (interval -0.85 to -0.05), +1.96 (+1.08 to +2.84); points -0.01, +0.16, +0.01, -0.01, -0.21,
+    -0.57, -0.96; rebounds within 0.52; assists within 0.30; threes -0.39 to -2.61 (every interval
+    excludes zero). ck_ens against the trees on minutes: -0.58, -0.73, -0.90, -0.78, -1.66, -2.24,
+    -1.11.
+  - Inside 80%: points 0.76 to 0.83 for every model except gru_reset; minutes for the seed mean
+    0.783 to 0.804 across checkpoints (the three seeds 0.74 to 0.85; gru_s44 under-covers, 0.74 to
+    0.78 at each checkpoint).
+  - Path check, pinball % (negative = gru better), 6 to 42: gru against nohist, minutes +0.05,
+    +0.07, -0.58, -0.17, -0.87, -2.33, -3.35; points +0.19, +0.19, -0.01, -0.02, -0.30, -1.29,
+    -0.91. Seed 42 against nohist, minutes at 30, 36, 42: -1.45, -3.22, -4.20 (intervals exclude
+    zero at 36 and 42). gru against steptrees, minutes +0.10, +0.10, -0.36, +0.51, -0.85, -1.65,
+    -1.04; points +0.03, +0.11, -0.25, +0.01, -0.40, -1.26, -0.96. On rows where the on-floor flag
+    agrees, gru against nohist on minutes at 30, 36, 42: -0.99, -2.34, -2.85.
+  - Floor flag differs (step and checkpoint table disagree on who is on the floor): 3.3%, 0.3%,
+    4.0%, 0.5%, 2.9%, 0.3%, 3.1% of player-games at 6 to 42. The minute-42 results above (minutes
+    +4.1% for the seed mean, +5.2% for the step trees, and the +8%, +13% and +6% of the blowout,
+    foul-trouble and just-back rows) come from these rows: on the other rows the seed mean is level
+    with the trees at 42 (+0.1%) and gru_ens is 3.1% ahead.
+  - Blowouts (|margin| 20 or more; 0 at 6, 2.4% at 12, then 5.9%, 10.4%, 14.8%, 22.0%, 23.5% at 18
+    to 42): minutes, gru against the trees, +0.46 and +0.99 at 30 and 36 inside blowouts, against
+    -0.91 and -1.30 outside; gru_ens -1.23 and -0.79 inside, -2.47 and -3.26 outside; at 42 gru
+    +8.0 inside, +3.1 outside. Points within 1.3% inside.
+  - Foul trouble (437 to 1,438 rows, 1.6% to 5.2%): minutes -0.9 to +2.8% at 6 to 36, +13.2% at 42
+    (496 rows); points -2.8 to +1.1%. Noisy.
+  - Just back (0.0% of rows at 6, 0.3% at 12 (85 rows), 13.6% at 18, 2.7%, 4.8%, 5.1%, 8.1% at 24
+    to 42): minutes gru -2.5% at 30 (1,316 rows), +0.1 to +0.5% at 18, 24, 36, +6.4% at 42; gru_ens
+    -4.0% at 30 and -2.3% at 36.
+  - Time bands, points median miss of gru at 3, 6, ..., 45 minutes: 4.380, 4.249, 4.073, 3.896,
+    3.700, 3.487, 3.258, 3.072, 2.874, 2.649, 2.379, 2.060, 1.660, 1.191, 0.732. Smooth, with no
+    step at the checkpoint minutes. Against steptrees: points within 0.3% to 24 minutes, then 0.6%
+    to 1.8% better; minutes within 1.0% to 24 (+0.5% at 24), then 0.6% to 1.9% better.
+  - Checkpoint models on the points median-miss line, against gru: boosted within 0.7% at every
+    checkpoint; pregame +0.3% at 6, +0.7% at 12, then +2.7%, +2.9%, +6.9%, +9.2%, +14.1% at 18 to
+    42; linear +2.8% to +13.9%.
+- **Against expectation:**
+  - Held: points, rebounds and assists within 1%; the path helps minutes in the second half (nohist
+    and steptrees); time bands smooth; inside80 for the four stats; steptrees within 1% of the
+    checkpoint trees except at 42 (the handicap).
+  - Wrong: the seed mean's minutes gain at 12 to 36 is small (0.7% and 0.8% at 30 and 36, and
+    behind the trees by 0.3% to 0.8% at 6 to 24). The larger gain, 2.3% and 2.7% at 30 and 36,
+    shows only in gru_ens; against ck_ens it is about 0.5%.
+  - Wrong: threes were 0.6% to 2.9% better than the trees at every checkpoint, more than the
+    guess.
+  - Wrong: minutes at 42 are 4.1% behind (seed mean), the top end of "level or 0.5% to 3% higher".
+    Traced to the handicap above, not to the bands.
+  - Cells beyond the seed range: 9 of 35 (26%), at the low end of the guess; they were threes, not
+    minutes and points as guessed.
+  - Blowouts did not favour the network: its gain on minutes at 30 and 36 is smaller inside
+    blowouts, not larger; its loss at 42 is bigger there.
+  - Just back: 13.6% of rows at 18 and 8.1% at 42, against 2% to 6% guessed (the rule counts anyone
+    back from a 6-minute rest, including the start of the second quarter and of the second half).
+  - Gru and steptrees within 1.5% held only to 24 minutes; from 33 minutes on minutes they differ by
+    1.6% to 1.9%.
+  - Pregame and linear are 0.3% to 14% above the possession lines, below the 2% to 30% guessed.
+  - Inside 80% for the seed mean on minutes: 0.78 to 0.80 at most checkpoints, 1.7 and 3 points
+    under the trees at 30 and 36 (guessed 78% to 84%; within that range, but low).
+- **Decision:**
+  - Lead with the tie, in these words: one possession network ties the checkpoint trees on minutes,
+    points, rebounds and assists, and is ahead on threes (0.6% to 2.9% for the seed mean against
+    the trees). Averaging three seeds is ahead of the trees on minutes at 30 and 36 by 2.3% and
+    2.7%, but the two saved checkpoint models averaged get 1.7% and 2.2% of that, leaving about
+    0.5%.
+  - Every number names its comparison: seed mean, gru_ens, or against boosted or ck_ens.
+  - The path does matter for minutes in the second half: against nohist 0.9%, 2.3% and 3.4% at 30,
+    36, 42 (seed mean), and against the single-step trees about 1% to 1.7%. It does nothing for
+    points in the first half. The path is the sequence; finer steps alone are not the gain.
+  - The read handicap is stated, not adjusted: the step is 8.5 to 9.3 seconds behind the clock at
+    6, 18, 30 and 42 and 2.9% to 4.0% of player-games differ on the floor. Every minute-42 deficit
+    in this table comes from those rows. A fix (one extra partial step at the checkpoint clock)
+    needs a rebuild and a retrain; open for Steve.
+  - Splits are for reading the results, not model inputs. No split shows a gain for the network of
+    the size the plan guessed for players who just changed role.
+  - Plainly: the possession network ties the checkpoint models on points, rebounds and assists. It
+    is ahead on threes. On minutes it is ahead in the second half only as an average of seeds and
+    against averaged models is about half a percent; one network alone does not beat the trees.
+  - No pass/fail bar was set. The figures are recorded as found.
+
+### H7. Second round: clock steps, attention, more seeds, higher tree cap (2026-12-05)
+
+- **What changed.** `possseq` adds one step at each clock mark (game minutes 3 to 45) that
+  holds the game at that clock; every possession model is refitted and read at the clock
+  step, so the 9-second read handicap of H4 to H6 is gone by construction (the clock step
+  equals the checkpoint table in 100% of 27,515 player-games on points, rebounds, assists,
+  threes and margin, floor minutes within 0.05). Also: two more seeds of the history-hidden
+  network, the attention model, and the step-tree cap raised from 1,500 to 4,000. First-round
+  files are kept with a `_v1` suffix.
+- **Expected (before the runs).** In the `possnet` and `possseq` docstrings: minutes at 42
+  from 0.471 to about 0.445 to 0.455, small gains elsewhere, attention level or slightly ahead.
+- **Observed.**
+  pinball of the final total). Best epochs: gru 12, 10 and 9 (1,390, 1,455 and 1,144 s), nohist
+  12, 19 and 26, attention 12 of 16 (796 s, inside its cap). Step trees with the 4,000 cap:
+  minutes 2,577 trees (1,498 at the old cap), points 1,142, rebounds 1,235, assists 573, threes
+  588. BEFORE AND AFTER, GRU seed mean: minutes at 42 from 0.471 to 0.455 (3.3% better; the
+  checkpoint trees are 0.453, so level), minutes 0.3% to 1.0% better at every other mark, all
+  marks 0.7%; points 0.2% better, rebounds 0.2%, assists 0.2%, threes 0.2% worse; one seed moves
+  by up to 1% between rounds, so only the minute-42 change is clear of seed noise. Step trees:
+  minutes 4.5% better at 42, 0.5% over all marks. AGAINST THE CHECKPOINT TREES, seed mean:
+  minutes 1.2% ahead at 30 and 1.7% at 36 (all three seeds), level at 42 (+0.6%, seed range
+  2.5%), 0.5% behind at 24; points 0.5% ahead at 30 and 0.8% at 36; threes 0.5% to 2.6% ahead at
+  every mark (all seeds); rebounds and assists level. ATTENTION (one seed): 0.7% behind the same
+  GRU seed on minutes over all marks (1.4% at 36), 0.2% behind on points, level with the
+  checkpoint trees; no gain. PATH CHECK with three no-history seeds: the GRU is 0.4% ahead of
+  their mean on minutes over all marks, 2.7% at 36 and 0.7% at 30, level elsewhere; 0.4% ahead
+  on points. Against expectation: the minute-42 figure landed in the expected band and the
+  handicap is gone; I expected the seed average 2% to 3.5% ahead of the trees on minutes at 30
+  to 42 and it is 1.2%, 1.7% and level; attention was expected level or a little ahead and is a
+  little behind; the higher tree cap was used (2,577) but bought under 0.5% outside minute 42.
+- **Decision.** Keep the clock-step input as the standard one. The GRU stays the possession
+  model; attention is recorded as tried, no gain. The sequence gain is real but small: minutes
+  at 30 and 36 and threes throughout.
+

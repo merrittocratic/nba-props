@@ -104,6 +104,59 @@ with `launchctl kickstart gui/$(id -u)/com.merritt.nba-props.capture`, and unloa
 `data/logs/capture.log`. A run missed while the Mini sleeps fires on wake. Don't use
 cron on the Mini: it needs Full Disk Access and can't reliably reach the Keychain.
 
+**Injury report (launchd):** `deploy/launchd/com.merritt.nba-props.injuries.plist` runs
+`python -m nbaprops.injuries` at :10 and :40 of every hour (`StartCalendarInterval`). Each run
+makes one free request to ESPN's public injuries page (no key, no Odds API credits) and stores
+the body under `data/raw/espn_injuries/` only when the list changed; a check that finds the
+same list adds a manifest row with status `200 unchanged` and no file. Not installed yet.
+Install it the same way:
+
+```sh
+mkdir -p data/logs
+sed -e "s|__REPO__|$PWD|g" -e "s|__HOME__|$HOME|g" \
+    deploy/launchd/com.merritt.nba-props.injuries.plist \
+    > ~/Library/LaunchAgents/com.merritt.nba-props.injuries.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.merritt.nba-props.injuries.plist
+```
+
+Check it with `launchctl print gui/$(id -u)/com.merritt.nba-props.injuries`, run it now with
+`launchctl kickstart gui/$(id -u)/com.merritt.nba-props.injuries`, unload it with
+`launchctl bootout gui/$(id -u)/com.merritt.nba-props.injuries`. Output goes to
+`data/logs/injuries.log`. After a pull to the laptop, build the table (one row per stored
+list and listed player, with `status_asof` in the module for the list as it stood at a moment):
+
+```sh
+uv run python -m nbaprops.injuries --data-dir data/mini --tidy data/tidy_long
+```
+
+**Live lineups test (launchd):** `deploy/launchd/com.merritt.nba-props.livegame.plist` starts
+`python -m nbaprops.livegame --for 285` at :00, :05, ... :55 (`StartCalendarInterval`). Each
+start reads ESPN's scoreboard once (free, no key) and, while a game is in progress, reads each
+game's summary about once a minute, storing it under `data/raw/espn_live/` only when it has
+new plays; a game that was followed gets one last fetch when it is final. With no game on it
+ends after the one request. It is a test of whether the on-floor lineups can be rebuilt during
+a game: expect 200 to 500 MB a game night, run it for a few nights, then judge it and thin or
+unload it. Install from the repo root on the Mini:
+
+```sh
+mkdir -p data/logs
+sed -e "s|__REPO__|$PWD|g" -e "s|__HOME__|$HOME|g" \
+    deploy/launchd/com.merritt.nba-props.livegame.plist \
+    > ~/Library/LaunchAgents/com.merritt.nba-props.livegame.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.merritt.nba-props.livegame.plist
+```
+
+Check it with `launchctl print gui/$(id -u)/com.merritt.nba-props.livegame`, run it now with
+`launchctl kickstart gui/$(id -u)/com.merritt.nba-props.livegame`, unload it with
+`launchctl bootout gui/$(id -u)/com.merritt.nba-props.livegame`. Output goes to
+`data/logs/livegame.log`. To judge the captured games (feed lag, substitution lag, plays that
+changed, live lineups against the after-the-game ones), and to replay past games with no fetch:
+
+```sh
+uv run python -m nbaprops.livegame --check --data-dir data/mini
+uv run python -m nbaprops.livegame --replay --tidy-dir data/tidy_long
+```
+
 **Live in-game (launchd):** `deploy/launchd/com.merritt.nba-props.live.plist` runs
 `python -m nbaprops.live` at :00, :05, ... :55 (`StartCalendarInterval`). Each run lists
 games that tipped off in the last 4 hours (free) and takes one `player_points` snapshot
@@ -603,6 +656,32 @@ uv run --group dev --group model --group torch --with optuna pytest -q tests/tes
 `ingamemodel` drops the network columns when it reruns, so run them in that order. The
 `--tip-off` option of `ingamemodel` (pre-game predictions from `walkforward.parquet`, all
 12 groups) is in the code but has not been run. Results and caveats: catalog Part G.
+
+### Possession models
+
+The possession track (catalog Part H) cuts every game into possessions, builds one step per
+possession for each player-game, and fits a GRU that reads the steps in order (`possnet`) and
+boosted trees given one step at a time (`posstrees`). Season labels are ESPN's (2025 = 2024-25);
+nothing after 2025 is read. The sequence files are not in git (about 3.6 GB for 2019 to 2025).
+`possnet` is heavy: run one training at a time. Each seed takes 20 to 31 minutes on MPS.
+
+```sh
+uv run --group model python -m nbaprops.possessions --tidy-dir data/tidy_long   # possessions table: possessions.parquet and possession_events.parquet
+uv run --group eda python eda/22_possessions_first_look.py                       # first look: charts and substitution patterns
+uv run --group model --group torch python -m nbaprops.possseq --tidy-dir data/tidy_long   # sequence input, 2019 to 2025
+uv run --group model --group torch python -m nbaprops.possseq --tidy-dir data/tidy_long --check   # reconciliation of the 2025 files only
+uv run --group model --group torch python -m nbaprops.possnet --tidy-dir data/tidy_long --only gru_s42   # one model at a time: gru_s42, gru_s43, gru_s44, nohist
+uv run --group model --group torch python -m nbaprops.possnet --tidy-dir data/tidy_long   # trains whatever is not saved yet, then writes the predictions file
+uv run --group model python -m nbaprops.posstrees --tidy-dir data/tidy_long     # step trees; adds steptrees columns to possession_predictions.parquet
+uv run --group eda --group model --group torch python eda/possession_scores.py   # scores and chart from the saved predictions, no fit (the script imports possnet)
+uv run --group dev --group model --group torch pytest -q tests/test_possessions.py tests/test_possseq.py tests/test_possnet.py tests/test_posstrees.py
+```
+
+`possseq` writes one folder per season under `data/tidy_long/possseq/`. `possnet` writes
+`data/tidy_long/possnet/<model>/` and `data/tidy_long/possession_predictions.parquet` (2025 only,
+27,515 player-games at read minutes 3 to 45). `posstrees` adds its columns to that predictions
+file. `eda/possession_scores.py` writes `data/tidy_long/possession_scores.parquet` and
+`eda/figures/possession_points_miss.html`. Results and caveats: catalog Part H (H3 to H6).
 
 ### Ahead model and tip-off model
 
