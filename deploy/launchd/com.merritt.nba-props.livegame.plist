@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Live game summaries from ESPN on the Mac Mini: started every 5 minutes; each start reads
+  the scoreboard once (free) and, while a game is in progress, reads each game about once a
+  minute for 285 seconds. With no game on it ends after the one request. Needs no secret; the
+  launcher is used so every job starts the same way. A test meant to run for a few nights
+  (200 to 500 MB a game night): judge it with the module's check option (README), then
+  thin it or unload it. __REPO__ and __HOME__ are substituted at install time; see README
+  "Scheduling".
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.merritt.nba-props.livegame</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>__REPO__/scripts/with-secrets.sh</string>
+    <string>uv</string>
+    <string>run</string>
+    <string>python</string>
+    <string>-m</string>
+    <string>nbaprops.livegame</string>
+    <string>--for</string>
+    <string>285</string>
+  </array>
+
+  <key>WorkingDirectory</key>
+  <string>__REPO__</string>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:__HOME__/.local/bin</string>
+  </dict>
+
+  <key>StartCalendarInterval</key>
+  <array>
+    <dict><key>Minute</key><integer>0</integer></dict>
+    <dict><key>Minute</key><integer>5</integer></dict>
+    <dict><key>Minute</key><integer>10</integer></dict>
+    <dict><key>Minute</key><integer>15</integer></dict>
+    <dict><key>Minute</key><integer>20</integer></dict>
+    <dict><key>Minute</key><integer>25</integer></dict>
+    <dict><key>Minute</key><integer>30</integer></dict>
+    <dict><key>Minute</key><integer>35</integer></dict>
+    <dict><key>Minute</key><integer>40</integer></dict>
+    <dict><key>Minute</key><integer>45</integer></dict>
+    <dict><key>Minute</key><integer>50</integer></dict>
+    <dict><key>Minute</key><integer>55</integer></dict>
+  </array>
+
+  <key>StandardOutPath</key>
+  <string>__REPO__/data/logs/livegame.log</string>
+  <key>StandardErrorPath</key>
+  <string>__REPO__/data/logs/livegame.log</string>
+</dict>
+</plist>
