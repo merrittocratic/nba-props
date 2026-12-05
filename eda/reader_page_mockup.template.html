@@ -144,7 +144,7 @@ footer p { max-width: 70ch; }
         <span class="demo track" style="width:24px"><span class="mkt" style="left:50%"></span></span>
         <span>Diamond: the sportsbooks' average line for that player, where books have posted one. "Model +1.5" means our middle estimate is 1.5 above that line. Shown for comparison; the model never sees the line.</span>
       </div>
-      <p class="small muted">Made days ahead, before anyone knows who is starting or resting. Each range assumes the player plays his usual role. Tap a player for every stat and the chances. A star marks a player with a note: he has missed games, or his role is unsettled. A player ESPN's injury report lists as out gets no range. A dimmed row is a player who has missed his team's last two games or more without being listed: his range only applies if he plays. When a regular is listed as out, his teammates' ranges are redone without him and the row says so; the change is usually small, about a point.</p>
+      <p class="small muted">Made days ahead, before anyone knows who is starting or resting. Each range assumes the player plays his usual role. Tap a player for every stat and the chances. A star marks a player with a note: he has missed games, or his role is unsettled. A player ESPN's injury report lists as out gets no range. A dimmed row is a player who has missed his team's last two games or more without being listed: his range only applies if he plays. When a regular is listed as out, his teammates' ranges are raised a little and the row says so. Every other range is lowered slightly (about a third of a point, half a minute), because the forecast averages over nights when a teammate is missing.</p>
     </div>
     <div class="leaders" id="leaders"></div>
     <div id="games" style="display:flex;flex-direction:column;gap:14px"></div>
@@ -323,7 +323,7 @@ function detail(p) {
   if (p.rc) d.appendChild(el("p", "flagline", "His role has moved lately (" + p.rc.replace(/^(up|down): /, "") + ")."));
   if (p.wo) {
     var k = state.stat, was = p.u[k], now = p.s[k];
-    d.appendChild(el("p", null, "Redone with " + p.wo.join(" and ") + " out. " + statDef(k).label + ": " + now[0] + " to " + now[4] + " (middle " + now[2] + "), against " + was[0] + " to " + was[4] + " (middle " + was[2] + ") in his usual role. The chances below are not redone."));
+    d.appendChild(el("p", null, "Redone with " + p.wo.join(" and ") + " out. " + statDef(k).label + ": " + now[0] + " to " + now[4] + " (middle " + now[2] + "), against " + was[0] + " to " + was[4] + " (middle " + was[2] + ") before the change. The chances below are not redone."));
   }
   if (p.ifs) d.appendChild(el("p", null, "His role is not settled. Points if he starts: " + p.ifs.starts[0] + " to " + p.ifs.starts[2] +
     " (middle " + p.ifs.starts[1] + "). If he comes off the bench: " + p.ifs.sits[0] + " to " + p.ifs.sits[2] + " (middle " + p.ifs.sits[1] + ")."));

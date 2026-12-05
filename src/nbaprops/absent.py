@@ -36,6 +36,11 @@ beside the published forecast use the change against plain (out minus plain); ou
 is the average effect of the absence and overstates the move against the forecast, because
 the base sits below plain.
 
+How to put it on a forecast (2026-12-05, catalog F8): adjust_shift. The plain forecast
+averages over nights with and without absences, so it runs high for a team with nobody out
+and low for the teammates of an absent player. The correction lowers everyone by a small
+fixed amount and adds back a share of the scenario's effect where a listed player is out.
+
 What the check in scenarios says about this (2024-25, 15,812 teammate player-games with a
 regular starter out): the predicted change in points averages 0.9 (1.4 when the team's top
 scorer is out, 1.6 for the three most-moved teammates), the realised net gap was 1.2, the
@@ -69,6 +74,7 @@ plain" cannot be put beside the published forecast as it stands: it would lower 
 teammates when a player is ruled out. The page (eda/reader_page_mockup.py) uses the effect of
 the absence instead, out minus base, scaled by 0.6: in the 2024-25 check the effect predicted
 +0.92 points on such rows and the results came in +0.53 above the plain forecast.
+Replaced the same day by adjust_shift (two parts, fitted on earlier seasons; catalog F8).
 """
 
 from __future__ import annotations
@@ -88,8 +94,33 @@ from nbaprops.gamefeatures import eastern_date
 from nbaprops.statmodel import STATS, TARGETS, VALIDATION
 
 OUT_STATUSES = ("Out", "Suspension")
+# The two-part correction (eda/absence_adjust.py --known, fitted on 2020-21 to 2023-24):
+# shift of a published forecast = full + share x effect. `full` goes on every player: the
+# plain forecast runs high when nobody the day-before picture knows about is out. `effect`
+# is the scenario's mean with the listed players out minus its mean with nobody out (0 on a
+# team with nobody out). Fitted with only the absences a day-ahead forecast could know (the
+# player missed the previous game too), which is what an injury list read ahead gives.
+ADJUST = {
+    "minutes": (-0.450, 0.504),
+    "pts": (-0.354, 0.654),
+    "reb": (-0.063, 0.495),
+    "ast": (-0.062, 0.627),
+    "fg3m": (-0.038, 0.521),
+}
 SERIES = forecast.SERIES
 LEVEL_NAMES = forecast.LEVEL_NAMES
+
+
+def adjust_shift(series: str, effect: dict | None = None) -> float:
+    """Points (or minutes, ...) to add to a published forecast of `series`: ADJUST's full-
+    strength amount plus its share of the absence effect. `effect` maps each stat to the
+    scenario's out-minus-nobody-out mean (None or missing: nobody out). A combined series
+    ("pts+reb+ast") is the sum of its parts."""
+    total = 0.0
+    for part in series.split("+"):
+        full, share = ADJUST[part]
+        total += full + share * float((effect or {}).get(part, 0.0))
+    return total
 
 
 def out_for_games(listed: pd.DataFrame, rows: pd.DataFrame) -> pd.DataFrame:

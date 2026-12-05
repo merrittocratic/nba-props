@@ -24,7 +24,8 @@ on the page. The page shows the line beside the range and no model-against-line 
 before adding: lines for one game of the 26 (Philadelphia at Atlanta, captured 2026-12-03),
 6 sportsbooks, 15 to 25 players with a points line and fewer for the other stats.
 
-Missed games (added 2026-12-05). The weekly sheet's own flag stops at 3 missed team games
+Missed games (added 2026-12-05). The weekly sheet's own flag stopped at 3 missed team games
+(lifted to 20 on 2026-12-05; this was written before)
 (weeksheet.MAX_ABSENCE), so a player out for 4 or more showed no note at all (Jaylen Brown,
 out since 2026-11-25). Here every player row gets his run of missed team games counted from
 the box scores before the as-of day (no row, did not play, or 0 minutes, while his latest
@@ -39,11 +40,13 @@ if ESPN last edited it before that game's tip (so news from a game is not laid o
 game). A player listed Out or Suspension whose expected return is after the game day gets no
 range on the page, only the injury and the return day; one listed Day-To-Day keeps his range
 with a tag. If data/tidy_long/injury_scenarios.parquet exists (nbaprops.absent, same as-of
-day), a teammate's range is moved by the effect of the absence: the scenario's mean with the
-listed players out minus its mean with nobody out, times EFFECT_SHARE (0.6), added to all five
-published numbers and rounded; the row names who was counted out. Why not the change against
-the plain forecast, and why 0.6: see nbaprops.absent, Observed. The chances of round marks
-are not redone.
+day), every range gets the two-part correction of nbaprops.absent.adjust_shift (catalog F8):
+a small fixed amount off every player (the plain forecast runs high for a team with nobody
+out), plus a share of the scenario's effect (its mean with the listed players out minus its
+mean with nobody out) for the teammates of a listed-out player, whose rows name who was
+counted out. The amount is added to all five published numbers, which are then rounded. A
+first version (same day) used one multiplier of 0.6 on the effect and lowered nobody; see
+eda/absence_share.py for why that was half the job. The chances of round marks are not redone.
 Expected with the list of 2026-12-05: 100 players listed
 league-wide, 30 to 50 of the 416 rows marked, Jaylen Brown and Dean Wade out for Philadelphia.
 
@@ -60,6 +63,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from nbaprops import absent
 from nbaprops.tidy import normalize_name, team_name
 
 TIDY = Path("data/tidy_long")
@@ -180,7 +184,6 @@ def injury_note(e, game_date: str, tip_utc: pd.Timestamp) -> dict | None:
     return out
 
 
-EFFECT_SHARE = 0.6  # share of the scenario's absence effect put on the published range
 SCENARIO_SERIES = {"min": "minutes", "pts": "pts", "reb": "reb", "ast": "ast", "fg3m": "fg3m",
                    "pra": "pts+reb+ast"}  # fmt: skip
 
@@ -195,8 +198,8 @@ def scenario_shifts(as_of: str) -> dict:
     out = {}
     for d in t.to_dict("records"):
         shifts = {
-            k: [EFFECT_SHARE * (d[f"{name}_out_mean"] - d[f"{name}_base_mean"])] * len(QUANTILES)
-            for k, name in SCENARIO_SERIES.items()
+            part: d[f"{part}_out_mean"] - d[f"{part}_base_mean"]
+            for part in ("minutes", "pts", "reb", "ast", "fg3m")
         }
         out[(str(d["espn_game_id"]), str(d["espn_player_id"]))] = (d["out_names"], shifts)
     return out
@@ -227,9 +230,16 @@ def player_row(
     if lines:
         out["m"] = lines
     redo = shifts.get((str(r.espn_game_id), str(r.espn_player_id)))
+    effect = redo[1] if redo else None
+    plain = out["s"]
+    # every range gets the two-part correction (absent.adjust_shift): a small amount off
+    # everyone, plus a share of the absence effect for teammates of a listed-out player
+    out["s"] = {
+        k: moved(v, [absent.adjust_shift(SCENARIO_SERIES[k], effect)] * len(v))
+        for k, v in plain.items()
+    }
     if redo:
-        out["u"] = out["s"]  # the usual-role numbers, kept for the detail
-        out["s"] = {k: moved(v, redo[1][k]) for k, v in out["u"].items()}
+        out["u"] = plain  # the forecast before the correction, kept for the detail
         out["wo"] = [n.split()[-1] if len(n.split()) > 1 else n for n in redo[0].split("; ")]
     e = hurt.get(str(r.espn_player_id))
     if e is not None:

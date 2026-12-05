@@ -83,7 +83,8 @@ def test_starter_out_rule():
     out = ws.starters_out(h, ["A"])["A"]
     found = {o["pid"]: o for o in out}
     assert "S" in found and found["S"]["streak"] == 2 and found["S"]["starts"] == 10
-    assert "L" not in found  # out 5 games: beyond MAX_ABSENCE, already in the history
+    assert "L" in found and found["L"]["streak"] == 5  # no three-game cap any more
+    assert ws.return_rate(1) == 52 and ws.return_rate(5) == 19 and ws.return_rate(40) == 4
     assert "T" not in found  # his latest game was for another team
     assert "B" not in found and "fill" not in found  # bench, and present in the last game
     assert "R" not in found
@@ -103,7 +104,11 @@ def test_flag_goes_on_teammates_not_on_the_starter_himself():
     h = ws.history_table(make_hist(), AS_OF)
     f = ws.compute_flags(h, upcoming_rows(), AS_OF)
     by = dict(zip(upcoming_rows().espn_player_id, f.starter_out, strict=True))
-    assert by["fill"] and by["B"] and by["R"] and not by["S"]
+    assert by["fill"] and by["B"] and by["R"]
+    text = dict(zip(upcoming_rows().espn_player_id, f.starter_out_text, strict=True))
+    # S's own row names the other absent starter (L, out 5 games), never S himself
+    assert by["S"] and "Long Out" in text["S"] and "Sam Starter" not in text["S"]
+    assert "Sam Starter" in text["fill"] and "Long Out" in text["fill"]
     assert "Sam Starter" in f.starter_out_text[0] and "2 team games" in f.starter_out_text[0]
 
 
@@ -368,7 +373,7 @@ def test_main_writes_three_files_with_aligned_rows(tmp_path, monkeypatch, capsys
         assert r.baseline_pts == code[r.espn_player_id] - 1.0
     by = sheet.set_index("espn_player_id")
     assert by.loc["S", "own_out"] and not by.loc["fill", "own_out"]
-    assert by.loc["fill", "starter_out"] and not by.loc["S", "starter_out"]
+    assert by.loc["fill", "starter_out"] and "Sam Starter" not in by.loc["S", "starter_out_text"]
     assert by.loc["R", "if_starts_minutes_q50"] == 1.0 and np.isnan(
         by.loc["fill", "if_starts_minutes_q50"]
     )

@@ -57,3 +57,12 @@ def test_out_for_games_rules():
 def test_test_season_stop_without_the_flag(capsys):
     assert absent.main(["--as-of", "2026-12-04", "--tidy-dir", "nowhere"]) == 2
     assert "STOP" in capsys.readouterr().out
+
+
+def test_adjust_shift_lowers_full_strength_and_adds_a_share_of_the_effect():
+    full, share = absent.ADJUST["pts"]
+    assert absent.adjust_shift("pts") == full < 0
+    assert absent.adjust_shift("pts", {"pts": 2.0}) == pytest.approx(full + 2.0 * share)
+    assert absent.adjust_shift("reb", {"pts": 2.0}) == absent.ADJUST["reb"][0]
+    parts = sum(absent.adjust_shift(s, {"pts": 1.0, "ast": 0.5}) for s in ("pts", "reb", "ast"))
+    assert absent.adjust_shift("pts+reb+ast", {"pts": 1.0, "ast": 0.5}) == pytest.approx(parts)

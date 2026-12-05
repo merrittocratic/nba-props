@@ -2231,6 +2231,40 @@ Shared setup for F1 to F6:
 
 ---
 
+### F8. Injury list, redone teammates and the bump share (2026-12-05)
+
+- **What.** `nbaprops.injuries` stores ESPN's injury list; `nbaprops.absent` marks the listed-out
+  players as not playing and reruns their teammates through the teammate-out scenario; the
+  reader page mockup adds `EFFECT_SHARE` x (scenario with the player out minus scenario with
+  nobody out) to a teammate's published range. `eda/absence_share.py` tunes that share.
+- **Expected (before the tuning run).** The share measured net of the full-strength offset
+  would be 1.0 to 1.3, not 0.6; mean miss would hardly move with any share.
+- **Observed.** 57,959 teammate rows in 2020-21 to 2023-24, each season predicted by a model
+  fitted on earlier seasons. On full-strength team-games the plain forecast runs high: actual
+  minus forecast is -0.51 to -0.78 points and -0.94 to -1.13 minutes by season. Net of that,
+  the share for points is 1.24 (ratio of means) or 1.18 (least squares), steady by season
+  (1.07 to 1.28), larger when the top scorer is out (1.34) and in his first game out (1.47).
+  Against the forecast as published, with nobody lowered, it is 0.54 (ratio) or 0.73 (least
+  squares); minutes 0.58 or 0.67. On 2024-25 a share of 0.6 takes the points bias on these
+  rows from +0.54 to -0.02 and minutes from +0.76 to -0.23. Mean miss changes by under 1.5%.
+  The weekly sheet's absence flag was also widened from 3 to 20 missed team games: regular
+  starters who have missed 1, 2 to 3, 4 to 5, 6 to 8, 9 to 12 and 13 to 20 team games played
+  the next one 52%, 27%, 19%, 11%, 6% and 4% of the time (9,551 cases, 2021-22 to 2024-25).
+- **Decision.** Keep 0.6 for the page as built. Revisit if full-strength teams are lowered
+  as well (then about 1.1 to 1.2), or if the share is made to depend on the kind of absence.
+- **Two-part correction (same day, `eda/absence_adjust.py`, replaces the 0.6).** Fitted on
+  every player-game of 2020-21 to 2023-24: actual minus forecast = c + k x effect, where the
+  effect is 0 on a team with nobody out. Counting every absence, known ahead or not: points
+  c -0.75, k 0.85; minutes -1.04, 0.67; on 2024-25 the error is 1.3% lower for points and 3.8%
+  for minutes. But a forecast made ahead cannot know same-day scratches, so the version used
+  counts only players who missed the previous game too: points c -0.354, k 0.654; minutes
+  -0.450, 0.504; rebounds -0.063, 0.495; assists -0.062, 0.627; threes -0.038, 0.521
+  (`nbaprops.absent.ADJUST`). On 2024-25 it takes the points bias on full-strength teams from
+  -0.28 to +0.07 and with someone out from +0.24 to +0.02, and lowers the error by 0.3%
+  (points) and 0.8% (minutes). Expected a proportional form to do as well as a flat one; the
+  flat one is better. The shifts are mostly under half a point, so whole-number ranges on the
+  reader page rarely move. Refit on the injury list itself once it has a season of history.
+
 ## Part G: in-game model (2026-12-03)
 
 The in-game track predicts the rest of a game from what has happened so far, at game

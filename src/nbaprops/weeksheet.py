@@ -32,13 +32,14 @@ schedule as upcoming.py has it.
   (a) STARTER OUT (a guess about the coming game). Teammate X is "a regular starter who is out"
       if he started at least STARTER_STARTS (7) of his team's STARTER_WINDOW (10) games before an
       absence, AND he missed the team's most recent game and every game since the absence began,
-      for 1 to MAX_ABSENCE (3) team games (a longer absence is already in every player's
-      history, the plain forecast has it), AND his most recent game was for this team (a traded
-      player is not "out"). The absence "began" at the first of the consecutive most recent team
+      for 1 to MAX_ABSENCE (20) team games (20 is as far back as upcoming.py gives a player a
+      row; the cap was 3 until 2026-12-05, which hid a starter out four games), AND his most
+      recent game was for this team (a traded player is not "out"). The absence "began" at
+      the first of the consecutive most recent team
       games he has no row in. The flag goes on his teammates' rows (not on his own); the ahead
       model cannot know tonight's inactive list, so this is a guess that the absence goes on,
       from history alone. Nothing is said about whether he returns. The starter's OWN row
-      carries own_out (True), missed_last (1 to 3 team games in a row) and missed_last_text:
+      carries own_out (True), missed_last (1 to 20 team games in a row) and missed_last_text:
       his forecast is built from his usual games and reads as "if he plays". Edge cases, none a
       leak: (1) a starter traded away who has not yet played for his new team still counts as
       out for his old team (his latest game is for it); (2) the 10-game window is the team's
@@ -147,7 +148,21 @@ import pandas as pd
 from nbaprops import forecast, likelihoods, reasons, scenarios, simulate, statmodel, upcoming
 from nbaprops.statmodel import STATS, TARGETS, VALIDATION
 
-STARTER_STARTS, STARTER_WINDOW, MAX_ABSENCE = 7, 10, 3
+STARTER_STARTS, STARTER_WINDOW, MAX_ABSENCE = 7, 10, 20
+# How often a regular starter played his team's next game after missing this many in a row
+# (regular seasons 2021-22 to 2024-25, 9,551 cases): the longer the absence, the less likely
+# the return, so a cap on the flag has no basis. Printed with the flag.
+RETURN_RATE = [(1, 1, 52), (2, 3, 27), (4, 5, 19), (6, 8, 11), (9, 12, 6), (13, 20, 4)]
+
+
+def return_rate(streak: int) -> int:
+    """Percent of such absences that ended at the next game (RETURN_RATE)."""
+    for low, high, pct in RETURN_RATE:
+        if low <= streak <= high:
+            return pct
+    return RETURN_RATE[-1][2]
+
+
 ROLE_RECENT, ROLE_BEFORE, ROLE_MIN_BEFORE = 5, 15, 8
 ROLE_SHARE_DIFF, ROLE_MINUTES_DIFF = 0.4, 8.0
 QUESTION_LOW, QUESTION_HIGH, QUESTION_MIN_GAMES = 0.2, 0.8, 5
@@ -320,8 +335,9 @@ def compute_flags(hist: pd.DataFrame, rows: pd.DataFrame, as_of: date) -> pd.Dat
             own[i], missed[i] = True, me[0]["streak"]
             own_text[i] = (
                 f"missed the last {me[0]['streak']} team game{'s' if me[0]['streak'] > 1 else ''}"
-                f" (started {me[0]['starts']} of {STARTER_WINDOW} before); this forecast assumes"
-                " nothing about his return, it is built from his usual games"
+                f" (started {me[0]['starts']} of {STARTER_WINDOW} before); starters out this long"
+                f" played the next game {return_rate(me[0]['streak'])}% of the time; this forecast"
+                " assumes nothing about his return, it is built from his usual games"
             )
         mates = [o for o in outs.get(team, []) if o["pid"] != pid]
         if mates:
@@ -674,7 +690,7 @@ def columns() -> list[Col]:
             "flags",
             "bool",
             "FLAG (a), a guess about the coming game: a teammate who started 7+ of the team's 10"
-            " games before an absence has missed the team's last 1 to 3 games. The ahead model"
+            " games before an absence has missed the team's last 1 to 20 games. The ahead model"
             " cannot know tonight's inactive list.",
         ),
         Col("starter_out_text", "Who is out", "flags", "str", "The teammates behind flag (a)."),
@@ -684,7 +700,7 @@ def columns() -> list[Col]:
             "flags",
             "bool",
             "FLAG (a), his own row: he is the regular starter the sheet guesses is out (started"
-            " 7+ of the team's 10 games before an absence, has missed the team's last 1 to 3"
+            " 7+ of the team's 10 games before an absence, has missed the team's last 1 to 20"
             " games, latest game for this team). His forecast is built from his usual games and"
             " assumes he plays; read it as 'if he plays'. His teammates carry flag (a) above.",
         ),
@@ -693,7 +709,7 @@ def columns() -> list[Col]:
             "Team games missed in a row",
             "flags",
             "int",
-            "For a player with 'Himself likely out': 1 to 3 team games missed in a row, up to the"
+            "For a player with 'Himself likely out': 1 to 20 team games missed in a row, up to the"
             " as-of day. Blank otherwise.",
         ),
         Col(
@@ -891,7 +907,7 @@ def render_html(sheet: pd.DataFrame, info: dict) -> str:
     notes = "".join(f"<li>{htmllib.escape(n)}</li>" for n in LEGEND_NOTES)
     flags = (
         "<li><b>Starter out (a)</b>: a teammate who started at least 7 of the team's 10 games"
-        " before an absence has missed the team's most recent 1 to 3 games and his latest game"
+        " before an absence has missed the team's most recent 1 to 20 games and his latest game"
         " was for this team. A guess about the coming game from history; the ahead model cannot"
         " see tonight's inactive list.</li>"
         "<li><b>Role change (b)</b>: his last 5 games played against the 15 before them (8+):"
