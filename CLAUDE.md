@@ -136,11 +136,28 @@ trees: minutes 1.2% ahead at 30 and 1.7% at 36, threes 0.5% to 2.6% ahead, point
 assists level. Attention was run (one seed) and gave no gain; the history-hidden model has three
 seeds and the GRU is 0.4% ahead of it on minutes (2.7% at 36).
 
-The Markov chain (started 2026-12-05): `nbaprops.chain` is step 1, a league-average game played
-one possession at a time from counted tables (no teams, players or substitutions yet). Against
-2024-25 its averages are within about 1%, its margins are 7% too wide and overtime is half
-the real rate (the score is in the state but not used), its totals 15% too narrow (no team
-pace or strength). Next: team strength and pace, the score in the chain, players, substitutions.
+The Markov chain (2026-12-05 and 2026-12-06, catalog Part I): a game played one possession at a
+time, from counted tables and the ahead model's walk-forward predictions. `nbaprops.chain` is the
+league-average game and the simulator; `chainteams` adds each team's ending mix and pace,
+`chainscore` the margin and time left (played on team inputs with the score effect taken out,
+"net inputs"), `chainplayers` who gets the stat from the five on the floor, `chainsubs` the
+substitution rule, and `chainwhole` (scored by `chainjoint`) plays them together pre-game and
+from minutes 12, 24 and 36. Tables and settings from seasons through 2023-24, scored on 2024-25,
+seed 42, 400 games per matchup, each step reviewed. It is not a single-stat model: the lead
+chain (roster from earlier games, nothing knows who appeared) is 1.8% to 4.7% behind the ahead
+model on single stats (points 4.633 against 4.471, median against median), 4.0% and 5.0% on the
+combined totals, and its ranges are too narrow. It earns its place on one joint outcome, a
+player's points with the game total: correlation +0.165 against a real +0.177, and the joint
+chance 0.8% to 1.0% better on log loss than multiplying the single chances. It adds nothing for
+two teammates, is behind `nbaprops.likelihoods` on double-doubles and triple-doubles, and
+in-game is behind the checkpoint trees on every target (minutes by 4% to 18%; at half-time it
+does not beat the pre-game rule on points). Game level, before players: total within about 2% of
+the closing total (14.34 against 14.14 mean miss), margin 5.6% behind the closing spread, margin
+sd 15.5 against a real 15.9, overtime 3.4% against 4.9%. Weak parts: the substitution rule
+(narrow minute ranges, lineups change 60% too often; the fitted hazard model was not built) and
+the credit's short tails (30-point games 2.6% against 3.8% with real lineups). Decision: keep it
+for a player with the game total; the ahead model, `likelihoods` and the in-game models stay for
+the rest. The full `--check` takes about 58 minutes and 8.9 GB.
 
 The absence correction (2026-12-05, catalog F8): `nbaprops.absent.adjust_shift` lowers every
 forecast a little (points 0.35, minutes 0.45) and adds a share of the teammate-out effect
@@ -150,8 +167,9 @@ covers 1 to 20 missed team games.
 
 Not done yet: a real forecast for the coming week (the table was refreshed through
 2026-12-03 on 2026-12-04; it needs `--allow-after-2025`), the rest of `docs/workplan_montecarlo.md`,
-comparing the in-game and possession models with in-play prices, the Markov chain (the next
-plan: next-possession probabilities and a substitution rule), live use, MCMC, simulation
+comparing the in-game and possession models with in-play prices, the Markov chain's open items
+(a fitted hazard model for substitutions, a player-level game factor for the tails, a learned
+next-possession model), live use, MCMC, simulation
 version C, and Part C tracking data. The possessions table and its sequence model are done
 (catalog Part H). Open items are listed in
 `docs/project_summary.md`, "What is not done".
@@ -211,7 +229,9 @@ uv run --group model --group torch python -m nbaprops.possseq --tidy-dir data/ti
 uv run --group model --group torch python -m nbaprops.possnet --tidy-dir data/tidy_long --only gru_s42   # possession network, one model at a time
 uv run --group model python -m nbaprops.posstrees --tidy-dir data/tidy_long   # step trees (one step at a time)
 uv run --group eda --group model --group torch python eda/possession_scores.py   # possession scores and chart, no fit
-uv run python -m nbaprops.chain --check               # Markov chain of possessions (team chain), against 2024-25
+uv run python -m nbaprops.chain --check               # Markov chain, every step against 2024-25 (about 58 minutes, 8.9 GB)
+uv run python -m nbaprops.chain --check --step1-only  # league-average chain only (seconds); also --step2-only to --step5-only
+uv run python -m nbaprops.chain --check --reuse-step5 # skip steps 4 and 5, rerun the whole chain with the saved step 5 settings (about 22 minutes)
 uv run --group model python eda/absence_adjust.py --known   # two-part absence correction (five fits, about 20 minutes)
 uv run python -m nbaprops.injuries [--dry-run]        # ESPN injury report, one fetch
 uv run python -m nbaprops.livegame [--dry-run] [--for 285]   # live game summaries from ESPN (lineups test)

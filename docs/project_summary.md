@@ -1,6 +1,6 @@
 # nba-props: where things stand
 
-Written 2026-11-29, stat model figures updated 2026-11-30 and 2026-12-02, possession work added 2026-12-04. A high-level map of the repo: how the scripts fit together, what the
+Written 2026-11-29, stat model figures updated 2026-11-30 and 2026-12-02, possession work added 2026-12-04, Markov chain added 2026-12-06. A high-level map of the repo: how the scripts fit together, what the
 EDA found, which models exist, and how they were trained and tested. Detail lives in
 `README.md` (how to run things) and `docs/eda_catalog.md` (every EDA entry).
 
@@ -252,6 +252,12 @@ regenerate) and prints the numbers quoted in the catalog.
 | `possseq` | Sequence input for the possession network: one sequence per player-game, one step per possession, 47 inputs a step, rest-of-game targets; 2019 to 2025 under `data/tidy_long/possseq/`, not in git (Part H3) |
 | `possnet` | Possession network: a GRU that reads a player's steps in order and gives a 19-quantile range for the rest of the game; three seeds, a history-hidden model and a reset diagnostic; writes `possession_predictions.parquet` for 2025 (Part H4) |
 | `posstrees` | Step trees: boosted trees on one step at a time, no sequence, the finer-steps reference; adds `steptrees` columns to the predictions file (Part H5) |
+| `chain` | Markov chain of possessions, step 1: a league-average game played one possession at a time from counted tables; `simulate` also takes per-game team offsets, a score table, a start state and a per-possession callback for the later steps; `--check` runs every step against 2024-25 (catalog Part I) |
+| `chainteams` | Chain step 2: each team's ending mix on offense and defense and its pace from earlier games (team rates, or the on-floor rates of its players weighted by walk-forward predicted minutes), home court; game total, margin, team points and win chance scored beside a regression and the closing lines (I1) |
+| `chainscore` | Chain step 3: a counted table of how endings and possession length change with the margin and the time left (11 time cells by 17 margin bands), and team inputs with the score effect taken out ("net inputs") (I2) |
+| `chainplayers` | Chain step 4: who gets the stat (shooter, assister, rebounders, turnover, fouled player) drawn from the five on the floor by each player's earlier shares; scored with the real lineups (I3) |
+| `chainsubs` | Chain step 5: the substitution rule (usual on-floor pattern by game minute scaled to predicted minutes, moves at dead balls and period breaks, blowout override), on the roster that appeared and on a roster from earlier games; scored on minutes (I4) |
+| `chainwhole`, `chainjoint` | Chain step 6: steps 2 to 5 in one simulated game, pre-game and from the real state at minutes 12, 24 and 36; `chainjoint` scores single stats, combined totals, two teammates, a player with the game total, double-doubles and the in-game finals (I5) |
 | `walkforward` | Predictions for each season from models fitted on earlier seasons only; tip-off or ahead (`--ahead`) |
 | `simulate` | Monte Carlo draws of each validation player-game (versions A and B), scored beside the current combined-total method |
 | `reasons` | One prediction split into contributions by feature group and feature (SHAP), in units of the stat; `--forecast-rows` does the same for the week-ahead forecast rows |
@@ -494,6 +500,100 @@ Written 2026-12-04 from the possession work (catalog Part H). The chain gets its
    totals. Its value would be joint outcomes (combined markets, players who move together), which
    none of these models give.
 
+## The Markov chain of possessions (status 2026-12-06)
+
+Built from `docs/workplan_markov.md`, steps 1 to 6 (catalog Part I, entries I1 to I5; step 1 is
+in the `nbaprops.chain` docstring). The chain plays a game one possession at a time: how the
+possession ends, the points, how long it took, who gets each stat, and who is on the floor for
+the next one. Everything is counted from earlier games or taken from the ahead model's
+walk-forward predictions; nothing is a fitted network. Tables and settings come from seasons
+through 2023-24, every score below is on 2024-25 (1,231 regular-season games, 26,331
+player-games), seed 42, 400 simulated games per matchup, after an independent review of each
+step. Nothing after 2024-25 was read. A rerun repeats every output file exactly.
+
+**What it is for.** Not a better single-stat forecast: the ahead model wins there, as the plan
+expected. The chain gives what only a played-out game gives. Of the joint outcomes tried, it
+earns its place on one, a player's points together with the game total.
+
+**The pieces and what each scored.**
+
+- **Teams (step 2, I1).** With each side's ending mix and pace the chain's game total is within
+  about 2% of the closing total and level with or 1% ahead of a regression on the same rates
+  (mean miss 14.39 for the players version, 14.55 regression, 14.14 closing total). The margin
+  is its weak side: 11.16 against 10.54 for the closing spread (5.8% behind), win log loss 0.619
+  against 0.582.
+- **The score (step 3, I2).** Step 1 found margins too wide and overtime at half the real rate.
+  A counted margin-by-time table fixes most of it: sd of the margin 18.2 to 15.5 (real 15.9),
+  margins of 20 or more 28.7% to 19.9% (21.0%), overtime 2.2% to 3.4% (4.9%), fourth-period
+  points exactly right (27.5). Team rates counted from real games already carry part of the
+  score effect, so the table is played on "net inputs" with that taken out; on plain inputs it
+  made the margin forecast worse. With net inputs the margin (11.13 / pinball 4.16) and win
+  chance (0.615; seed mean 0.612) are level with the regression. Still behind the closing lines:
+  5.6% on the margin, 5.7% on win log loss, 1.4% on the total. The total's spread stays narrow
+  (18.8 against 19.8): there is no shared game-level factor.
+- **Who gets the stat (step 4, I3).** With the real lineups laid on the simulated clock (minutes
+  within 0.41 of real), share-based credit is 1% to 2% behind the ahead model's per-36 rates
+  times real minutes on every stat, scored like for like (points 3.742 against 3.668 on the mean
+  point). Its tails are short: 30-point games 2.6% against 3.8%, 10-assist games 1.3% against
+  2.4%, double-doubles 7.2% against 8.5%. A player's share has no hot or cold night.
+- **Substitutions (step 5, I4).** The simple rule is the weak part. On the roster of players who
+  appeared its minutes (4.52 mean miss) beat the ahead model (4.70 median against median) only
+  as much as scaling the ahead model's minutes to 240 a team does (4.51), so the gain is knowing
+  who played. On the honest roster from earlier games it is 6.2% behind the ahead model (4.99)
+  and 10.2% behind on pinball. Ranges are too narrow (64% and 69% inside 10-90) and lineups
+  change too often (a new five in 13.7% of team possessions against a real 8.5%). The blowout
+  override does make the top five's minutes fall in simulated blowouts as real ones do (27.8
+  against 27.7). The fitted hazard model the plan offers for a poor simple rule was not built.
+- **The whole chain (step 6, I5).** Lead run: earlier-games roster, team inputs from the players
+  available in each simulated game, so nothing knows who appeared.
+
+  | Mean miss, median point, 2024-25 | pts | reb | ast | fg3m | pts+reb | pts+reb+ast | minutes |
+  |---|---|---|---|---|---|---|---|
+  | Whole chain, earlier-games roster (lead) | 4.633 | 1.902 | 1.324 | 0.840 | 5.613 | 6.158 | 4.992 |
+  | Whole chain, roster that appeared | 4.484 | 1.841 | 1.295 | 0.829 | 5.382 | 5.870 | 4.524 |
+  | Ahead model, simulation version A | 4.471 | 1.849 | 1.265 | 0.825 | 5.396 | 5.864 | 4.702 |
+
+  The lead chain is 1.8% to 4.7% behind on single stats and 4.0% and 5.0% on the combined
+  totals; pinball 2.3% to 6.6% behind; the combined-total ranges are much too narrow (71% to
+  73% inside 10-90 against 83%).
+
+**Joint outcomes.**
+
+- **A player's points with the game total: the chain earns its place.** Simulated correlation
+  +0.165 against a real +0.177. The chance that he clears his mark and the game clears its
+  median total is 0.8% better on log loss than multiplying the two single chances (1.0% on the
+  appeared roster; the same on a second seed), and the lift is the right size (joint minus
+  product 0.025 against a real covariance of 0.027).
+- **Two teammates: no gain.** On the lead roster the chain puts no correlation between two
+  teammates' points (0.000; the real one is small and negative, -0.015 to -0.03 depending on
+  whose forecasts it is measured around). Its joint range for a pair is level with the same
+  games with the correlation removed, and simulation version A drawn independently is 2.6%
+  ahead.
+- **Double-doubles and triple-doubles: behind `nbaprops.likelihoods`.** Mean chance 7.21% against
+  a real 8.53% (likelihoods 8.13%), log loss 4.4% behind; triple-doubles 0.22% against 0.57%,
+  10.6% behind. The short tails again.
+
+**From a point in the game** (real state at minutes 12, 24 and 36, 25,722 rows; these runs know
+who appeared). Points pinball 1.451 / 1.161 / 0.794 against 1.449 / 1.161 / 0.815 for the
+pre-game rule and 1.432 / 1.129 / 0.761 for the checkpoint trees: at half-time the chain does
+not beat the pre-game rule, which was finding 6's own test. Minutes 1.569 / 1.290 / 1.078
+against 1.515 / 1.162 / 0.916 for the trees (4% to 18% behind, up to 21% behind the averaged
+possession network), with 51% to 61% inside 10-90.
+
+**Where the chain loses, plainly:** every pre-game single stat and combined total, range width,
+teammate pairs, double-doubles and triple-doubles, every in-game target (by far on minutes),
+and the closing lines on game total, margin and win chance. **Decision (I5):** keep it as the
+joint-outcome tool for a player with the game total; the ahead model, `nbaprops.likelihoods` and
+the in-game models stay for everything else.
+
+**Limits and disclosures.** The tables are one seed (seed noise was measured in each review
+and is far smaller than the gaps quoted). Several design changes followed a look at 2024-25
+and are recorded in the catalog: the regression yardstick (I1), net inputs (I2, confirmed on
+2023-24), four parts of the substitution rule (I4) and the in-game minutes target (I5).
+Lineups are stints rebuilt after the game, so nothing is live. The full
+`python -m nbaprops.chain --check` takes about 58 minutes and 8.9 GB; `--reuse-step5` skips
+steps 4 and 5 (about 22 minutes).
+
 ## What is not done
 
 - Running the pinned model against every sportsbook's main line and alternate rungs.
@@ -522,15 +622,29 @@ Written 2026-12-04 from the possession work (catalog Part H). The chain gets its
   prices (`data/inplay`) is the next step and has not been started.
 - Still wanted by Steve, not started (carried over from the week-ahead plan, 2026-12-03):
   1. MCMC: a hierarchical model of per-36 rates, whose draws can feed the simulation.
-  2. A Markov chain of possessions from the play-by-play.
-  3. The rest of the Monte Carlo plan: version C, charts, two teammates together.
-  (The sequence model on in-game data, first on that list, is now built: catalog Part G.)
+  2. The rest of the Monte Carlo plan: version C, charts, two teammates together.
+  (The sequence model on in-game data is built: catalog Part G. The Markov chain of possessions
+  is built: catalog Part I and the section above.)
 - Possession work (catalog Part H; the possessions table, its sequence input, the network and
-  the step trees are built): the Markov chain itself (next-possession probabilities, who gets
-  the stat, a substitution rule, simulated games); comparing the in-game and possession models
+  the step trees are built; the Markov chain is built too, see the next item): comparing the in-game and possession models
   with in-play prices (`data/inplay`); live use (the stints are reconstructed after the game, and
   nothing captures who is on the floor in real time); MCMC; simulation version C; Part C tracking
   data. Open choices for Steve: attention model C (not run, 1 second over its rule), two more
   seeds of the history-hidden model, more trees for the minutes step trees (at the 1,500 cap),
   and a partial step at the checkpoint clock to remove the read handicap (needs a rebuild and a
   retrain).
+- Markov chain (catalog Part I), open items:
+  - A fitted hazard model for substitutions (time on and off the floor). The simple rule's
+    ranges are too narrow and its lineups change 60% more often than real ones; this comes
+    before any live or in-play use.
+  - A player-level game factor (a hot or cold night) for the credit's short tails, which hold
+    back the combined-total ranges and the double-double chances.
+  - The clock-runs-out ending by score (overtime is 3.4% against 4.9%), a shared game-level
+    scoring factor (the total's spread is 18.8 against 19.8), and the period 1 level.
+  - Predicted availability for the roster (the injury report could supply it); 423 rows of
+    players new to a team are off the earlier-games roster.
+  - An in-game run on the honest roster; seed averages in the tables; a learned next-possession
+    model, live use and in-play prices (the plan's "later" list).
+  - Housekeeping for Steve: `chainteams`, `chainplayers`, `chainsubs` and `chainwhole` are over
+    the plan's guide of about 600 lines (150 to 215 of them docstring each);
+    `docs/workplan_markov.md` is to be deleted once the work is committed.
