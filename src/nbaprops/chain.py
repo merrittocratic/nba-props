@@ -1,4 +1,21 @@
 """Entry point: python -m nbaprops.chain --tidy-dir data/tidy_long [--check] [--games 20000]
+[--sims 400] [--step1-only | --step2-only | --step3-only | --step4-only | --step5-only]
+[--reuse-step5]
+
+--check covers every step built so far: the step 1 table below, the step 2 team chains of
+nbaprops.chainteams and the step 3 score chains of nbaprops.chainscore (their scores on
+2024-25 and their columns in the same table, written to chain_check_score.csv with the step 3
+files; the step 2 files are not rewritten), then step 4, the players of nbaprops.chainplayers
+(the step 3 chain played again with the real lineups; its scores per player-game and a player
+table, chain_check_players.csv; the game columns are step 3's), then step 5, the substitution
+rule of nbaprops.chainsubs (the step 3 chain with its own lineups; minutes per player-game and a
+minutes and lineups table, chain_check_subs.csv), then step 6, the whole chain of
+nbaprops.chainwhole (steps 2 to 5 together, pre-game and from a point in the game; its scores and
+chain_check_whole.csv). --step5-only stops after step 5; --reuse-step5 skips steps 4 and 5 (their
+files stay as they are) and runs step 6 with the step 5 settings read from chain_subs_grid.csv
+(the same settings, without the 25-minute grid). --step4-only stops after step 4; --step3-only
+stops after step 3; --step2-only stops after step 2 and writes its files and chain_check_teams.csv;
+--step1-only writes chain_check.csv as before.
 
 A Markov chain of possessions: a game played one possession at a time. Step 1 of the chain
 work (2026-12-05): the TEAM chain. It knows nothing about players or about which teams are
@@ -86,6 +103,46 @@ PRIOR = 200.0  # pseudo-counts pulling a thin cell toward the table without the 
 MIN_LENGTHS = 50  # fewer real lengths than this in a cell: use the cell without the start
 MAX_STEPS = 600  # a guard; a real game is about 200 possessions
 
+# step 3 (nbaprops.chainscore): cells of time left and margin (from the side with the ball)
+TIME_CELLS = ["P1", "P2 >2:00", "P2 last 2:00", "P3", "P4 >6:00", "P4 6:00-3:00",
+              "P4 3:00-1:00", "P4 1:00-0:24", "P4 last 0:24", "OT >1:00",
+              "OT last 1:00"]  # fmt: skip
+MARGIN_EDGES = [-19.5, -12.5, -8.5, -5.5, -3.5, -2.5, -1.5, -0.5, 0.5, 1.5, 2.5, 3.5, 5.5, 8.5,
+                12.5, 19.5]  # fmt: skip
+MARGIN_LABELS = ["-20+", "-13..-19", "-9..-12", "-6..-8", "-4..-5", "-3", "-2", "-1", "0", "+1",
+                 "+2", "+3", "+4..5", "+6..8", "+9..12", "+13..19", "+20+"]  # fmt: skip
+N_MARGIN = len(MARGIN_LABELS)
+
+
+def time_cell(period, left) -> np.ndarray:
+    """Step 3 time cell (index into TIME_CELLS) for the period and seconds left in it."""
+    period, left = np.asarray(period), np.asarray(left, float)
+    p4 = np.select([left > 360, left > 180, left > 60, left > 24], [4, 5, 6, 7], 8)
+    return np.select(
+        [period == 1, period == 2, period == 3, period == 4],
+        [np.zeros_like(p4), np.where(left > 120, 1, 2), np.full_like(p4, 3), p4],
+        np.where(left > 60, 9, 10),
+    )
+
+
+def margin_band(margin) -> np.ndarray:
+    """Step 3 margin band (index into MARGIN_LABELS) for the margin of the side with the ball."""
+    return np.searchsorted(MARGIN_EDGES, np.asarray(margin, float))
+
+
+@dataclass
+class ScoreEffect:
+    """Step 3: log offsets for the endings (time cell, margin band, ending) and log length
+    multipliers per (time cell, margin band, ending), added on top of any team offsets."""
+
+    off: np.ndarray
+    pace: np.ndarray
+
+    @classmethod
+    def zero(cls) -> ScoreEffect:
+        shape = (len(TIME_CELLS), N_MARGIN, len(ENDINGS))
+        return cls(np.zeros(shape), np.zeros(shape))
+
 
 def period_length(period) -> np.ndarray:
     return np.where(np.asarray(period) <= REGULATION, PERIOD_SECONDS, OVERTIME_SECONDS)
@@ -121,6 +178,7 @@ def prepare(poss: pd.DataFrame) -> pd.DataFrame:
         }
     )
     left = period_length(out.period) - (p.start_seconds - period_start_seconds(p.period))
+    out["left"] = left.to_numpy(float)
     out["band"] = band_of(left.to_numpy())
     same = (out.espn_game_id == out.espn_game_id.shift(-1)) & (out.period == out.period.shift(-1))
     out["next_start"] = np.where(same, out.start.shift(-1).fillna(-1), -1).astype(int)
@@ -173,10 +231,48 @@ def draw(prob: np.ndarray, u: np.ndarray) -> np.ndarray:
     return np.minimum((u[:, None] > c).sum(axis=1), prob.shape[1] - 1)
 
 
-def simulate(tables: Tables, n: int, seed: int = 42) -> pd.DataFrame:
-    """Play n league-average games. One row per game: home_points, away_points, home_poss,
-    away_poss, periods, points by period (regulation) as hp1..hp4 and ap1..ap4, and how many
-    possessions ended each way (end_<ending>)."""
+def adjust_ending(prob: np.ndarray, offset: np.ndarray) -> np.ndarray:
+    """Ending probabilities (m, endings) moved by log-odds offsets (m, endings): each ending
+    other than end_period is multiplied by exp(offset) and the five are scaled back to their
+    table total, so the chance the period clock runs out is unchanged."""
+    w = prob * np.exp(offset)
+    w[:, END_PERIOD] = prob[:, END_PERIOD]
+    rest = np.arange(len(ENDINGS)) != END_PERIOD
+    scale = prob[:, rest].sum(axis=1) / np.maximum(w[:, rest].sum(axis=1), 1e-300)
+    w[:, rest] *= scale[:, None]
+    return w
+
+
+def simulate(
+    tables: Tables,
+    n: int,
+    seed: int = 42,
+    offset: np.ndarray | None = None,
+    pace: np.ndarray | None = None,
+    by_score: ScoreEffect | None = None,
+    on_possession=None,
+    state: dict | None = None,
+) -> pd.DataFrame:
+    """Play n games. One row per game: home_points, away_points, home_poss, away_poss,
+    periods, points by period (regulation) as hp1..hp4 and ap1..ap4, and how many
+    possessions ended each way (end_<ending>).
+
+    Without offset and pace every game is the league-average game (step 1). offset (n, 2,
+    endings) holds log-odds offsets for each game's endings when the home side ([:, 0]) or the
+    away side ([:, 1]) has the ball (see adjust_ending); pace (n, 2) multiplies the drawn
+    possession lengths the same way (step 2, nbaprops.chainteams). Neither uses random draws,
+    so a game with zero offsets and pace 1 plays exactly as in step 1. by_score (step 3,
+    nbaprops.chainscore) adds offsets and length multipliers that depend on the time cell and
+    the margin of the side with the ball at each possession; it uses no random draws either,
+    so a zero ScoreEffect plays exactly as without it. on_possession (step 4,
+    nbaprops.chainplayers) is called after every step with (games, period, seconds played in
+    the period at the start, side with the ball, ending, points, length) for the games that
+    played a possession; it draws from its own generator, so the games play exactly as
+    without it. state (step 6, nbaprops.chainwhole) starts every game from a point in it:
+    arrays (n,) "period", "clock" (seconds played in it), "home_ball", "start" (index into
+    STARTS), "tip" (home had the game's first possession) and (n, 2) "score"; it replaces the
+    tip-off values after the same tip draw, so a game without it plays exactly as before.
+    Points by period count only from the start."""
     rng = np.random.default_rng(seed)
     period = np.ones(n, int)
     clock = np.zeros(n)  # seconds played in the period
@@ -188,13 +284,29 @@ def simulate(tables: Tables, n: int, seed: int = 42) -> pd.DataFrame:
     by_period = np.zeros((n, 2, REGULATION), int)
     ends = np.zeros((n, len(ENDINGS)), int)
     live = np.ones(n, bool)
+    if state is not None:
+        period = np.asarray(state["period"], int).copy()
+        clock = np.asarray(state["clock"], float).copy()
+        tip = np.asarray(state["tip"], bool).copy()
+        home_ball = np.asarray(state["home_ball"], bool).copy()
+        start = np.asarray(state["start"], int).copy()
+        score = np.asarray(state["score"], int).copy()
     for _ in range(MAX_STEPS):
         idx = np.flatnonzero(live)
         if len(idx) == 0:
             break
         left = period_length(period[idx]) - clock[idx]
         band = band_of(left)
-        end = draw(tables.ending[start[idx], band], rng.random(len(idx)))
+        side = np.where(home_ball[idx], 0, 1)
+        prob = tables.ending[start[idx], band]
+        off = None if offset is None else offset[idx, side]
+        if by_score is not None:
+            tc = time_cell(period[idx], left)
+            mb = margin_band(score[idx, side] - score[idx, 1 - side])
+            off = by_score.off[tc, mb] if off is None else off + by_score.off[tc, mb]
+        if off is not None:
+            prob = adjust_ending(prob, off)
+        end = draw(prob, rng.random(len(idx)))
         length = np.empty(len(idx))
         cell = start[idx] * 1000 + end * 10 + band
         u = rng.random(len(idx))
@@ -211,9 +323,14 @@ def simulate(tables: Tables, n: int, seed: int = 42) -> pd.DataFrame:
                 length[m] = left[m]
                 continue
             length[m] = pool[np.minimum((u[m] * len(pool)).astype(int), len(pool) - 1)]
+        if pace is not None:
+            length = length * pace[idx, side]
+        if by_score is not None:
+            length = length * np.exp(by_score.pace[tc, mb, end])
         length = np.minimum(length, left)
         pts = draw(tables.points[end], rng.random(len(idx)))
-        side = np.where(home_ball[idx], 0, 1)
+        if on_possession is not None:
+            on_possession(idx, period[idx], clock[idx], side, end, pts, length)
         score[idx, side] += pts
         poss[idx, side] += 1
         ends[idx, end] += 1
@@ -299,6 +416,14 @@ def summary(g: pd.DataFrame) -> dict:
         ) / 2
     for e in ENDINGS:
         out[f"ending share: {e}"] = ends[f"end_{e}"] / ends.sum()
+    # step 3: does a period's margin fall with the margin before it (slope of one on the other)
+    before = np.zeros(len(g))
+    for q in range(REGULATION):
+        m = (g[f"hp{q + 1}"] - g[f"ap{q + 1}"]).to_numpy(float)
+        if q > 0:
+            b = before - before.mean()
+            out[f"margin slope, period {q + 1} on before"] = float((b * m).sum() / (b * b).sum())
+        before = before + m
     return out
 
 
@@ -330,10 +455,66 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--tidy-dir", type=Path, default=Path("data/tidy_long"))
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--games", type=int, default=20000)
+    ap.add_argument("--step1-only", action="store_true", help="league-average chain only")
+    ap.add_argument("--step2-only", action="store_true", help="steps 1 and 2, step 2 files")
+    ap.add_argument("--step3-only", action="store_true", help="steps 1 to 3, no players")
+    ap.add_argument("--step4-only", action="store_true", help="steps 1 to 4, no substitutions")
+    ap.add_argument("--step5-only", action="store_true", help="steps 1 to 5, no whole chain")
+    ap.add_argument(
+        "--reuse-step5",
+        action="store_true",
+        help="skip steps 4 and 5; step 6 reads the step 5 settings from its file",
+    )
+    ap.add_argument("--sims", type=int, default=400, help="steps 2, 3: games played per matchup")
     args = ap.parse_args(argv)
     t = check(args.tidy_dir, args.games)
+    if args.step1_only:
+        print(t.to_string(float_format="{:.3f}".format))
+        t.to_csv(args.tidy_dir / "chain_check.csv")
+        return 0
+    from nbaprops import chainteams  # step 2: team strength and pace for each matchup
+
+    res = chainteams.run(args.tidy_dir, args.sims, args.games)
+    chainteams.report(res, args.tidy_dir, write=args.step2_only)
+    cols = chainteams.check_columns(res).drop(columns="league chain")
+    if not args.step2_only:
+        from nbaprops import chainscore  # step 3: the score in the chain
+
+        res3 = chainscore.run(res, args.sims, args.games)
+        chainscore.report(res3, args.tidy_dir)
+        cols = cols.join(chainscore.check_columns(res3))
+    t = t.join(cols)
+    for c in cols:
+        t[f"{c} / real"] = t[c] / t["real 2024-25"]
+    print("\n--check: real 2024-25, league chain (step 1), team chains (step 2), score (step 3)")
     print(t.to_string(float_format="{:.3f}".format))
-    t.to_csv(args.tidy_dir / "chain_check.csv")
+    t.to_csv(
+        args.tidy_dir / ("chain_check_teams.csv" if args.step2_only else "chain_check_score.csv")
+    )
+    if args.step2_only or args.step3_only:
+        return 0
+    subs_settings, shares_set = None, None
+    if not args.reuse_step5:
+        from nbaprops import chainplayers  # step 4: who gets the stat, real lineups
+
+        res4 = chainplayers.run(res, res3, args.tidy_dir, args.sims)
+        chainplayers.report(res4, args.tidy_dir)
+        shares_set = (res4.n_last, res4.k, res4.k_assisted)
+        del res4
+        if args.step4_only:
+            return 0
+        from nbaprops import chainsubs  # step 5: substitutions, the chain's own lineups
+
+        res5 = chainsubs.run(res, res3, args.tidy_dir, args.sims)
+        chainsubs.report(res5, args.tidy_dir)
+        subs_settings = res5.settings
+        del res5
+        if args.step5_only:
+            return 0
+    from nbaprops import chainwhole  # step 6: the whole chain
+
+    res6 = chainwhole.run(res, res3, args.tidy_dir, args.sims, subs_settings, shares_set)
+    chainwhole.report(res6, args.tidy_dir, t["real 2024-25"])
     return 0
 
 

@@ -3192,3 +3192,650 @@ step trees, scoring and the path check) follow H2 in the same format.
   model; attention is recorded as tried, no gain. The sequence gain is real but small: minutes
   at 30 and 36 and threes throughout.
 
+
+## Part I: Markov chain of possessions (2026-12-05 and 2026-12-06)
+
+Part I follows `docs/workplan_markov.md`. Step 1 (`nbaprops.chain`, the league-average game
+played one possession at a time from counted tables) is described in that module's docstring;
+its figures are the starting point of I1. Train through 2023-24, validate on 2024-25; nothing
+after 2024-25 is read into a result. Season labels are ESPN's (2025 = 2024-25).
+
+### I1. Team strength and pace for a matchup (`nbaprops.chainteams`, plan step 2)
+
+- **Hypothesis:** giving the chain each team's ending mix on offense and defense and its pace,
+  from earlier games, shrunk toward the league, plus home court, makes its games spread like
+  real ones (the step 1 total was 15% too narrow) and gives a usable forecast of total, margin
+  and win chance. Three ways: (a) the team's own rates, (b) the on-floor rates of the players in
+  the game weighted by walk-forward predicted minutes, (c) (a) shifted by the players'
+  walk-forward per-36 scoring against the team's usual (absences).
+- **Built:** see the `nbaprops.chainteams` docstring: last N games plus season to date (recent
+  games twice), K pseudo-possessions toward the league of the 1,230 games before the date, N and
+  K chosen on 2020-21 to 2023-24; offense and defense added on the log-odds scale with home court
+  and the drift since the table seasons; pace multiplies possession length. Scored on the 1,231
+  regular-season games of 2024-25, every game simulated before it was played.
+- **Expected (written before the first run):** game total mean miss: league chain 15.9, (a)
+  15.4, regression on the same team rates 15.2, closing total 14.6. Margin: 12.7, 11.0, 10.8,
+  10.4. Team points: 10.2 and 9.5. Win chance: league chain 0.693 log loss and 0.250 Brier; (a)
+  0.630 and 0.220; regression 0.625 and 0.218; moneyline 0.605 and 0.210. Chain ranges too
+  narrow on the total and too wide on the margin, so its pinball 1% to 3% behind the regression.
+  (b) within 1% of (a), a little worse; (c) about 0.5% better than (a) on margin and team points.
+  `--check`: total sd from 16.8 to 18 to 19 (real 19.8), margin sd about 18 (real 15.9, further
+  off), overtime about 2.4% or lower (real 4.9%), averages within 1%. The chain lands between the
+  league chain and the regression, behind the lines everywhere.
+- **Observed (2026-12-05, after review; 400 games per matchup, `python -m nbaprops.chain
+  --check`, about 100 seconds; a rerun repeats exactly):** settings chosen on 2020-21 to
+  2023-24: last N 20, K 3000 (endings) and 1000 (pace); players K 1000 and 100. Per possession
+  the team rates are weak (ending log likelihood -1.48806 league, -1.48539 team, -1.48513
+  players; pace error 0.00473, 0.00361, 0.00349). Home court: made threes +1.2%, made twos
+  +0.6%, free throws +1.4%, misses -1.3% on the log scale, pace level. The regression yardstick
+  was rebuilt after the first run: as first built (raw points on both teams' offsets plus five
+  league-drift columns) it ran 4.5 points low on the 2024-25 total; the second design (points
+  against the league's recent points per team, no drift columns) was chosen inside training (fit
+  2020-21 to 2022-23, checked on 2023-24) and is the yardstick; both are reported. The closing
+  line is the median over books in each game's last snapshot before tip-off. Every 2024-25 game
+  has one, so all rows are the same 1,231 games.
+
+  | Mean miss / pinball | League chain | Chain, team | Chain, players | Chain, team + per-36 | Regression | Closing line |
+  |---|---|---|---|---|---|---|
+  | Game total | 15.89 / 5.92 | 14.57 / 5.41 | 14.39 / 5.33 | 14.56 / 5.39 | 14.55 / 5.39 | 14.14 / 5.22 |
+  | Margin | 12.66 / 4.69 | 11.15 / 4.23 | 11.16 / 4.22 | 11.19 / 4.26 | 11.13 / 4.17 | 10.54 / 3.97 |
+  | Team points | 10.21 / 3.78 | 9.23 / 3.42 | 9.13 / 3.39 | 9.24 / 3.43 | 9.19 / 3.41 | 8.86 / 3.29 |
+  | Win: log loss / Brier | 0.692 / 0.250 | 0.621 / 0.215 | 0.619 / 0.214 | 0.611 / 0.212 | 0.613 / 0.212 | 0.582 / 0.199 |
+
+  The first-design regression: total 15.09 / 5.58, margin 11.16 / 4.18, win 0.615 / 0.213.
+  Inside 10-90 (total, margin, team points): chain, team 76%, 88%, 83% (chain, players 76%, 89%,
+  83%); regression 81%, 79%, 80%; lines 79%, 81%, 80%. `--check` (real / league chain / team /
+  players / team + per-36): sd of the total 19.8 / 16.8 / 18.4 / 18.7 / 19.3; sd of the margin 15.9 / 17.0 / 18.1 / 18.2 / 19.2; margins of
+  20 or more 21.0% / 25.1% / 28.5% / 28.7% / 31.4%; margin of 5 or less 25.8% / 24.5% / 23.0% /
+  22.7% / 21.6%; overtime 4.9% / 2.4% / 2.2% / 2.2% / 2.0%; points per team within 0.3% of real;
+  fourth-period points 27.5 real against 28.4.
+- **Simulation noise:** the table is one seed (42). Over seeds 42 to 45 the scores move by
+  0.02 to 0.04 (sd) on the total's mean miss, 0.02 to 0.05 on the margin's and 0.002 on log
+  loss. Seed means: total 14.54 team, 14.40 players, 14.54 team + per-36; margin 11.15, 11.15,
+  11.21; log loss 0.622, 0.619, 0.610. Differences under about 0.5% between chain versions are
+  noise.
+- **Against expectation:** the total is better than expected: the players chain is 1.1% ahead
+  of the regression on mean miss and on pinball, and 1.8% and 2.2% behind the closing total; the
+  team chain is level with the regression (I expected the chain behind it). The margin is where
+  the chain loses: 5.8% to 6.2% behind the closing spread on mean miss, 6.2% to 7.2% on pinball,
+  1.3% to 2.3% behind the regression on pinball; its ranges are too wide (88% inside 10-90) and
+  its predicted margins too timid (sd across games 5.9 team and 6.2 players, against 7.2 for the
+  regression on the same rates and 7.9 for the spread; the team + per-36 version 8.6). Win
+  chance is 5.0% (team + per-36) to 6.7% (team) behind the moneyline on log loss, level with the
+  regression at best. The players version is the best chain on the total and team points (about
+  1% ahead of team, beyond the noise) and level with it on the margin, against my guess of a
+  little worse. The per-36 shift improves win chance by 1.5% on log loss (beyond the noise) but
+  not the mean total or margin, widens every spread and overstates the home side (margin bias
+  +1.2). The margin spread moved further from the real one and overtime fell, as expected.
+- **Who plays is taken as known (checked in review):** inputs (b) and (c) use the players who
+  appeared in the game. With the players of the team's previous game in their place, (b) scores
+  14.42 on the total, 11.15 on the margin and 0.622 on log loss, so (b) does not lean on it. (c)
+  does: with last game's players it is worse than no shift at all (margin 11.80, log loss
+  0.641), so its gain on win chance is the knowledge of who played this game. The number of
+  players who appear also rises with the final margin (correlation 0.54), which no forecast can
+  know.
+- **Review fixes (2026-12-05):** the closing-line yardstick first took the median over every
+  "close" snapshot a game was in. Those snapshots are slate-wide, so 825 of the 1,231 games had
+  in-play prices mixed in (12% of rows after tip-off). It now uses the last snapshot before
+  tip-off, as `nbaprops.wide` does: total 14.09 to 14.14, margin 10.51 to 10.54, log loss 0.580
+  to 0.582. The pace shrinkage weight (mean expected length) now comes from seasons before
+  2024-25 only; the chain numbers moved within the simulation noise.
+- **For step 3:** around its own point forecast the chain's margin misses have sd 14.2 to 14.3
+  (closing spread 13.6), but one simulated matchup spreads about 17. In the seasons to 2023-24
+  a period's margin falls with the margin before it in every period (slope -0.06 in the second,
+  -0.05 in the third, -0.10 in the fourth; the chain has 0.00), so the score effect is not only
+  in the last few minutes.
+- **Decision:** keep all three ways in `nbaprops.chainteams`; the players version is proposed as
+  the chain's team input for the later steps (Steve to confirm). The too-wide margins and the
+  missing overtime are the score effect, which is step 3 as planned. Absences: an ahead version
+  would need predicted availability.
+
+### I2. The score in the chain (`nbaprops.chainscore`, plan step 3)
+
+- **Hypothesis:** letting the ending mix and the possession length depend on the margin (seen
+  from the side with the ball) and the time left makes the chain play close endings and
+  blowouts as real teams do: the trailing side fouls and hurries threes late, the leading side
+  slows down, blowouts bring on the bench. That pulls simulated margins in (step 2: sd 18.2
+  against a real 15.9) and sends more games to overtime (2.2% against 4.9%).
+- **Built:** see the `nbaprops.chainscore` docstring: a counted table of 11 time cells (whole
+  game, finer late in period 4 and at the end of the half) by 17 margin bands; per cell, log of
+  observed over expected endings and lengths, where "expected" is the step 2 chain for the same
+  possessions with each team's whole-season rates (main) or its pre-game players inputs
+  (variant), shrunk with K and Kp pseudo-possessions chosen on 2023-24 from tables of 2020-21 to
+  2022-23, then refit on 2020-21 to 2023-24. Added to the step 2 offsets on the log-odds scale.
+  Scored on the 1,231 games of 2024-25 like I1, on top of the players and team chains.
+- **Expected (written before the first run):** late in period 4 the side trailing by 1 to 3
+  ends more possessions in threes and shorter ones; the side leading by 1 to 6 ends far more in
+  free throws (about +1 on the log scale in the last 0:24) and its other possessions run longer;
+  in blowouts the leader scores a little less and plays slower. Earlier periods: a few percent.
+  The pre-game control gives weaker effects for leaders. `--check`, players + score: margin sd
+  18.2 to about 16.5-17 (real 15.9); margins of 20 or more 28.7% to about 24-25% (21.0%); margin
+  of 5 or less 22.7% to about 24.5% (25.8%); overtime 2.2% to about 3.5-4.5% (4.9%); total sd
+  about unchanged at 18.5-19 (19.8); fourth-period points about unchanged, 28.0-28.6 (27.5);
+  period margin slopes from about +0.02 to -0.03 to -0.06 (real -0.05 to -0.10). League chain +
+  score: margin sd about 15.5, overtime about 4%. Scores: total and team points unchanged; margin
+  mean miss within 0.1 of 11.16, margin pinball 1% to 2% better (inside 10-90 from 88% to about
+  83%); predicted margins a little flatter (sd 6.2 to about 5.9); win log loss 0.619 to about
+  0.614; within one matchup the simulated margin spread from about 17 to about 15 (real misses
+  14.2). Still about 5% behind the closing spread and the moneyline.
+- **Added after the first run: net inputs.** On top of the step 2 inputs, the score table
+  flattened the point margins (sd across games 6.2 to 5.1) and worsened the margin mean miss.
+  The step 2 rates come from real games, where a good team spends time ahead and easing off,
+  so they already carry part of the score effect, and the chain applied it again. "Net
+  inputs" rebuilds the step 2 team and players inputs with the score taken out (each
+  possession's ending counted as 1 over the table's factor on it, clipped to 0.2-5; length
+  divided by the table's length factor), with the step 2 settings, no re-tuning. Both are
+  reported. The K grid was widened down to 1 after K landed on its smallest value in the
+  first run.
+- **Observed (2026-12-05; seed 42, 400 games per matchup, 936,309 possessions in the fit,
+  about 5 minutes for `python -m nbaprops.chain --check`; a rerun repeats exactly):** K 10
+  (endings), Kp 1 (lengths); the 2023-24 log likelihood is flat from K 1 to 30 and gains 0.0058
+  a possession over no table. The table, last 0:24 of period 4: the side ahead by 1 to 8 ends
+  +1.2 more in free throws (log scale) and -2.9 to -4.1 in made threes (it runs the clock);
+  ahead by 9 or more, more turnovers (+0.8 to +1.4); behind by 20 or more, made threes +0.5 and
+  free throws -1.0. The trailing side's made twos come quicker late (length -0.2 to -0.7), the
+  leader's slower from 3:00 to 0:24 (+0.2). Earlier in the game a few percent; leaders 13 or
+  more ahead -0.03 to -0.16 on made twos. The pre-game control gives almost the same table.
+
+  | Mean miss / pinball | Step 2 players | Players + score | Players + score, net inputs | Team + score, net inputs | Players + score, pre-game control | Regression | Closing line |
+  |---|---|---|---|---|---|---|---|
+  | Game total | 14.39 / 5.33 | 14.33 / 5.34 | 14.34 / 5.34 | 14.52 / 5.40 | 14.37 / 5.35 | 14.55 / 5.39 | 14.14 / 5.22 |
+  | Margin | 11.16 / 4.22 | 11.25 / 4.20 | 11.13 / 4.16 | 11.19 / 4.19 | 11.28 / 4.21 | 11.13 / 4.17 | 10.54 / 3.97 |
+  | Team points | 9.13 / 3.39 | 9.16 / 3.40 | 9.14 / 3.39 | 9.20 / 3.42 | 9.18 / 3.41 | 9.19 / 3.41 | 8.86 / 3.29 |
+  | Win: log loss / Brier | 0.619 / 0.215 | 0.619 / 0.214 | 0.615 / 0.213 | 0.620 / 0.215 | 0.623 / 0.216 | 0.613 / 0.212 | 0.582 / 0.199 |
+
+  Team + score (not net): 14.53 / 5.40, 11.27 / 4.22, 9.26 / 3.43, 0.623. League chain + score:
+  15.89 / 5.91, 12.66 / 4.71, 10.21 / 3.79, 0.693. Inside 10-90 (total, margin, team points),
+  net inputs: 77%, 82%, 80% (step 2 players 76%, 89%, 83%; lines 79%, 81%, 80%). Predicted
+  margin sd across games: step 2 players 6.20, players + score 5.06, net inputs 5.85,
+  regression 7.18, closing spread 7.87. Within one matchup the simulated margin sd is 14.3-14.4
+  for every score chain (step 2: 17.2) against real misses of 14.2-14.4; total 17.0 against
+  17.9. Total bias +0.76 (net inputs) against +0.27 in step 2.
+
+  `--check` (real / step 2 players / players + score / net inputs / league chain + score): sd
+  of the margin 15.9 / 18.2 / 15.2 / 15.5 / 14.2; margins of 20 or more 21.0% / 28.7% / 18.9% /
+  19.9% / 16.0%; margin of 5 or less 25.8% / 22.7% / 27.7% / 27.0% / 29.7%; overtime 4.9% / 2.2%
+  / 3.5% / 3.4% / 3.8%; sd of the total 19.8 / 18.7 / 18.9 / 18.8 / 16.9. Points per team by
+  period: real 28.5, 28.3, 28.9, 27.5; net inputs 29.1, 28.7, 28.6, 27.5. Points per team
+  113.7 against 114.3 (step 2 114.0); possessions 99.1 against 100.2. Period margin slopes
+  (periods 2, 3, 4): real -0.056, -0.013, -0.061; step 2 +0.025, +0.028, +0.026; net inputs
+  -0.024, -0.023, -0.082.
+- **Simulation noise:** seeds 42 to 45 (score chains): sd 0.01 to 0.03 on mean miss, 0.003 to
+  0.009 on pinball, 0.001 to 0.003 on log loss. Seed means, players + score with net inputs:
+  total 14.39 / 5.34, margin 11.11 / 4.16, team points 9.14, win log loss 0.612; players + score
+  14.38, 11.24 / 4.20, 9.19, 0.618; step 2 players (from its review) 14.40, 11.15, 0.619.
+- **Review (2026-12-05):** a rerun repeats byte for byte; no leak found (the table is counted on
+  2020-21 to 2023-24 only, and a 2024-25 game's net inputs are sums over earlier games). Net
+  inputs were added after the first look at 2024-25, so they were checked on a season that is
+  not 2024-25: table from 2020-21 to 2022-23, the 1,232 games of 2023-24 played before each was
+  played (seeds 42 and 43, means).
+
+  | 2023-24 check | Step 2 players | Players + score | Players + score, net inputs |
+  |---|---|---|---|
+  | Margin, mean miss / pinball | 11.17 / 4.22 | 11.27 / 4.22 | 11.13 / 4.17 |
+  | Total, mean miss / pinball | 15.01 / 5.58 | 15.06 / 5.59 | 15.00 / 5.57 |
+  | Win, log loss | 0.623 | 0.624 | 0.618 |
+  | Predicted margin sd across games | 5.57 | 4.55 | 5.23 |
+
+  The same order as on 2024-25, so the gain of net inputs is not a fit to the held season. Two
+  things the entry did not say: the spread of team points went from 13.1 (step 2 players) to
+  12.2 (net inputs) against a real 12.7, now a little narrow like the margin; and the total
+  bias rises with possessions per team (99.95 to 100.19, real 99.07).
+- **Against expectation:** the score pulls margins in further than expected (sd 15.2 to 15.5
+  against an expected 16.5 to 17; real 15.9). Margins of 20 or more (19% to 20%) are now below
+  the real 21.0%, and margins of 5 or less (27% to 28%) above the real 25.8%. Within one
+  matchup the simulated margin spread (14.3 to 14.4) now equals the real misses. Overtime rose
+  only to 3.4% to 3.5% (real 4.9%). The end-of-period ending stays at its table rate, so a
+  leader running out the clock shows only as fewer threes. Fourth-period points are exactly
+  right (27.5), but periods 1 and 2 are now 0.6 and 0.5 too high. The period 1 cells learned a
+  training-season period effect that 2024-25 lacks, and the total bias rose from +0.3 to +0.8.
+  On the step 2 inputs the score made the margin forecast worse (mean miss 11.16 to 11.24,
+  seed means) and flattened point margins (6.2 to 5.1), because those inputs already carry
+  part of the score effect. With net inputs it is the best chain on margin and win chance:
+  margin 11.11 / 4.16, level with the regression (11.13 / 4.17); log loss 0.612, level with
+  the regression (0.613), 1.1% ahead of step 2; total and team points unchanged. **Where it
+  loses:** to the closing lines everywhere. Net inputs, seed 42: margin 5.6% behind the
+  closing spread on mean miss and 4.7% on pinball; win log loss 5.7% behind the moneyline
+  (seed mean 5.2%); total 1.4% and 2.2% behind; team points 3.2% and 3.0%. The pre-game control
+  gives almost the same table, so leaked team strength was small. The total's spread is
+  untouched (18.8 against 19.8), as expected: no shared game factor.
+- **Decision:** carry players + score with net inputs forward as the chain for steps 4 to 6.
+  Left for later: the end-of-period ending by score (running out the clock), a shared
+  game-level scoring factor for the total, and the period 1 level. The counted table was not
+  too thin (the 2023-24 likelihood is flat from K 1 to 30), so the small multinomial model the
+  plan offered as a fallback was not built.
+
+### I3. Players: who gets the stat (`nbaprops.chainplayers`, plan step 4)
+
+- **Hypothesis:** given the five on the floor for each side and how the possession ended,
+  each player's earlier share of his team's events while on the floor (catalog H2: a shot share
+  carries over, slope 0.948) is enough to hand out the chain's points, rebounds, assists and
+  threes. With the real lineups (stints as played) laid on the simulated clock, this is scored
+  without a substitution rule.
+- **Built:** see the `nbaprops.chainplayers` docstring. The team chain is players + score with
+  net inputs (I2); its games play exactly as in step 3, and the player draws use their own
+  generator. Per possession: the shooter of a made two or three by made-two or made-three
+  shares (he gets the points, an and-one included); assisted or not by his earlier assisted
+  rate, the assister from the other four by assist shares; the fouled player of a free-throw
+  ending by free-throw shares; a turnover to a player with the league chance a turnover has
+  one; the number of player offensive rebounds drawn from the real counts for the ending
+  (training seasons), tilted by the two teams' earlier offensive-rebound rates, each to an
+  offense player by offensive-rebound shares; the number of player defensive rebounds from the
+  real counts for the ending and points, each to a defender by rebound shares. Team rebounds
+  and team turnovers go to nobody. Shares: last N games plus season to date, shrunk toward one
+  in five (one in four for assists) with K events; N and one K per kind chosen on 2020-21 to
+  2023-24 by the log likelihood of the real credited player among the five. A simulated
+  possession takes the real stint on the floor at the same period and seconds; a simulated
+  overtime the real game did not have takes the real last five minutes of period 4.
+- **Yardsticks, same rows:** the ahead model (walk-forward prediction; ranges from
+  `nbaprops.simulate`, statmodel and version A); the ahead model's per-36 rate times the real
+  minutes (ranges from a negative binomial fitted on the walk rows), the like-for-like
+  yardstick, since the chain with real lineups knows the minutes; and the same credit draws on
+  the real 2024-25 possessions (real endings, points, lineups and rebound counts), which shows
+  how much of the miss is who gets the stat and how much is the team chain.
+- **Expected (written before the first run):** yardsticks on the 26,331 walk-forward rows of
+  the 1,231 games (computed before writing this): ahead model mean miss pts 4.50, reb 1.88,
+  ast 1.31, fg3m 0.884; per-36 x real minutes 3.67, 1.59, 1.19, 0.806. Shares: N 20 to 40, K
+  10 to 50 events per kind, a large likelihood gain over equal shares for shots, assists and
+  defensive rebounds, smaller for free throws and turnovers. Chain with real lineups: pts 3.80,
+  reb 1.63, ast 1.22, fg3m 0.82, about 3% behind per-36 x real minutes and about 15% ahead of
+  the ahead model. Its ranges a little narrow (no hot or cold night for a player's share):
+  inside 10-90 about 72% to 76% on points, pinball 2% to 5% behind per-36 x real minutes.
+  Credit on real possessions: pts 3.0, reb 1.40, ast 1.05, fg3m 0.70. The chain's minutes miss
+  the real ones by about 1 minute (clock mapping, overtime mismatches). Means per player-game:
+  points within 1% of real, rebounds and assists within 3%. In games with a final margin of 20
+  or more the chain is further behind per-36 x real minutes than elsewhere.
+- **Observed (2026-12-05; seed 42, 400 games per matchup, `python -m nbaprops.chain --check`,
+  about 7.5 minutes and 6.8 GB at its peak; the step 3 games repeat exactly with the player
+  draws):** settings chosen on 2020-21 to 2023-24: N 40; K 10 events for made twos, made
+  threes, free throws drawn, assists and offensive rebounds, 30 for turnovers and defensive
+  rebounds; assisted rate K 10. Log likelihood per credited event against equal shares
+  (-1.609): made twos -1.514, made threes -1.446, free throws -1.469, turnovers -1.544,
+  offensive rebounds -1.396, defensive rebounds -1.544; assists -1.261 against -1.387 among
+  four. 26,330 of 26,331 rows have a stint; 6,245 are in games with a final margin of 20 or
+  more.
+
+  | Mean miss / pinball | pts | reb | ast | fg3m |
+  |---|---|---|---|---|
+  | Chain, real lineups | 3.688 / 1.365 | 1.577 / 0.583 | 1.164 / 0.431 | 0.764 / 0.282 |
+  | Credit on real possessions | 3.407 / 1.261 | 1.418 / 0.525 | 1.112 / 0.412 | 0.672 / 0.247 |
+  | Ahead per-36 x real minutes | 3.668 / 1.361 | 1.587 / 0.578 | 1.192 / 0.426 | 0.806 / 0.279 |
+  | Ahead model (statmodel range) | 4.497 / 1.649 | 1.877 / 0.684 | 1.312 / 0.469 | 0.884 / 0.305 |
+  | Ahead model, version A range | 4.497 / 1.656 | 1.877 / 0.683 | 1.312 / 0.468 | 0.884 / 0.305 |
+
+  Final margin 20 or more: chain points 3.529 / 1.303 against 3.499 / 1.305 for per-36 x real
+  minutes (under 20: 3.738 / 1.384 against 3.720 / 1.379); reb 1.479 against 1.493, ast 1.099
+  against 1.140, fg3m 0.725 against 0.774. Inside 10-90 (pts, reb, ast, fg3m): chain 85%, 87%,
+  90%, 93%; per-36 x real minutes 79%, 88%, 92%, 94%; ahead model 86%, 89%, 91%, 94%. Chain
+  minutes against real minutes: mean miss 0.41, bias -0.05 (ahead model 4.73).
+  `--check`, players (real / chain / credit on real possessions): points per player-game 10.64
+  / 10.69 / 10.63; rebounds 4.13 / 4.23 / 4.13; assists 2.48 / 2.49 / 2.49; threes 1.27 / 1.27
+  / 1.27; turnovers 1.26 / 1.31 / 1.28; sd of points 8.80 / 8.11 / 8.25, rebounds 3.47 / 3.36 /
+  3.31, assists 2.62 / 2.36 / 2.39; 30 or more points 3.8% / 2.6% / 2.8%; 10 or more assists
+  2.4% / 1.3% / 1.4%; double-doubles 8.5% / 7.2% / 7.0%. A second run repeats byte for byte.
+- **Against expectation (rewritten in review):** the chain is 1% to 2% behind per-36 x real
+  minutes on every stat once both are scored on the same kind of point, close to the 3%
+  expected. The table above compares the chain's simulated median with the yardstick's mean,
+  and a median beats a mean on absolute miss for skewed counts, so it flatters the chain (0.5%
+  behind on points, 0.6%, 2.3% and 5.2% ahead on rebounds, assists and threes). Like for like:
+
+  | Chain / per-36 x real minutes | pts | reb | ast | fg3m |
+  |---|---|---|---|---|
+  | Mean miss, mean point | 3.742 / 3.668 | 1.614 / 1.587 | 1.212 / 1.192 | 0.819 / 0.806 |
+  | Mean miss, median point | 3.688 / 3.655 | 1.577 / 1.559 | 1.164 / 1.149 | 0.764 / 0.759 |
+  | Root mean square miss | 5.002 / 4.935 | 2.145 / 2.124 | 1.667 / 1.647 | 1.162 / 1.148 |
+  | Pinball | 1.365 / 1.361 | 0.583 / 0.578 | 0.431 / 0.426 | 0.282 / 0.279 |
+
+  That is 1.6% to 2.0% behind on the mean point, 0.7% to 1.3% on the median point, 1.0% to
+  1.4% on root mean square miss and 0.3% to 1.2% on pinball. Against the ahead model, median
+  against median, the chain is 17.3%, 14.8%, 8.1% and 7.2% ahead (mean against mean 16.8%,
+  14.0%, 7.6%, 7.4%; expected about 15%), all from knowing the minutes. Its middle ranges are
+  not narrow (85% inside 10-90 on points; expected 72% to 76%), but its tails are short:
+  30-point games 2.6% against 3.8%, 10-assist games 1.3% against 2.4%. A player's share has no
+  hot or cold night. Credit on real possessions is worse than expected (points 3.41, expected
+  3.0), so even with the real team endings, who gets them is most of the chain's miss (3.41 of
+  3.69 on points). Minutes are closer than expected (0.41 against about 1). Blowouts are not
+  worse, against expectation: on the mean point the chain is 2.1% behind per-36 x real minutes
+  on points in games with a final margin of 20 or more and 2.0% elsewhere (median point 0.6%
+  and 1.0%). Rebounds run 2.5% high (the chain plays 1% more possessions, I2). **Where it
+  loses:** to per-36 x real minutes on every stat and every measure scored like for like, by
+  0.3% to 2.0%, and in the tails of every stat.
+- **Review (2026-12-05):** a rerun of the builder's code repeated its files byte for byte. One
+  scoring problem, fixed: mean miss set the chain's median beside the yardsticks' mean
+  predictions. Every method is now also scored on its mean, on its median (the 50% quantile of
+  its range) and on root mean square miss (three new columns in `chain_player_scores.csv`,
+  printed by `--check`); no other number changed and two runs after the fix gave identical
+  files. The box score read is now cut to the held games. No leak found: with every count of a
+  held game and all later games wiped, that game's shares and offensive-rebound factors do not
+  move (three games checked). Seed noise is small: over seeds 42 to 44 the chain's mean miss
+  moves by 0.002 or less and its pinball by 0.001 or less, so the gaps above are not noise. The
+  negative binomial ranges of per-36 x real minutes are narrow on points (79% inside 10-90),
+  so a better-fitted range would beat the chain's pinball by a little more than shown.
+- **Decision:** keep the share credit as built for steps 5 and 6. With real minutes the chain
+  is 1% to 2% behind the boosted per-36 rates, so in step 6 its single-stat result will hang on
+  the minutes the substitution rule gives (the ahead model misses minutes by 4.73). Left for
+  later: a player-level game factor (a hot or cold night) for the short tails, which matters for
+  the joint outcomes and double-doubles of step 6.
+
+### I4. Substitutions: who is on the floor (`nbaprops.chainsubs`, plan step 5)
+
+- **Hypothesis:** a simple rule can put five players a side on the floor through a simulated
+  game well enough that the chain's minutes per player-game are as good as the ahead model's
+  predicted minutes, with honest ranges: each player's usual on-floor pattern by game minute
+  from his earlier games, scaled to his walk-forward predicted minutes, normalised so the team
+  has five on the floor, moves only at the counted dead-ball rate, and a blowout override late
+  in period 4. Plan finding 2: the hard part of a chain is minutes late in a game.
+- **Built:** see the `nbaprops.chainsubs` docstring. Two rosters: the players who appeared in
+  the game (the walk-forward rows, as steps 2 to 4 used; it knows who played) and the players
+  from the team's earlier games (the honest pre-game roster; it does not know about late
+  scratches or returns). Settings chosen on training seasons only.
+- **Yardsticks, same rows (the walk-forward rows of the 1,231 games of 2024-25):** the ahead
+  model's predicted minutes (ranges from `nbaprops.simulate` version A; the statmodel rows have
+  no minutes range and B's equal A's) and the same predictions scaled so each team's appearing
+  players sum to 240 minutes (ranges scaled alike; this knows who appeared, like the chain on
+  that roster).
+- **Expected (written before the first run):** yardsticks computed before writing this, on the
+  26,331 rows: ahead model mean miss 4.73 minutes on its mean point, 4.70 on version A's median,
+  pinball 1.766, 83.8% inside 10-90; scaled to 240 minutes, mean miss 4.51 (it gains 4.8% from
+  knowing who appeared). Profile settings N 20 to 40 games, K 3 to 10 pseudo-games. Tracking
+  strength about 1 per minute behind, game factor sd 0.15 to 0.3. Chain on the appeared roster:
+  mean miss 4.45 to 4.55 on the median point (level with or a little ahead of the 240 scaling,
+  about 4% ahead of the ahead model), pinball about 1.70, inside 10-90 78% to 84%. Chain on the
+  earlier-games roster: 3% to 7% behind the ahead model (mean miss 4.9 to 5.1, bias about -0.5
+  to -1 minute: players who will not play take minutes from those who do). In games with a
+  final margin of 20 or more the chain does a little better against the ahead model than
+  elsewhere (the override plays starters less in simulated blowouts), but only a little, since
+  which game becomes a blowout is not known before it. `--check`: a team's five changes in
+  9% to 10% of possessions (real 9.6%), runs of one five about 10 possessions, the first
+  possession of a period has a new five in 60% to 80% (real 75.9%); sd of minutes per
+  player-game about 10.5 to 11 (real 11.0); 36 or more minutes about 12% (real 12.3%); the
+  five players with the most predicted minutes play fewer minutes in simulated blowouts, as
+  real ones do. The team games are step 3's exactly (the rule draws from its own generator).
+- **Design changes after a look at 2024-25 (disclosed):** the first version had four parts:
+  swaps forced at the counted rate, a fresh five at every period break, Gumbel scale 1, and an
+  earlier-games roster of the last five games with everyone available. It was run on 2024-25
+  with 40 games per matchup and one setting. On the appeared roster: mean miss 4.66, pinball
+  1.786, 65% inside 10-90. On the earlier-games roster: 5.37 and 2.120. Players predicted 28
+  minutes or more ran 1.3 minutes low. That roster had 14.4 players a side against 10.7 who
+  appear, and missed 1,049 rows of players back from an absence. Development looks on the same
+  data (the rule's seconds against its own targets) led to: swaps only where the bench key is
+  ahead by more than delta, alpha and tau, period-break swaps, the season-to-date roster and
+  the counted appearance chances. The final settings were chosen on 2023-24 only.
+- **Observed (2026-12-05; seed 42, 400 games per matchup, `python -m nbaprops.chain --check`,
+  41 minutes and 7.1 GB at its peak, about 25 minutes of it the 54-setting grid; the team games
+  repeat step 3 exactly; the step 1 to 4 files are unchanged):**
+  - Pattern N 5, K 10 (squared error 0.1419 against 0.1872 for a flat pattern; N 5 is the
+    shortest window offered).
+  - Rule, chosen on 2023-24: alpha 3, delta 2, tau 0.5, sigma 0.2. Delta, tau and sigma sit at
+    the low edge of their grids, but the surface is flat: pinball 1.987 to 2.120 over the 54
+    settings.
+  - 18.3 players a side on the earlier-games roster; 423 rows are off it (real mean 13.5
+    minutes).
+
+  | Minutes, all 26,331 rows | Mean miss (median point) | Mean miss (mean point) | RMS | Pinball | Inside 10-90 | Bias |
+  |---|---|---|---|---|---|---|
+  | Chain, appeared roster | 4.524 | 4.526 | 5.880 | 1.748 | 64% | -0.19 |
+  | Chain, earlier-games roster | 4.994 | 5.040 | 6.684 | 1.946 | 69% | -0.09 |
+  | Chain, appeared, no override | 4.490 | 4.476 | 5.889 | 1.747 | 65% | -0.15 |
+  | Ahead model (version A median) | 4.702 | 4.733 | 6.216 | 1.766 | 84% | +0.04 |
+  | Ahead model scaled to 240 | 4.505 | 4.507 | 5.884 | 1.683 | 82% | -0.13 |
+
+  | Mean miss (median point) / pinball | Final margin 20+ (6,246 rows) | Under 20 | Predicted 28+ | Under 28 |
+  |---|---|---|---|---|
+  | Chain, appeared roster | 4.216 / 1.638 | 4.620 / 1.782 | 4.030 / 1.506 | 4.781 / 1.874 |
+  | Chain, appeared, no override | 4.391 / 1.716 | 4.521 / 1.757 | 3.918 / 1.486 | 4.788 / 1.883 |
+  | Chain, earlier-games roster | 4.902 / 1.912 | 5.022 / 1.956 | 4.218 / 1.603 | 5.397 / 2.124 |
+  | Ahead model | 4.826 / 1.787 | 4.664 / 1.759 | 3.959 / 1.501 | 5.089 / 1.903 |
+  | Ahead model scaled to 240 | 4.392 / 1.627 | 4.540 / 1.700 | 3.956 / 1.494 | 4.791 / 1.781 |
+
+  `--check`, real / appeared / earlier games / appeared without the override:
+
+  | Measure | Real | Appeared | Earlier games | No override |
+  |---|---|---|---|---|
+  | Minutes per player-game | 22.57 | 22.52 | 22.80 | 22.52 |
+  | sd of minutes | 10.85 | 9.85 | 10.49 | 10.45 |
+  | 36 or more minutes | 11.7% | 8.5% | 10.8% | 10.9% |
+  | 40 or more minutes | 2.7% | 2.5% | 4.0% | 3.7% |
+  | Under 10 minutes | 15.3% | 12.7% | 13.2% | 14.1% |
+  | Top five, games decided by 20 or more | 27.7 | 27.8 | 28.0 | 30.7 |
+  | Top five, other games | 31.4 | 30.7 | 30.8 | 30.9 |
+  | New five, share of team possessions | 8.5% | 13.7% | 13.4% | 13.6% |
+  | Run of one five (possessions) | 9.9 | 6.9 | 7.1 | 7.0 |
+  | New five at a period start | 80% | 65% | 65% | 64% |
+- **Against expectation:**
+  - **Point forecast as expected, but no better than the 240 scaling.** On the appeared roster
+    the point is 4.52: 3.8% ahead of the ahead model median against median, 4.4% mean against
+    mean, 5.4% on root mean square. It is 0.4% behind the 240 scaling on mean miss and level
+    on root mean square, so the gain is knowing who appeared, not the rule.
+  - **Ranges much too narrow.** 64% inside 10-90 (expected 78% to 84%), 56% for players
+    predicted under 28 minutes. Pinball 1.748 is only 1.0% ahead of the ahead model and 3.9%
+    behind the 240 scaling. The grid chose the smallest game factor, so the missing spread is
+    not the kind a factor on the target gives.
+  - **The honest earlier-games roster is clearly behind.** 6.2% behind the ahead model on mean
+    miss (median against median; 6.5% mean against mean; expected 3% to 7%), 7.5% on root mean
+    square, 10.2% on pinball. Bias is near zero (-0.09; expected -0.5 to -1), so the appearance
+    chances work on average. It is 1.6% behind in games decided by 20 or more and 7.7% behind
+    in the rest.
+  - **The override is right about blowouts but costs overall.** The top five play 27.8 minutes
+    in simulated blowouts (real 27.7; 30.7 without it), and it wins in games decided by 20 or
+    more. It costs more in the other games and plays the top players 0.76 minutes low. Without
+    it the chain is 0.8% better on mean miss and level on pinball.
+  - **The blowout edge is real but not the rule's.** In blowouts the chain is 12.6% ahead of
+    the ahead model against 0.9% elsewhere, more than expected. The 240 scaling is also 9.0%
+    ahead there, because the ahead model runs 1.1 minutes high in blowouts.
+  - **Lineups churn too much.** 13.7% of team possessions start with a new five (real 8.5%);
+    runs last 6.9 possessions (real 9.9); 65% of period starts have a new five (real 80%).
+    Tracking the targets needs alpha 3; at alpha 1 the top players run short.
+  - **Minutes spread too narrow:** sd 9.85 against 10.85; 36 or more minutes 8.5% against
+    11.7%.
+  - **Where it loses:** to the 240 scaling on every measure but root mean square; to the ahead
+    model on the honest roster on every measure; on range width; on churn.
+- **Review (2026-12-05):** three fixes, then the whole `--check` rerun twice with identical
+  files and logs.
+  - **Override rank.** The override ranked a player by his roster slot, but its table is
+    counted by rank among the players who appeared. On the earlier-games roster (18 a side,
+    about 11 available) that gave the wrong row. It now ranks among the players available in
+    the simulated game. The appeared roster is unchanged to the last digit and the chosen
+    settings did not change. The earlier-games roster moved from mean miss 4.992, root mean
+    square 6.737 and pinball 1.957 to 4.994, 6.684 and 1.946; in games decided by 20 or more
+    from 5.088 to 4.902; its top five in simulated blowouts from 29.4 minutes to 28.0 (real
+    27.7).
+  - **`--check` weights.** The earlier-games column weighted a row by how often its player was
+    available, so likely players counted more (minutes 23.94, 36 or more 13.6%). Every row now
+    weighs the same (22.80 and 10.8%).
+  - **Period breaks.** New fives at period starts were counted over every period end, the last
+    of the game included. They are now counted where the game goes on (66% became 65%; runs
+    6.8 became 6.9).
+  - **No leak found.** A game's rosters, patterns and appearance chances are the same with
+    every later stint and walk-forward row removed (first, middle and last date of 2024-25).
+    Nothing after 2024-25 is read and no betting line is used. The scores were recomputed
+    from the row file and the yardsticks from their source files; all match.
+  - **Seed noise (seed 43, same settings):** mean miss moves by 0.005 or less and pinball by
+    0.001, so the gaps in the tables are not noise.
+  - **Still open:** the earlier-games run's team strength is still built from the players who
+    appeared (step 2); the game factor (sigma) makes the point worse as it widens the ranges,
+    which is why the grid picks the smallest; the fitted hazard model was not built.
+- **Decision:** carry the rule into step 6 as built, with the override. It costs 0.8% on
+  minutes, but it is what makes star minutes fall in blowouts, and step 6's joint outcomes
+  (a player's points with the game total) depend on that. Score step 6 on both rosters: the
+  earlier-games roster is the pre-game one, and the appeared roster knows who played. The
+  fitted hazard model the plan offers for a poor simple rule was not built. On its point
+  measures the simple rule is level with the yardstick that knows the same roster; its faults
+  are the narrow ranges and the churn. Those are what a fitted hazard model (with time on and
+  off the floor) would be for, if step 6 shows lineups matter.
+
+### I5. The whole chain, scored where it should earn its place (`nbaprops.chainwhole`, plan step 6)
+
+- **Hypothesis:** steps 2 to 5 played together, pre-game, lose to the ahead model on single
+  stats (the plan expects it) but earn their place on what only a played-out game gives:
+  outcomes that move together (two teammates, a player with the game total) and chances of
+  rare joint lines (double-doubles, triple-doubles); and from a point in the game they give
+  the rest of it.
+- **Built:** see the `nbaprops.chainwhole` docstring. One simulated game: the step 3 team chain
+  (players + score, net inputs), the step 5 rule for who is on the floor, the step 4 credit
+  drawn from the five the rule has on. Three pre-game runs: the earlier-games roster with
+  team inputs built from the players available in each simulated game (the lead, honest
+  pre-game chain; nothing knows who appeared), the same roster with the step 3 team inputs
+  (its minutes repeat step 5), and the appeared roster (knows who played). From a point in
+  the game: the real state after minutes 12, 24 and 36 (all period breaks), appeared roster.
+  Settings of steps 4 and 5 reused; nothing re-tuned.
+- **Yardsticks, same rows (26,331 walk-forward rows of the 1,231 games of 2024-25):** the ahead
+  model with the ranges of `nbaprops.simulate` (statmodel, versions A and B), for single stats
+  and for points+rebounds and points+rebounds+assists; `nbaprops.likelihoods` (version B) for
+  double-doubles, triple-doubles and its ladder of marks; independence (the chain's own
+  marginals, and version A's ranges drawn independently) for the joint outcomes; in-game, the
+  saved pre-game rule, straight line, checkpoint trees, checkpoint network, the two averaged,
+  step trees and the possession GRU (one seed and the seeds averaged), on the 25,722 rows the
+  in-game files share with the walk rows.
+- **Expected (written before the first run):** yardsticks computed before writing this: ahead
+  model mean miss on its mean / version A median, pts 4.497 / 4.471, reb 1.877 / 1.849, ast
+  1.312 / 1.265, fg3m 0.884 / 0.825, pts+reb 5.425 / 5.396, pts+reb+ast 5.895 / 5.864; pinball
+  (A) 1.656, 0.683, 0.468, 0.305, 2.003, 2.179; inside 10-90 (A) 84%, 88%, 91%, 94%, 83%, 83%.
+  Double-double: likelihoods 8.13% mean chance against a real 8.53%, log loss 0.1908, Brier
+  0.0555; triple-double 0.46% against 0.57%, 0.0217, 0.00484. In-game pinball of the final
+  total (pre-game rule / checkpoint trees / gru_ens): points 1.452 / 1.435 / 1.431 at 12,
+  1.164 / 1.133 / 1.126 at 24, 0.822 / 0.767 / 0.757 at 36; minutes 1.591 / 1.515 / 1.506,
+  1.296 / 1.162 / 1.153, 1.087 / 0.916 / 0.890.
+  - Lead chain: single stats 4% to 7% behind the ahead model median against median (pts about
+    4.70, reb 1.95, ast 1.33, fg3m 0.86), combined totals the same (pts+reb 5.70, pts+reb+ast
+    6.15), pinball 5% to 9% behind, inside 10-90 a little low on points (78% to 82%).
+  - Step 3 team inputs on the same roster within 0.3% of the lead on single stats; appeared
+    roster level with the ahead model to 1.5% ahead on points.
+  - Teammates (top five by predicted minutes): the chain's mean correlation of two teammates'
+    points -0.02 to +0.03, the real one in the same range, rising with the chain's across bins
+    but less steeply; the pair's points together within 0.3% of the chain without correlation
+    on pinball and 4% to 7% behind version A drawn independently; both clearing their mark:
+    the joint chance within 0.5% of the product on log loss.
+  - Player with game total: the chain's mean correlation +0.15 to +0.25, the real one the same;
+    the joint chance 0.5% to 2% better than the product on log loss.
+  - Double-double: the chain's mean chance 6.5% to 7.5%, Brier 0.057 to 0.060, log loss 0.195
+    to 0.21, behind the likelihoods; triple-double 0.2% to 0.35%, log loss 0.023 to 0.027,
+    behind.
+  - In-game: points between the pre-game rule and the trees (1.46 to 1.49 at 12, 1.16 to 1.19
+    at 24, 0.79 to 0.82 at 36); minutes ahead of the pre-game rule, behind the trees (1.55 to
+    1.60, 1.20 to 1.26, 0.96 to 1.04).
+  - `--check`: player means within 2% of real; sd of points 8.0 to 8.5 (real 8.8); 30-point
+    games 2.5% to 3.0% (3.8%); double-doubles 6.5% to 7.5% (8.5%); the lead run's games a
+    little wider than step 3's: margin sd 15.5 to 16.0, total sd about 19.
+- **Design change after a look at 2024-25 (disclosed):** the first in-game version set each
+  player's target minutes so far from his pattern, so the rule made up minutes he had missed.
+  A 20-games-per-matchup development run on 2024-25 gave a minutes median miss of 4.50 at
+  minute 24, worse than the pre-game rule (3.45). The target so far is now the minutes so far
+  (no catch-up). Nothing else changed and no setting was chosen on 2024-25.
+- **Observed (2026-12-05, seed 42, 400 games per matchup; full `--check` 58 minutes, 8.9 GB
+  peak, step 6 about 17 minutes):** the step 1 to 5 files are byte for byte unchanged; a rerun
+  repeats every step 6 file exactly. With the step 3 team inputs on the earlier-games roster the
+  minutes equal step 5's (max difference 0.0). The appeared roster's honest team inputs with
+  everyone available differ from step 3's by at most 0.021 (35 players who appeared with no
+  possession take their earlier rates here, the league's in step 3). The lead run's team inputs
+  move little with who is available (sd 0.007 within a matchup).
+  - Pre-game, mean miss of the median point (lead / step 3 inputs / appeared / ahead model /
+    version A): pts 4.633 / 4.640 / 4.484 / 4.458 / 4.471; reb 1.902 / 1.902 / 1.841 / 1.852 /
+    1.849; ast 1.324 / 1.326 / 1.295 / 1.267 / 1.265; fg3m 0.840 / 0.839 / 0.829 / 0.823 /
+    0.825; pts+reb 5.613 / 5.611 / 5.382 / 5.409 / 5.396; pts+reb+ast 6.158 / 6.155 / 5.870 /
+    5.882 / 5.864. Pinball (lead / appeared / A): pts 1.729 / 1.660 / 1.656, reb 0.712 / 0.685 /
+    0.683, ast 0.493 / 0.478 / 0.468, fg3m 0.312 / 0.306 / 0.305, pts+reb 2.111 / 2.007 / 2.003,
+    pts+reb+ast 2.322 / 2.196 / 2.179. Inside 10-90 (lead / appeared / A): pts 79% / 79% / 84%,
+    reb 83% / 84% / 88%, ast 88% / 89% / 91%, fg3m 92% / 92% / 94%, pts+reb 73% / 74% / 83%,
+    pts+reb+ast 71% / 71% / 83%. Mean point (lead / appeared / ahead): pts 4.710 / 4.539 /
+    4.497. Minutes: lead 4.992, with the step 3 inputs 4.994 (step 5's exactly), appeared
+    4.524 (version A 4.702).
+  - Teammates (24,620 top-five pairs; 24,524 on the lead roster, where both must be available
+    in 20 or more simulated games): chain correlation of points against the real one of the
+    standardised misses, lead 0.000 against -0.030 (chain bins -0.104 to +0.105, real -0.042 to
+    -0.007, no slope); appeared -0.084 against -0.067; ahead model misses -0.015. The pair's
+    points together, pinball: lead joint 2.949, the same games with one player's shifted (no
+    correlation) 2.949, version A drawn independently 2.871; appeared 2.803 / 2.800. Both clear
+    their mark (real 23.4%), log loss: lead joint 0.5580, product of its single chances on the
+    same games 0.5561, version A product 0.5478; appeared joint 0.5390, product 0.5339. Joint
+    minus product against the real covariance of the two events around the chain's single
+    chances: lead -0.0003 against -0.0056, appeared -0.0114 against -0.0103.
+  - Player with the game total (12,310 rows; 12,302 on the lead roster): lead +0.165 against a real +0.177 (bins +0.078 to
+    +0.253 against +0.122 to +0.250); appeared +0.174 against +0.179. He clears his mark and the
+    game its median total (real 26.2%), log loss: lead joint 0.5879 against product 0.5927;
+    appeared 0.5761 against 0.5816.
+  - Double-double (lead / likelihoods): mean chance 7.21% / 8.13% (real 8.53%), log loss 0.1992
+    / 0.1908, Brier 0.0568 / 0.0555. Triple-double 0.22% / 0.46% (real 0.57%), log loss 0.0240 /
+    0.0217. Ladder Brier (lead / appeared / likelihoods): pts 0.0680 / 0.0659 / 0.0660, reb
+    0.0832 / 0.0810 / 0.0807, ast 0.0497 / 0.0489 / 0.0478, fg3m 0.0972 / 0.0955 / 0.0951,
+    pts+reb 0.0729 / 0.0706 / 0.0709, pts+reb+ast 0.0656 / 0.0636 / 0.0634.
+  - In-game (25,722 rows), pinball of the final at 12 / 24 / 36. The chain's quantiles are
+    nearly whole numbers, which pinball favours on small counts, so the table also scores every
+    model with its quantiles rounded (`pinball, quantiles rounded`). Points: chain 1.451 / 1.161
+    / 0.794; pre-game rule (rounded) 1.449 / 1.161 / 0.815; trees (rounded) 1.432 / 1.129 /
+    0.761; gru_ens (rounded) 1.428 / 1.122 / 0.752. Minutes: chain 1.569 / 1.290 / 1.078,
+    inside 10-90 61% / 58% / 51%; pre-game 1.591 / 1.296 / 1.087; trees 1.515 / 1.162 / 0.916;
+    gru_ens 1.506 / 1.153 / 0.890. Threes: chain 0.259 / 0.198 / 0.118, gru_ens rounded 0.258 /
+    0.196 / 0.116. Rebounds and assists: chain 0.590 / 0.466 / 0.318 and 0.407 / 0.314 / 0.198,
+    trees rounded 0.586 / 0.455 / 0.306 and 0.399 / 0.305 / 0.192.
+  - `--check` (real / lead / appeared): points per player-game 10.64 / 10.84 / 10.69, minutes
+    22.57 / 22.80 / 22.52; sd of points 8.80 / 8.08 / 7.82; 30-point games 3.8% / 2.8% / 2.4%;
+    10-assist games 2.4% / 1.4% / 1.2%; double-doubles 8.5% / 7.2% / 6.5%; triple-doubles 0.6% /
+    0.2% / 0.2%. Lead games: margin sd 15.51 (real 15.87), total sd 18.79 (19.83), overtime 3.4%
+    (4.9%).
+- **Against expectation:**
+  - Single stats lose, as expected, by a little less: lead 3.6% (pts), 2.9% (reb), 4.7% (ast),
+    1.8% (fg3m) behind version A median against median; combined totals 4.0% and 5.0%; pinball
+    2.3% to 6.6% behind. Ranges too narrow on points (79%) and much too narrow on the combined
+    totals (73%, 71% against 83%): the short tails of steps 4 and 5 stack.
+  - Honest team inputs change nothing measurable (within 0.2%), smaller than expected.
+  - The appeared roster is not ahead of the ahead model (expected up to 1.5% ahead on points):
+    0.3% behind on points, 2.4% on assists, level on rebounds and the combined totals. Knowing
+    who played is worth about 4% on minutes, and the credit gives back 1% to 2% (step 4).
+  - Teammates: the chain adds nothing. On the honest roster it puts no correlation between two
+    teammates' points where the real misses have -0.030, and its pair-by-pair spread is not
+    seen in reality. Its joint range for the pair is level on pinball with the same games with
+    the correlation removed (2.949 both), and its joint chance 0.3% worse on log loss than the
+    product of its own single chances (expected: within 0.3% and 0.5%). Version A drawn
+    independently is 2.6% ahead of both on the pair's pinball. On the appeared roster the
+    chain's correlation (-0.084) is near the real one measured around the chain's own forecasts
+    (-0.067), but that measure includes the chain's own share errors, which push two teammates
+    opposite ways; around the ahead model's forecasts the real one is -0.015. Its joint chance
+    there is 1.0% worse than the product: the product of its single chances already runs low
+    (21.8% on average against a real 23.3%), so lowering the joint further costs.
+  - The player with the game total is where the chain earns something, as expected: correlation
+    +0.165 against +0.177, rising with the real one across bins, and the joint chance 0.8%
+    better than the product on log loss (1.0% on the appeared roster). The joint chance is
+    0.025 above the product on average, against a real covariance of the two events of 0.027
+    (appeared 0.026 against 0.026), so the gain is the right size and not a by-product of
+    single chances that run low. The ahead model's own misses give the same real correlation
+    (+0.174).
+  - Double-doubles and triple-doubles understated, as expected: log loss 4.4% and 10.6% behind
+    the likelihoods. On the ladder of marks the lead chain is 2.2% to 4.0% behind on Brier on
+    every series; the appeared chain is level on points and the combined totals.
+  - In-game points: level with the pre-game rule at 12 and 24 (at half-time the chain does not
+    beat the pre-game rule) and 2.6% ahead at 36; 1.3%, 2.8% and 4.3% behind the trees. Minutes
+    only just ahead of the pre-game rule (1.4%, 0.5%, 0.8%), far behind the trees (3.6%, 11.0%,
+    17.7%) and gru_ens (up to 21%), ranges far too narrow (51% to 61% inside 10-90).
+    Substitution is still the weak part (plan finding 2). Threes looked ahead of every model
+    before rounding; rounded, gru_ens is level at 12 and ahead at 24 and 36.
+  - `--check` as expected except the lead run's games: its team inputs barely vary, so its
+    margin and total spreads are step 3's, not wider.
+- **Review (2026-12-06):** a rerun of the untouched code reproduced every `chain_*` file byte
+  for byte. Three scoring fixes, all in the teammate and game-total tables (`chainjoint`):
+  the product of single chances and the game-total chance are now counted on the same
+  simulated games as the joint chance (both players available), the pair's no-correlation
+  control shifts one player's games within those same games, and each joint event reports
+  joint minus product beside the real covariance of the two events. Before the fixes the
+  lead chain looked 0.9% (pair's pinball) and 1.0% (joint chance) worse than independence;
+  most of that was the two sides being counted on different games. Nothing else changed: the
+  single-stat, combined-total, likelihood, in-game and `--check` numbers are the builder's.
+  Leak check: a 2024-25 game's rosters, patterns, shares, assisted rates and team rates are
+  identical with every later game removed (first, middle and last date). Seed 43 moves the
+  pre-game misses by 0.008 or less, pinball by 0.002 or less and the in-game pinball by 0.001;
+  the game-total joint chance is 0.9% (lead) and 1.0% (appeared) better than the product on
+  seed 43, though its log loss itself moves by 0.004 with the seed (the mark is the chain's
+  median total). Still one seed in the tables. In-game runs know who appeared, as noted.
+- **Where the chain loses:** every single stat and combined total pre-game (1.8% to 6.6%);
+  ranges too narrow; two teammates together (no better than independence and behind version A
+  drawn independently); double-doubles and
+  triple-doubles; in-game against the trees and the possession network on every target, by
+  far on minutes. **Where it earns something:** the player with the game total, and in-game
+  points at minute 36 against the pre-game rule.
+- **Decision:** keep the whole chain as the joint-outcome tool for a player with the game total
+  (and, later, game markets); do not use it for single stats, teammate pairs, double-doubles or
+  in-game predictions, where the ahead model, `nbaprops.likelihoods` and the in-game models
+  stay. Next work for the chain is where it loses most: the substitution rule (in-game minutes,
+  narrow minute ranges) and the credit's short tails. Outputs: `chain_whole_scores.csv`,
+  `chain_whole_joint.csv`, `chain_whole_chances.csv`, `chain_whole_ingame.csv`,
+  `chain_check_whole.csv`, `chain_whole_rows.parquet`.
