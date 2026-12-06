@@ -154,10 +154,29 @@ in-game is behind the checkpoint trees on every target (minutes by 4% to 18%; at
 does not beat the pre-game rule on points). Game level, before players: total within about 2% of
 the closing total (14.34 against 14.14 mean miss), margin 5.6% behind the closing spread, margin
 sd 15.5 against a real 15.9, overtime 3.4% against 4.9%. Weak parts: the substitution rule
-(narrow minute ranges, lineups change 60% too often; the fitted hazard model was not built) and
-the credit's short tails (30-point games 2.6% against 3.8% with real lineups). Decision: keep it
-for a player with the game total; the ahead model, `likelihoods` and the in-game models stay for
-the rest. The full `--check` takes about 58 minutes and 8.9 GB.
+(narrow minute ranges, lineups change 60% too often) and the credit's short tails (30-point games
+2.6% against 3.8% with real lineups). Decision: keep it for a player with the game total; the
+ahead model, `likelihoods` and the in-game models stay for the rest. The full `--check` takes
+about 58 minutes and 8.9 GB.
+
+The fitted hazard model for substitutions (2026-12-06, catalog I6): `nbaprops.chainhazard`, a
+second rule with `SubRule`'s interface (numpy logistic models fitted on the real moves of 2020-21
+to 2023-24: does the team change its five at this dead ball or break, how many, who comes off and
+who comes on, from the pattern share now, time on or off in the stretch, minutes against the
+pattern, rank, margin and time left; no fouls, the chain has none). Run by
+`python -m nbaprops.chain --hazard-only` (about 53 minutes, 13.7 GB), outputs `chain_hazard_*`;
+the simple rule stays the default and its outputs are unchanged. On 2024-25 it fixes the churn
+(a new five in 9.1% of team possessions against a real 8.5%, runs of 9.8 possessions against
+10.4 on the same count, 83% of breaks against 80%) and the minute ranges (85% inside 10-90 on both rosters, against
+64% to 69%), but its point is worse: earlier-games roster mean miss 5.16 against the simple
+rule's 4.99 (3.4% worse; 9.8% behind the ahead model), pinball 1.0% worse; appeared roster 1.8%
+worse on mean miss, 0.9% better on pinball. In the whole chain it changes the single stats by
+0.6% or less (combined-total ranges 71% to 73% inside 10-90 become 80% to 81%), keeps the
+player-with-game-total gain (+0.166 against +0.177; joint 0.7% better than the product), and
+in-game helps minutes only at 36 and only on pinball (0.999 against 1.078; trees 0.916), level
+at 12 and 1.5% worse at 24; its in-game point is worse than the simple rule's at every
+checkpoint (the in-game start zeroes minutes behind the pattern, which the fit used; catalog I6,
+Review). Neither rule is the clear winner.
 
 The absence correction (2026-12-05, catalog F8): `nbaprops.absent.adjust_shift` lowers every
 forecast a little (points 0.35, minutes 0.45) and adds a share of the teammate-out effect
@@ -168,8 +187,8 @@ covers 1 to 20 missed team games.
 Not done yet: a real forecast for the coming week (the table was refreshed through
 2026-12-03 on 2026-12-04; it needs `--allow-after-2025`), the rest of `docs/workplan_montecarlo.md`,
 comparing the in-game and possession models with in-play prices, the Markov chain's open items
-(a fitted hazard model for substitutions, a player-level game factor for the tails, a learned
-next-possession model), live use, MCMC, simulation
+(a substitution model that keeps the hazard rule's ranges and churn without its point loss, a
+player-level game factor for the tails, a learned next-possession model), live use, MCMC, simulation
 version C, and Part C tracking data. The possessions table and its sequence model are done
 (catalog Part H). Open items are listed in
 `docs/project_summary.md`, "What is not done".
@@ -232,6 +251,7 @@ uv run --group eda --group model --group torch python eda/possession_scores.py  
 uv run python -m nbaprops.chain --check               # Markov chain, every step against 2024-25 (about 58 minutes, 8.9 GB)
 uv run python -m nbaprops.chain --check --step1-only  # league-average chain only (seconds); also --step2-only to --step5-only
 uv run python -m nbaprops.chain --check --reuse-step5 # skip steps 4 and 5, rerun the whole chain with the saved step 5 settings (about 22 minutes)
+uv run python -m nbaprops.chain --hazard-only [--seed 43]   # fitted hazard rule for substitutions beside the simple rule, steps 5 and 6 (about 53 minutes, 13.7 GB)
 uv run --group model python eda/absence_adjust.py --known   # two-part absence correction (five fits, about 20 minutes)
 uv run python -m nbaprops.injuries [--dry-run]        # ESPN injury report, one fetch
 uv run python -m nbaprops.livegame [--dry-run] [--for 285]   # live game summaries from ESPN (lineups test)

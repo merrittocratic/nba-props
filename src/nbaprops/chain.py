@@ -1,6 +1,6 @@
 """Entry point: python -m nbaprops.chain --tidy-dir data/tidy_long [--check] [--games 20000]
 [--sims 400] [--step1-only | --step2-only | --step3-only | --step4-only | --step5-only]
-[--reuse-step5]
+[--reuse-step5] [--hazard-only [--seed 43]]
 
 --check covers every step built so far: the step 1 table below, the step 2 team chains of
 nbaprops.chainteams and the step 3 score chains of nbaprops.chainscore (their scores on
@@ -15,7 +15,10 @@ chain_check_whole.csv). --step5-only stops after step 5; --reuse-step5 skips ste
 files stay as they are) and runs step 6 with the step 5 settings read from chain_subs_grid.csv
 (the same settings, without the 25-minute grid). --step4-only stops after step 4; --step3-only
 stops after step 3; --step2-only stops after step 2 and writes its files and chain_check_teams.csv;
---step1-only writes chain_check.csv as before.
+--step1-only writes chain_check.csv as before. --hazard-only plays steps 1 to 3 again without
+writing their files, then runs the hazard rule for substitutions of nbaprops.chainhazard beside
+the step 5 rule (step 5 and step 6 settings read from their files; outputs chain_hazard_*);
+--seed sets its seed (42 by default; another seed adds _s<seed> to the file names).
 
 A Markov chain of possessions: a game played one possession at a time. Step 1 of the chain
 work (2026-12-05): the TEAM chain. It knows nothing about players or about which teams are
@@ -466,8 +469,22 @@ def main(argv: list[str] | None = None) -> int:
         help="skip steps 4 and 5; step 6 reads the step 5 settings from its file",
     )
     ap.add_argument("--sims", type=int, default=400, help="steps 2, 3: games played per matchup")
+    ap.add_argument(
+        "--hazard-only",
+        action="store_true",
+        help="steps 1 to 3 without their files, then the hazard rule (chain_hazard_* files)",
+    )
+    ap.add_argument("--seed", type=int, default=42, help="--hazard-only: seed of its runs")
     args = ap.parse_args(argv)
     t = check(args.tidy_dir, args.games)
+    if args.hazard_only:
+        from nbaprops import chainhazard, chainscore, chainteams
+
+        res = chainteams.run(args.tidy_dir, args.sims, args.games)
+        res3 = chainscore.run(res, args.sims, args.games)
+        resh = chainhazard.run(res, res3, args.tidy_dir, args.sims, args.seed)
+        chainhazard.report(resh, args.tidy_dir, t["real 2024-25"])
+        return 0
     if args.step1_only:
         print(t.to_string(float_format="{:.3f}".format))
         t.to_csv(args.tidy_dir / "chain_check.csv")

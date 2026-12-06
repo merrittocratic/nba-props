@@ -3839,3 +3839,206 @@ after 2024-25 is read into a result. Season labels are ESPN's (2025 = 2024-25).
   narrow minute ranges) and the credit's short tails. Outputs: `chain_whole_scores.csv`,
   `chain_whole_joint.csv`, `chain_whole_chances.csv`, `chain_whole_ingame.csv`,
   `chain_check_whole.csv`, `chain_whole_rows.parquet`.
+
+### I6. A fitted hazard model for substitutions (`nbaprops.chainhazard`, the plan's fallback)
+
+- **Hypothesis:** the simple rule of I4 is poor where it matters for the chain: minute ranges
+  too narrow (64% inside 10-90 on the appeared roster, 69% on the earlier-games roster, 56% for
+  players predicted under 28 minutes), lineups that change about 60% too often (a new five in
+  13.7% of team possessions against 8.5%), and in-game minutes far behind the checkpoint trees
+  (I5). A substitution model fitted on real moves, with time on and off the floor, should give
+  real churn and honest ranges, because real deviations from a player's usual minutes persist
+  through a game, where the simple rule pulls every player back to his target.
+- **Built:** see the `nbaprops.chainhazard` docstring. At each dead ball and period break (lineups
+  at `start_stint`): a team-level logistic chance that the five changes (time cell or the period
+  entered, the ending just played and who had the ball, blowout, the five's stretches, minutes
+  ahead of or behind the pattern, the gap between the best bench pattern and the worst on the
+  floor); the number changed from a counted table (break, blowout); who comes off and who comes on
+  from two player-level logistic models fitted where the team changed (pattern share now,
+  minutes in the current stretch on or off, not on yet, minutes behind the pattern, predicted
+  minutes left, rank, rank by time cell, break and blowout crossings), drawn without replacement
+  in proportion to the odds; a starting-five model. Five a side at all times. Fouls are not in
+  it: the chain does not draw who commits a foul. Plain numpy (Newton with step halving, L2
+  penalty 1). Fitted on the real possessions of 2020-21 to 2023-24 on the appeared roster; no
+  setting chosen (step 5's pattern settings are reused). Plugs in where `SubRule` does, with the
+  same availability draws, so both rules play the same games. Run with
+  `python -m nbaprops.chain --hazard-only [--seed 43]`.
+- **Yardsticks, same rows (the 26,331 walk-forward rows of the 1,231 games of 2024-25):** the
+  simple rule (rerun beside it), the ahead model (version A ranges) and the 240 scaling, as in
+  I4; for the whole chain the I5 numbers of the simple rule and the same yardsticks as I5.
+- **Development look (2023-24 only, before the expectation; parts fitted on 2020-21 to 2022-23,
+  50 games per matchup):** the first fit diverged (plain Newton on the rare period-break columns;
+  the team model then never changed a five at a break); step halving fixed it. Nothing else
+  changed after the look. Held-out log loss on 2023-24, model / constant: team 0.258 / 0.313, off
+  0.514 / 0.604, on 0.472 / 0.568, start 0.217 / 0.691. Minutes on 2023-24, simple / hazard:
+  earlier-games roster mean miss 5.080 / 5.256, pinball 1.987 / 1.995, inside 10-90 63% / 80%;
+  appeared 4.618 / 4.697, 1.795 / 1.761, 60% / 81%; a new five in 13.3% / 9.1% of team
+  possessions (real 8.3%), runs 7.2 / 9.8 (10.1), at breaks 64% / 84% (77%).
+- **Expected (written 2026-12-06 before any 2024-25 run):**
+  - Minutes, earlier-games roster (the lead): mean miss of the median 5.10 to 5.20 (2% to 4%
+    behind the simple rule's 4.994, 8% to 11% behind the ahead model's 4.702); pinball 1.92 to
+    1.97 (level with the simple rule's 1.946 within 1%, about 9% to 11% behind the ahead model's
+    1.766); inside 10-90 78% to 82% (simple 69%, ahead model 84%), 76% to 80% for players
+    predicted under 28 minutes; bias +0.3 to +0.5.
+  - Appeared roster: mean miss 4.57 to 4.62 (1% to 2% behind the simple rule's 4.524 and the 240
+    scaling's 4.505); pinball 1.71 to 1.73 (1% to 2% ahead of the simple rule's 1.748 and of the
+    ahead model, 2% to 3% behind the 240 scaling's 1.683); inside 10-90 79% to 83%.
+  - `--check`: a new five in 8.5% to 9.5% of team possessions (real 8.5%), runs 9.5 to 10.5
+    possessions (9.9), a new five at 80% to 86% of period breaks (80%), sd of minutes 11.0 to
+    11.6 (10.85), top five in simulated blowouts 27.5 to 29 minutes (27.7).
+  - Whole chain, lead run: single stats 0.3% to 1% worse than with the simple rule on the median
+    point (pts 4.65 to 4.68 against 4.633), pinball level to 1% better; points inside 10-90 81%
+    to 83% (79%), combined totals 76% to 79% (73%, 71%) with pinball 1% to 2% better. Player with
+    the game total: correlation +0.16 to +0.18 (simple +0.165, real +0.177), joint minus product
+    +0.022 to +0.028 (real +0.027), joint chance still about 0.8% better than the product.
+    Teammates: correlation of points -0.01 to -0.03 (simple 0.000, real -0.030).
+  - In-game minutes pinball at 12 / 24 / 36: 1.52 to 1.56 / 1.22 to 1.27 / 0.98 to 1.05 (simple
+    1.569 / 1.290 / 1.078, trees 1.515 / 1.162 / 0.916), inside 10-90 70% to 80% (simple 61% /
+    58% / 51%); still behind the trees after minute 12. In-game points about as with the simple
+    rule. Seed 43 moves the minutes measures by 0.01 or less.
+- **Observed (2026-12-06; seed 42, 400 games per matchup; `--hazard-only` 53 minutes, 13.7 GB
+  peak; every existing `chain_*` file byte for byte unchanged; the simple rule rerun beside it
+  repeats its I4 numbers exactly; both rules play the same games):** the fit on 2020-21 to
+  2023-24 has 1,876,740 team decision points (9.47% with a change); log loss per row, model /
+  constant: team 0.259 / 0.313, off 0.509 / 0.600, on 0.477 / 0.568, start 0.228 / 0.691.
+
+  | Minutes, all 26,331 rows | Mean miss (median) | Mean miss (mean) | RMS | Pinball | Inside 10-90 | Bias |
+  |---|---|---|---|---|---|---|
+  | Simple rule, earlier-games roster | 4.994 | 5.040 | 6.684 | 1.946 | 69% | -0.09 |
+  | Hazard rule, earlier-games roster | 5.162 | 5.155 | 6.840 | 1.966 | 85% | +0.32 |
+  | Simple rule, appeared roster | 4.524 | 4.526 | 5.880 | 1.748 | 64% | -0.19 |
+  | Hazard rule, appeared roster | 4.606 | 4.591 | 6.000 | 1.733 | 85% | -0.04 |
+  | Ahead model (version A) | 4.702 | 4.733 | 6.216 | 1.766 | 84% | +0.04 |
+  | Ahead model scaled to 240 | 4.505 | 4.507 | 5.884 | 1.683 | 82% | -0.13 |
+
+  - Predicted under 28 minutes, inside 10-90: hazard 83% / 84% (earlier / appeared), simple 60%
+    / 56%. Final margin 20 or more, mean miss of the median: hazard 5.223 / 4.509, simple 4.902 /
+    4.216; under 20: 5.143 / 4.636 against 5.022 / 4.620. Predicted 28 or more, appeared: hazard
+    3.993 (bias -0.07), simple 4.030 (-0.76).
+
+  | `--check` | Real | Simple, earlier | Hazard, earlier | Simple, appeared | Hazard, appeared |
+  |---|---|---|---|---|---|
+  | sd of minutes | 10.85 | 10.49 | 11.63 | 9.85 | 11.25 |
+  | 36 or more minutes | 11.7% | 10.8% | 12.9% | 8.5% | 11.1% |
+  | Under 10 minutes | 15.3% | 13.2% | 16.9% | 12.7% | 16.6% |
+  | Top five, games decided by 20 or more | 27.7 | 28.0 | 29.0 | 27.8 | 28.9 |
+  | Top five, other games | 31.4 | 30.8 | 30.8 | 30.7 | 30.8 |
+  | New five, share of team possessions | 8.5% | 13.4% | 9.1% | 13.7% | 9.0% |
+  | Run of one five (possessions) | 9.9 | 7.1 | 9.8 | 6.9 | 9.9 |
+  | Run of one five, real counted as the rules count (Review) | 10.4 | 7.1 | 9.8 | 6.9 | 9.9 |
+  | New five at a period break | 80% | 65% | 83% | 65% | 83% |
+
+  - Whole chain, lead run, hazard against simple (I5), mean miss of the median / pinball / inside
+    10-90: pts 4.636 / 1.725 / 82% (4.633 / 1.729 / 79%), reb 1.912 / 0.714 / 86% (1.902 / 0.712
+    / 83%), ast 1.321 / 0.491 / 90% (1.324 / 0.493 / 88%), fg3m 0.843 / 0.312 / 92% (0.840 / 0.312
+    / 92%), pts+reb 5.649 / 2.108 / 81% (5.613 / 2.111 / 73%), pts+reb+ast 6.195 / 2.314 / 80%
+    (6.158 / 2.322 / 71%). Appeared roster pts 4.475 / 1.650 / 83% (4.484 / 1.660 / 79%).
+  - Teammates (lead): correlation -0.027 against a real -0.028 measured around the chain's own
+    forecasts (simple 0.000 against -0.030; around the ahead model's forecasts the real one is
+    -0.015); pair's pinball 2.930, shifted control 2.930, version A drawn independently 2.871; both clear:
+    joint 0.5570 against product 0.5545. Player with the game total: +0.166 against +0.177, joint
+    0.5882 against product 0.5921 (0.7% better), joint minus product +0.0252 against a real
+    +0.0268. Double-double 7.91% (simple 7.21%, real 8.53%), log loss 0.1978 (simple 0.1992,
+    likelihoods 0.1908).
+  - In-game pinball at 12 / 24 / 36: minutes 1.572 / 1.309 / 0.999 (simple 1.569 / 1.290 / 1.078,
+    trees 1.515 / 1.162 / 0.916), inside 10-90 84% at each (simple 61% / 58% / 51%); points
+    1.451 / 1.162 / 0.779 (simple 1.451 / 1.161 / 0.794, trees rounded 1.432 / 1.129 / 0.761).
+  - Seed 43 (same fit): minutes misses within 0.003 and pinball within 0.0012; whole chain within
+    0.006 and 0.002; in-game minutes pinball within 0.0008; game-total joint 0.8% better than the
+    product.
+- **Against expectation:**
+  - Point loss as expected: earlier roster 3.4% behind the simple rule and 9.8% behind the ahead
+    model; appeared 1.8% behind the simple rule, 2.2% behind the 240 scaling, 2.0% ahead of the
+    ahead model. Pinball as expected on the earlier roster (1.0% worse), a little short on the
+    appeared one (0.9% better, expected 1% to 2%).
+  - Ranges wider than expected: 85% inside 10-90 on both rosters (expected 78% to 83%), a little
+    wider than the ahead model's 84%. Coverage is bought with a worse point, so pinball barely
+    moves.
+  - Churn as expected (9.1% against 8.5%, breaks 83% against 80%; runs 9.8 against 10.4 once
+    the real run is counted as the rules count theirs, see Review, not 9.8 against 9.9).
+  - Blowouts are the worst split: 6.5% and 7.0% behind the simple rule in games decided by 20 or
+    more (2.4% and 0.3% elsewhere). Its top five play 29.0 minutes in simulated blowouts (real
+    27.7): the fitted blowout terms pull stars less than the override does. sd of minutes 11.63,
+    above the expected 11.0 to 11.6.
+  - Whole chain: single stats move by 0.6% or less, as expected, but the wider combined-total
+    ranges (80% to 81% against 71% to 73%) give only 0.1% and 0.3% on pinball (expected 1% to 2%).
+  - Teammates: the correlation is no longer zero, but its size is not shown to be right (-0.027
+    against -0.028 around the chain's own forecasts, which carry the chain's own share errors,
+    and -0.015 around the ahead model's); the pair's pinball still equals the shifted control and
+    the joint chance is still 0.45% behind the product, so I5's teammate result stands. The game-total gain is unchanged. Double-doubles move toward real.
+  - In-game minutes: level with the simple rule at 12 (expected 1.52 to 1.56), 1.5% worse at 24
+    (expected 1.22 to 1.27), 7.3% better at 36 (in range), still 3.8% to 12.7% behind the trees.
+    It is not seed noise; the Review gives the likely cause, and the in-game point (median miss)
+    is worse than the simple rule's at all three checkpoints.
+- **Where it loses:** the minutes point forecast on both rosters, blowouts, pinball on the
+  earlier-games roster, in-game minutes at minute 24, and every in-game target against the trees.
+  **Where it wins:** churn, range coverage (every split), the top players' minutes on the appeared
+  roster, double-doubles, in-game minutes pinball at 36 (from the ranges, not the point).
+- **Decision:** keep both rules; the simple rule stays the default in `--check` and every earlier
+  output. The hazard rule (`--hazard-only`) is the one to use where ranges and lineups matter more
+  than the point: combined-total ranges and late in-game minutes. Not done: a version that keeps
+  its churn and ranges without the point loss (the two changes the Review names: the true
+  minutes behind the pattern at an in-game start, and a team term for how many of the top five
+  are on the floor in a blowout; then a stronger pull to the predicted minutes), fouls (not in
+  the chain). No design change followed a look at 2024-25. Outputs: `chain_hazard_scores.csv`,
+  `chain_hazard_check.csv`, `chain_hazard_fit.csv`, `chain_hazard_rows.parquet`,
+  `chain_hazard_whole_{scores,joint,chances,ingame,check}.csv`, `chain_hazard_whole_rows.parquet`
+  (seed 43: `_s43` and `chain_hazard_whole_s43_*`).
+- **Review (2026-12-06):** a rerun of the untouched code at seed 42 (`--hazard-only`, 52 minutes,
+  13.7 GB) reproduced all ten `chain_hazard_*` seed-42 files byte for byte and left every other
+  `chain_*` file unchanged. The default path with the new `chainwhole` options unused
+  (`--check --reuse-step5`) was also rerun: the step 3 and step 6 files came out byte for byte
+  the same. The minutes table and the splits recomputed from `chain_hazard_rows.parquet` match. No leak found: the fit reads the possessions, stints and
+  walk-forward rows of 2020-21 to 2023-24 only (patterns from earlier games, walk-forward
+  predicted minutes), no line, nothing after 2024-25; in a simulated game the rule uses only the
+  simulated state (score, seconds, stretches, who is available), never the real margin or who
+  appeared; the in-game start reads stints that began before the checkpoint. The held-out log
+  loss on 2023-24 was refitted independently and matches (0.258 / 0.514 / 0.472). A new test
+  plays one game through the fitting code and through the rule and finds the same state after
+  every possession and the same model columns, so before the game the rule sees what the fit
+  saw. Findings, with one fix to the scoring and no change to the model:
+  - **Run length was not counted like for like (fixed here; the same holds in I4 and I5).** The
+    real run of one five (9.9) counts each team's first five of a game as the start of a run; the
+    rules' counters do not. Counted the rules' way the real run is 10.4 possessions, so the hazard
+    rule's 9.8 to 9.9 is about 5% short (in line with its 9.1% of possessions against 8.5%), not
+    level, and the simple rule's 6.9 to 7.1 is a third short. `chain_hazard_check.csv` has a new
+    row with the real run counted the rules' way; every other row and file is unchanged (the
+    step 5 half was rerun for seeds 42 and 43: scores, fit and rows byte for byte the same).
+  - **Teammates: the wording overstated.** The real -0.028 is measured around the chain's own
+    forecasts and carries the chain's own share errors (the I5 review's point); around the ahead
+    model's forecasts the real correlation is -0.015, about half the chain's -0.027. The scored
+    results (pair pinball equal to the shifted control, joint chance 0.44% behind the product)
+    say the correlation adds nothing. Text corrected above.
+  - **Blowouts.** About half of the 6.5% and 7.0% gap in games decided by 20 or more is the
+    point used: mean against mean the hazard rule is 3.3% and 3.2% behind there (its ranges are
+    wide and skewed, and the median is the wrong point for a blowout nobody knew was coming). The
+    rest is the top five: in real blowouts the hazard median is 3.1 / 2.3 minutes high for them
+    (earlier / appeared) against the simple rule's 2.4 / 1.4, and in the other games 0.5 / 0.4
+    low against 1.2 / 1.0 low. So the simple rule wins blowouts by running its top players low
+    everywhere. Inside simulated blowouts the hazard rule's top five do play too much (29.0
+    against 27.7), and the cause is in the team part: it has no term for who is on the floor in
+    a blowout. On 2023-24 (parts fitted on the three seasons before), at period-4 dead balls with
+    a margin of 20 to 24 and four or five of the top five on the floor it gives a change 6.9% of
+    the time where the real rate is 12.5% (25 or more: 6.6% against 11.3%), and with at most one
+    of them on it gives 6.4% against a real 4.6%. Not changed: a new term is a design change
+    after the 2024-25 run.
+  - **In-game.** The pinball figures hide a worse point. Median miss of final minutes at 12 / 24
+    / 36: hazard 4.200 / 3.529 / 2.730, simple 4.046 / 3.291 / 2.718, the pre-game rule 4.236 /
+    3.449 / 2.940, trees 4.036 / 3.096 / 2.467. So the hazard rule is 3.8% and 7.3% behind the
+    simple rule's point at 12 and 24 (behind the pre-game rule at 24) and level at 36; its
+    pinball holds up only through its ranges. Likely cause, a mismatch between fit and use:
+    `chainwhole.start_rule` sets the pattern seconds so far equal to the seconds so far (I5's
+    choice for the simple rule), so minutes behind the pattern start at zero, but the fit saw the
+    true figure and uses it: a player behind his pattern is less likely to come on (-0.076 per
+    minute; he stays behind), while predicted minutes not yet played pull the other way
+    (+0.017). With the reset only the second is left, so a player who has played more than usual
+    by the checkpoint is pulled back toward his pre-game minutes instead of carrying on. On
+    2023-24 real moves the reset costs the who-comes-on part 0.4%, 1.1% and 1.1% of log loss after
+    minutes 12, 24 and 36 and 6% at the half-time break itself. Not shown to be the whole cause
+    (no in-game run was made with the true figure). Not changed: the reset was the stated design
+    before the run; using the true pattern seconds at the start is the first thing to try.
+  - Seed 43: the hazard rule's minutes misses move by 0.0032 or less (the simple rule's by
+    0.0055), the check table by 0.013 or less.
+  - Smaller points: the earlier-games loss is 3.4% median against median and 2.3% mean against
+    mean (5.155 against 5.040); `--hazard-only` chooses the step 4 share settings again on the
+    training seasons (the same values), it does not read them from a file.

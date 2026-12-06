@@ -557,7 +557,11 @@ def settings_from_files(tidy: Path) -> dict:
 
 
 def run(res2: ct.Result, res3, tidy: Path, sims: int = ct.SIMS, subs_settings: dict | None = None,
-        shares_set: tuple | None = None) -> Result:  # fmt: skip
+        shares_set: tuple | None = None, make_rule=None,
+        seed: int = ct.SEED) -> Result:  # fmt: skip
+    """make_rule(roster, sims, seed): another substitution rule in place of the step 5 rule
+    (nbaprops.chainhazard); then the run with the step 3 team inputs on the earlier-games roster
+    (whose only use is to repeat step 5) is left out. Without it nothing changes."""
     ctx, st = res2.ctx, res2.settings
     games, held, tables = ctx["games"], ctx["held"], ctx["tables"]
     notes = {}
@@ -616,23 +620,31 @@ def run(res2: ct.Result, res3, tidy: Path, sims: int = ct.SIMS, subs_settings: d
     plan = ((LEAD, "earlier", True), ("whole chain, earlier-games roster, step 3 team inputs",
                                       "earlier", False),
             ("whole chain, appeared roster", "appeared", False))  # fmt: skip
+    if make_rule is not None:
+        plan = (plan[0], plan[2])
+
+    def new_rule(ro):
+        if make_rule is not None:
+            return make_rule(ro, sims, seed)
+        return cs.SubRule(sims, ro, x["tabs"], rs, seed, True)
+
     runs, out_games, joint, sums, events, chances, checks = {}, {}, [], [], [], [], {}
     step5_min = None
     for name, rkey, honest in plan:
         ro, _ = rosters[rkey]
         inp = inps[rkey]
-        rule = cs.SubRule(sims, ro, x["tabs"], rs, ct.SEED, True)
+        rule = new_rule(ro)
         if honest:
             off, pace = team_inputs(inp, rule.on, sims, held, net)
         else:
             off, pace = step3_off, step3_pace
-        cb = WholeGame(rule, inp, counts, oreb_prob, sims, ct.SEED)
-        sim = chain.simulate(tables, len(held) * sims, ct.SEED, offset=off, pace=pace,
+        cb = WholeGame(rule, inp, counts, oreb_prob, sims, seed)
+        sim = chain.simulate(tables, len(held) * sims, seed, offset=off, pace=pace,
                              by_score=res3.ctx["effect"], on_possession=cb)  # fmt: skip
         d, mask = draws_of(rows, ro, cb, sims)
         out_games[name] = sim
         totals = (sim.home_points + sim.away_points).to_numpy().reshape(len(held), sims)
-        corr_t, su, ev, jn, rho = cj.joint_scores(rows, d, mask, totals, ranges, sims, ct.SEED)
+        corr_t, su, ev, jn, rho = cj.joint_scores(rows, d, mask, totals, ranges, sims, seed)
         joint.append(corr_t.assign(run=name))
         sums.append(su.assign(run=name))
         events.append(ev.assign(run=name))
@@ -685,10 +697,12 @@ def run(res2: ct.Result, res3, tidy: Path, sims: int = ct.SIMS, subs_settings: d
     ro, _ = rosters["appeared"]
     for minute in CHECKPOINTS:
         state, last, ck = real_state(tidy, held, minute, sims)
-        rule = cs.SubRule(sims, ro, x["tabs"], rs, ct.SEED, True)
+        rule = new_rule(ro)
+        if hasattr(rule, "prime"):  # the hazard rule: minutes in each stretch so far
+            rule.prime(tidy, held, minute)
         start_rule(rule, ro, held, last, ck, minute, sims, state["score"])
-        cb = WholeGame(rule, inps["appeared"], counts, oreb_prob, sims, ct.SEED)
-        chain.simulate(tables, len(held) * sims, ct.SEED, offset=step3_off, pace=step3_pace,
+        cb = WholeGame(rule, inps["appeared"], counts, oreb_prob, sims, seed)
+        chain.simulate(tables, len(held) * sims, seed, offset=step3_off, pace=step3_pace,
                        by_score=res3.ctx["effect"], on_possession=cb, state=state)  # fmt: skip
         so = ck.set_index(ck.espn_game_id + "|" + ck.espn_player_id)
         so = so[~so.index.duplicated()].reindex(rows.espn_game_id + "|" + rows.pid)
@@ -712,7 +726,11 @@ def game_columns(res: Result) -> pd.DataFrame:
     return pd.DataFrame({k: chain.summary(v) for k, v in res.games.items()})
 
 
-def report(res: Result, tidy: Path, real_games: pd.Series | None = None) -> None:
+def report(
+    res: Result, tidy: Path, real_games: pd.Series | None = None, prefix: str | None = None
+) -> None:
+    """prefix: write <prefix>_scores.csv, _joint, _chances, _ingame, _check.csv and
+    _rows.parquet instead of the step 6 names (the hazard rule's runs)."""
     print("\nstep 6: the whole chain (steps 2 to 5 together)")
     for k, v in res.notes.items():
         print(f"{k}: {v}")
@@ -764,9 +782,10 @@ def report(res: Result, tidy: Path, real_games: pd.Series | None = None) -> None
         check = pd.concat([gc, check])
     print("\n--check, whole chain: games (lead run first) and players, real against the chain")
     print(check.to_string(float_format="{:.3f}".format))
-    res.scores.to_csv(tidy / "chain_whole_scores.csv", index=False)
-    res.joint.to_csv(tidy / "chain_whole_joint.csv", index=False)
-    res.chances.to_csv(tidy / "chain_whole_chances.csv", index=False)
-    res.ingame.to_csv(tidy / "chain_whole_ingame.csv", index=False)
-    check.to_csv(tidy / "chain_check_whole.csv")
-    res.rows.drop(columns=["g"]).to_parquet(tidy / "chain_whole_rows.parquet", index=False)
+    pre = "chain_whole" if prefix is None else prefix
+    res.scores.to_csv(tidy / f"{pre}_scores.csv", index=False)
+    res.joint.to_csv(tidy / f"{pre}_joint.csv", index=False)
+    res.chances.to_csv(tidy / f"{pre}_chances.csv", index=False)
+    res.ingame.to_csv(tidy / f"{pre}_ingame.csv", index=False)
+    check.to_csv(tidy / ("chain_check_whole.csv" if prefix is None else f"{pre}_check.csv"))
+    res.rows.drop(columns=["g"]).to_parquet(tidy / f"{pre}_rows.parquet", index=False)

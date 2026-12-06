@@ -543,7 +543,36 @@ earns its place on one, a player's points together with the game total.
   and 10.2% behind on pinball. Ranges are too narrow (64% and 69% inside 10-90) and lineups
   change too often (a new five in 13.7% of team possessions against a real 8.5%). The blowout
   override does make the top five's minutes fall in simulated blowouts as real ones do (27.8
-  against 27.7). The fitted hazard model the plan offers for a poor simple rule was not built.
+  against 27.7).
+- **The fitted hazard model for substitutions (I6, 2026-12-06).** The plan's fallback for a poor
+  simple rule, `nbaprops.chainhazard`, plugs in where the rule does: logistic models fitted on the
+  real moves of 2020-21 to 2023-24 for whether a team changes its five at a dead ball or break,
+  how many players, and who comes off and on (pattern share now, time in the stretch on or off,
+  minutes against the pattern, rank, margin, time left; no fouls). Both rules play the same games.
+
+  | Minutes, 2024-25, 26,331 rows | Mean miss (median) | Pinball | Inside 10-90 | New five, share of possessions | Run of one five | New five at breaks |
+  |---|---|---|---|---|---|---|
+  | Simple rule, earlier-games roster | 4.994 | 1.946 | 69% | 13.4% | 7.1 | 65% |
+  | Hazard rule, earlier-games roster | 5.162 | 1.966 | 85% | 9.1% | 9.8 | 83% |
+  | Simple rule, appeared roster | 4.524 | 1.748 | 64% | 13.7% | 6.9 | 65% |
+  | Hazard rule, appeared roster | 4.606 | 1.733 | 85% | 9.0% | 9.9 | 83% |
+  | Ahead model (version A) | 4.702 | 1.766 | 84% | | | |
+  | Real | | | | 8.5% | 10.4 | 80% |
+
+  The real run of one five is counted here as the rules count theirs (a game's first five is not
+  a new one); I4 and I5 quote 9.9, which counts it. It fixes churn and ranges and loses on the
+  point (3.4% on the honest roster, median against median; 2.3% mean against mean), most in
+  games decided by 20 or more, where about half of the gap is the median being the wrong point
+  for a blowout nobody knew was coming and the rest is the top five (its top five play 29.0
+  minutes in simulated blowouts against a real 27.7: the team part has no term for who is on the
+  floor in a blowout). In the whole chain the single stats move by 0.6% or less, the
+  combined-total ranges widen from 71% to 73% inside 10-90 to 80% to 81%, and the
+  player-with-game-total gain stays (0.7% better than the product). In-game its minutes point is
+  worse than the simple rule's at every checkpoint (median miss 4.20 / 3.53 / 2.73 against 4.05 /
+  3.29 / 2.72 at 12 / 24 / 36); its wider ranges make pinball level at 12, 1.5% worse at 24 and
+  7.3% better at 36 (0.999 against 1.078; trees 0.916). The likely cause is the in-game start,
+  which sets minutes behind the pattern to zero where the fit saw the true figure (catalog I6,
+  Review). Neither rule wins outright; the simple rule stays the default.
 - **The whole chain (step 6, I5).** Lead run: earlier-games roster, team inputs from the players
   available in each simulated game, so nothing knows who appeared.
 
@@ -592,7 +621,8 @@ and are recorded in the catalog: the regression yardstick (I1), net inputs (I2, 
 2023-24), four parts of the substitution rule (I4) and the in-game minutes target (I5).
 Lineups are stints rebuilt after the game, so nothing is live. The full
 `python -m nbaprops.chain --check` takes about 58 minutes and 8.9 GB; `--reuse-step5` skips
-steps 4 and 5 (about 22 minutes).
+steps 4 and 5 (about 22 minutes); `--hazard-only` runs the hazard rule beside the simple rule in
+steps 5 and 6 (about 53 minutes, 13.7 GB; the existing chain files are left unchanged).
 
 ## What is not done
 
@@ -634,9 +664,12 @@ steps 4 and 5 (about 22 minutes).
   and a partial step at the checkpoint clock to remove the read handicap (needs a rebuild and a
   retrain).
 - Markov chain (catalog Part I), open items:
-  - A fitted hazard model for substitutions (time on and off the floor). The simple rule's
-    ranges are too narrow and its lineups change 60% more often than real ones; this comes
-    before any live or in-play use.
+  - Substitutions: the fitted hazard model (I6) gives real churn and honest minute ranges but a
+    worse point forecast than the simple rule (3.4% on the honest roster, worst in blowouts) and
+    no in-game gain before minute 36. A model that keeps both is still to find; this comes
+    before any live or in-play use. Two changes the I6 review names and did not make: start the
+    in-game hazard rule with the true minutes behind the pattern, and give the team part a term
+    for how many of the top five are on the floor in a blowout.
   - A player-level game factor (a hot or cold night) for the credit's short tails, which hold
     back the combined-total ranges and the double-double chances.
   - The clock-runs-out ending by score (overtime is 3.4% against 4.9%), a shared game-level
