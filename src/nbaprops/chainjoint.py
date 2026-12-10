@@ -262,6 +262,46 @@ def joint_scores(rows, d: dict, mask, totals: np.ndarray, ranges: dict, sims: in
     return pd.DataFrame(corr), pd.DataFrame(sums), pd.DataFrame(events), notes, rho
 
 
+FIXED_PLAYER_MARKS = (9.5, 14.5, 19.5, 24.5, 29.5)
+FIXED_TOTAL_MARKS = (215.5, 225.5, 235.5)
+
+
+def fixed_mark_events(rows, pts: np.ndarray, mask, totals: np.ndarray) -> pd.DataFrame:
+    """A player's points over a fixed mark with the game total over a fixed mark, on the
+    top-five rows: every pair of FIXED_PLAYER_MARKS and FIXED_TOTAL_MARKS, and all of them
+    pooled. The marks depend on no forecast, so the events (and the real rates) are the same
+    for every method and the log losses can be set side by side; joint_scores' event uses each
+    method's own median total, so its log losses cannot. Joint against the product of the
+    single chances on the same draws. Added in review (2026-12-06); used by nbaprops.gamesim,
+    not yet by the chain's runs."""
+    top = np.flatnonzero(rows.top5.to_numpy())
+    T = totals[rows.g.to_numpy()[top]]
+    P, m = pts[top], mask[top]
+    y = rows.pts.to_numpy(float)[top]
+    ty = rows.real_total.to_numpy(float)[top]
+    ok = m.sum(axis=1) >= MIN_DRAWS
+    out = []
+    pool: dict[str, list] = {"joint": [], "product of single chances": [], "hit": []}
+    for a in FIXED_PLAYER_MARKS:
+        over = P > a
+        pa = masked_chance(over, m)
+        for b in FIXED_TOTAL_MARKS:
+            t_over = T > b
+            hit = ((y > a) & (ty > b)).astype(float)[ok]
+            ps = {"joint": masked_chance(over & t_over, m)[ok],
+                  "product of single chances": (pa * masked_chance(t_over, m))[ok]}  # fmt: skip
+            pool["hit"].append(hit)
+            for name, p in ps.items():
+                pool[name].append(p)
+                out.append({"player mark": a, "total mark": b, "method": name,
+                            **chance_scores(p, hit)})  # fmt: skip
+    hit = np.concatenate(pool["hit"])
+    for name in ("joint", "product of single chances"):
+        out.append({"player mark": np.nan, "total mark": np.nan, "method": name,
+                    **chance_scores(np.concatenate(pool[name]), hit)})  # fmt: skip
+    return pd.DataFrame(out)
+
+
 def likelihood_scores(tidy: Path, rows, d: dict, mask) -> pd.DataFrame:
     """Double-double, triple-double and the ladder: the chain's chance against likelihoods."""
     lk = pd.read_parquet(tidy / "likelihood_check_validation.parquet")

@@ -165,7 +165,8 @@ to 2023-24: does the team change its five at this dead ball or break, how many, 
 who comes on, from the pattern share now, time on or off in the stretch, minutes against the
 pattern, rank, margin and time left; no fouls, the chain has none). Run by
 `python -m nbaprops.chain --hazard-only` (about 53 minutes, 13.7 GB), outputs `chain_hazard_*`;
-the simple rule stays the default and its outputs are unchanged. On 2024-25 it fixes the churn
+the simple rule's outputs (`chain_whole_*`) are unchanged. Steve's decision (2026-12-06): pre-game,
+use the hazard rule (`chain_hazard_whole_*`); in-game, use the simple rule. On 2024-25 it fixes the churn
 (a new five in 9.1% of team possessions against a real 8.5%, runs of 9.8 possessions against
 10.4 on the same count, 83% of breaks against 80%) and the minute ranges (85% inside 10-90 on both rosters, against
 64% to 69%), but its point is worse: earlier-games roster mean miss 5.16 against the simple
@@ -178,6 +179,89 @@ at 12 and 1.5% worse at 24; its in-game point is worse than the simple rule's at
 checkpoint (the in-game start zeroes minutes behind the pattern, which the fit used; catalog I6,
 Review). Neither rule is the clear winner.
 
+Joint outcomes without the chain (2026-12-06, catalog Part J): `nbaprops.gamesim` keeps the ahead
+model's per-player ranges (simulate's A and B, on `walkforward_ahead_tuned.parquet`) and adds
+only the dependence. G draws every player of a game and both teams' points through one Gaussian
+copula per game (correlations of walk-fold normal scores by teammate or opponent, channel and
+predicted-minutes tier; with no links it is B exactly). R applies a whole walk-fold game's real
+scores to today's forecasts, player by rank. Team points come from a blend of chainteams'
+regression and the players' predicted points per 240 minutes (no line); the team sum of the
+ahead model's player forecasts is not a usable team forecast. On 2024-25 (26,331 rows, both know
+who appeared, as A and B do): G's single stats equal B's; R's are 0.3% to 0.4% better on points and minutes pinball, level on the rest. The chain's appeared-roster run is level with A on points and 1.7% ahead on minutes.
+The game total misses by 14.40 (chain players 14.39, regression 14.55; closing total 14.14 as a
+yardstick). A player's points with the game total: correlation +0.166 (G) and +0.183 (R)
+against a real +0.179 to +0.183, joint chance 0.9% (G) and 0.5% (R) better than the product on
+log loss (the chain: 0.7% to 0.8%). Two teammates: still no measurable gain (G's correlation
+-0.019 against a real -0.010 around A's ranges). Double-doubles level with `likelihoods`.
+About 5 minutes and 7.8 GB per seed. Review (catalog J1): no leak, reruns repeat exactly. The
+gain over the product is mostly level: the single chances ran low in 2024-25, and with them
+levelled the dependence is worth 0.27%. On fixed marks (the same events for every version,
+`gamesim_fixed.csv`) G and R are level with each other, 0.45% to 0.55% better than their
+product in 2024-25 and 0.28% to 0.42% worse on 2023-24, where the single chances ran high. The
+chain is not scored on those events yet (its draws were not kept), so G matches the chain on the
+size of the dependence, not yet on a same-event log loss. Team minutes do not add up in A, B, G
+or R (a team's drawn minutes have sd 20 to 26 against a real 6); sharing 240 minutes among the
+players who appeared is the chain's appeared-roster edge on minutes and the pair sum.
+
+In-game joint outcomes (2026-12-06, catalog Part K): `nbaprops.possjoint` joins the
+possession GRU's rest-of-game ranges (or the checkpoint trees') with a team rest-of-game
+forecast, so a player's final points, the game total, two teammates and a player's combined
+totals move together at minutes 6 to 42. Nothing sees a line, and nothing is live (lineups are
+rebuilt after the game). It is fitted on the stop and calib games of the training seasons and
+scored on 2024-25 (27,515 player-games) and on 2023-24 (fitted on earlier seasons; a dev GRU,
+`possjoint_work/gru_dev_s42/43`).
+- Team rest of game (K1): boosted trees, team points mean miss 8.9 at minute 6 to 3.9 at 42.
+  The pre-game forecast's share of the time left is level with them (within 0.3% early, 0.1%
+  to 2% behind late; slightly ahead on the game total). With the team link the game total's
+  range and the margin's are both about right (77% to 81% inside 10-90 in 2024-25).
+- The link (K2, a Gaussian copula by checkpoint and tier) leaves single stats unchanged. It
+  brings combined totals from 71% to 74% inside 10-90 up to 77% to 78% (pinball 0.4% to 0.7%
+  better in both seasons). On a player's points with the game total it is 0.3% to 0.5% better
+  than the product of single chances in 2024-25, but level or worse in 2023-24 with the single
+  chances recalibrated. On two teammates it is no better than the product in either season.
+- The learned joint (K3: state-dependent correlations, shrunk toward the link where the matrix
+  is not positive definite, mean 0.6 to 0.8 kept) finds a strong dependence on the state. The
+  real correlation of a player's points with his team's runs from 0.11 to 0.35 between the
+  lowest and highest fifth, and it matches that. On pooled scores it is within 0.07% of the
+  link.
+- Reviewed 2026-12-06 (catalog K1 to K3, Review): all runs repeated; the margin's range was
+  mis-scored and is fixed; `_fixed_open.csv` (row-events not yet decided) and `_state.csv`
+  (what the nets add beyond the link) were added, and the conclusions above stand.
+- About 9 minutes per run at 2,000 draws; the dev GRU refits took about 25 minutes each.
+
+The Bayesian box-score model (2026-12-06, catalog Part L): `nbaprops.boxbayes` is the MCMC
+experiment. It is centred on the ahead model's walk-forward forecasts and works top down: team
+minutes fixed at 240 (overtime ignored), each team's points, rebounds, assists and threes
+forecast without a line (points: gamesim's blend), and split among the available players by
+Dirichlet-multinomial shares, so teammates compete and the players add up to the team. Player
+effects (by experience and tier cell, role, player and player-season) are partially pooled and
+fitted by NUTS in numpyro (new `bayes` group) on sums per player-season-cell, with ADVI beside it;
+R-hat at most 1.009, smallest ESS 358, 0 to 3 divergences per stat. A held-season game uses the
+fit plus that player's earlier games of the season only (a grid update, with the spreads held at
+their posterior means, so not a full posterior predictive). Scored on 2024-25 (fitted on
+2020-21 to 2023-24; dev fold 2023-24 for every development look) on two rosters, and only the
+first is usable before a game.
+- Earlier-games roster (who plays is drawn): level with version A on points (4.470 against 4.467
+  mean miss), 0.2% to 0.4% behind on rebounds and assists, 2.6% behind on minutes, 3.6% ahead of
+  the chain on points. Team points from the players' sums miss by 9.2 against A's 11.4, with 81%
+  inside 10-90; that is the team forecast's own score (gamesim's blend), dealt out so the
+  players add up to it.
+- Appeared roster (knows who played, so not a pre-game result): 2.5% ahead of A on points and
+  0.7% ahead of scaling minutes to 240. The rescaling gain is all from knowing who appeared
+  (scaling a drawn roster to 240 is behind A), and it sits where an unusual number appeared.
+- The player effects themselves add nothing (P is level with or behind the 240 yardstick); what
+  the model adds is the team totals and shares. ADVI scores the same as NUTS within 0.2%, though
+  it understates the effect spreads.
+- Not supported: a gain for players with fewer than 10 career games (3.8% on the appeared roster
+  in 2024-25 only; on the earlier-games roster 1.3% with an interval of -3.3% to +0.6%, nothing
+  on 2023-24), and a joint log-loss gain (0.3% better than the product of single chances in
+  2024-25, worse in 2023-24).
+- Reviewed 2026-12-06 (catalog L1 and L2, Review): refits and reruns repeat exactly; no outcome
+  leak in the in-season update; the availability chance now uses each player's latest earlier
+  prediction (it used this game's, which exists only for those who appeared); the share
+  concentration's prior is bounded (one chain had run off to 4 x 10^13 at MCMC seed 43, a
+  numerical failure; rebounds is 572 to 581 at both seeds now).
+
 The absence correction (2026-12-05, catalog F8): `nbaprops.absent.adjust_shift` lowers every
 forecast a little (points 0.35, minutes 0.45) and adds a share of the teammate-out effect
 (points 0.65) where a listed player is out. Fitted on 2020-21 to 2023-24 with absences known
@@ -188,8 +272,13 @@ Not done yet: a real forecast for the coming week (the table was refreshed throu
 2026-12-03 on 2026-12-04; it needs `--allow-after-2025`), the rest of `docs/workplan_montecarlo.md`,
 comparing the in-game and possession models with in-play prices, the Markov chain's open items
 (a substitution model that keeps the hazard rule's ranges and churn without its point loss, a
-player-level game factor for the tails, a learned next-possession model), live use, MCMC, simulation
-version C, and Part C tracking data. The possessions table and its sequence model are done
+player-level game factor for the tails, a learned next-possession model), the joint-outcome
+open items of catalog Part J (a team forecast coherent with the players' forecasts; G and R not
+yet in `likelihoods` or the weekly sheet), the in-game joint's open items of catalog Part K (a
+learned dependence that is positive definite by construction), the box-score model's open
+items of catalog Part L (it is not yet in `likelihoods` or the weekly sheet; the effects are not
+refitted through a season; overtime and absences are not modelled), live use, simulation version C, and Part C
+tracking data. The possessions table and its sequence model are done
 (catalog Part H). Open items are listed in
 `docs/project_summary.md`, "What is not done".
 
@@ -223,6 +312,7 @@ version C, and Part C tracking data. The possessions table and its sequence mode
 ```sh
 uv run --group dev pytest -q                          # tests
 uv run --group dev --group model --group torch --with optuna pytest -q   # all tests, incl. torch and tuning
+uv run --group dev --group model --group bayes pytest -q   # with the MCMC tests (numpyro)
 uv run --group dev ruff check src tests eda deploy    # lint
 uv run --group dev ruff format src tests eda          # format
 uv run --group eda python eda/<script>.py             # one EDA script
@@ -252,6 +342,12 @@ uv run python -m nbaprops.chain --check               # Markov chain, every step
 uv run python -m nbaprops.chain --check --step1-only  # league-average chain only (seconds); also --step2-only to --step5-only
 uv run python -m nbaprops.chain --check --reuse-step5 # skip steps 4 and 5, rerun the whole chain with the saved step 5 settings (about 22 minutes)
 uv run python -m nbaprops.chain --hazard-only [--seed 43]   # fitted hazard rule for substitutions beside the simple rule, steps 5 and 6 (about 53 minutes, 13.7 GB)
+uv run --group model python -m nbaprops.gamesim --tidy-dir data/tidy_long [--seed 43]   # G and R joint draws, 2024-25 (about 5 minutes, 7.8 GB); --dev looks at 2023-24
+uv run --group model --group torch python -m nbaprops.possjoint prepare --fold main   # in-game joint: rows, GRU inference, trees refit, team model (about 4 minutes; --fold dev needs `devgru --seed 42` and `--seed 43` first, about 25 minutes each)
+uv run --group model --group torch python -m nbaprops.possjoint team --fold main      # K1 team rest-of-game scores
+uv run --group model --group torch python -m nbaprops.possjoint run --fold main --source gru --seed 42   # K2 link and K3 learned joint, scored (about 9 minutes); --source trees, --seed 43, --fold dev; --fit-only looks at the joint fold only
+uv run --group model --group bayes python -m nbaprops.boxbayes fit --fold main   # Bayesian box-score model: NUTS and ADVI fits (about 10 minutes; --fold dev about 6)
+uv run --group model python -m nbaprops.boxbayes run --fold main [--seed 43]      # draw and score 2024-25 on both rosters (about 8 minutes); --fold dev scores 2023-24
 uv run --group model python eda/absence_adjust.py --known   # two-part absence correction (five fits, about 20 minutes)
 uv run python -m nbaprops.injuries [--dry-run]        # ESPN injury report, one fetch
 uv run python -m nbaprops.livegame [--dry-run] [--for 285]   # live game summaries from ESPN (lineups test)

@@ -572,7 +572,9 @@ earns its place on one, a player's points together with the game total.
   3.29 / 2.72 at 12 / 24 / 36); its wider ranges make pinball level at 12, 1.5% worse at 24 and
   7.3% better at 36 (0.999 against 1.078; trees 0.916). The likely cause is the in-game start,
   which sets minutes behind the pattern to zero where the fit saw the true figure (catalog I6,
-  Review). Neither rule wins outright; the simple rule stays the default.
+  Review). Neither rule wins outright. Steve's decision (2026-12-06): pre-game, use the hazard rule
+  (`chain_hazard_whole_*`); in-game, use the simple rule (`chain_whole_ingame.csv`). `--check`
+  still writes the simple rule's files and `--hazard-only` the hazard rule's.
 - **The whole chain (step 6, I5).** Lead run: earlier-games roster, team inputs from the players
   available in each simulated game, so nothing knows who appeared.
 
@@ -624,6 +626,155 @@ Lineups are stints rebuilt after the game, so nothing is live. The full
 steps 4 and 5 (about 22 minutes); `--hazard-only` runs the hazard rule beside the simple rule in
 steps 5 and 6 (about 53 minutes, 13.7 GB; the existing chain files are left unchanged).
 
+## Joint outcomes without the chain (status 2026-12-06)
+
+Catalog Part J, `nbaprops.gamesim`. Two cheap ways to get outcomes that move together while
+keeping the ahead model's forecast for every player (the chain rebuilds each stat line and loses
+on single stats). Both draw from versions A and B of `nbaprops.simulate` on the tuned walk-forward
+file; fitted on 2020-21 to 2023-24, scored on 2024-25 (the 26,331 rows of the chain's tables).
+Both know who appeared, as A and B do; the chain's lead run did not.
+
+- **G, game-linked draws.** One Gaussian copula per game over both teams' points and five normal
+  scores per player, with correlations read from the walk fold by teammate or opponent, channel
+  pair and predicted-minutes tier. With no links it is B exactly; with links no player's range
+  changes.
+- **R, resampled real misses.** A whole walk-fold game's real scores applied to today's
+  forecasts, player by rank (no shape assumed; rules for a "similar game": none, total band,
+  margin band).
+- **Team points (no line).** The team sum of the ahead model's player forecasts is not a usable
+  team forecast (on the walk fold it misses a team's points by 13.4 to 14.0, worse than a
+  constant's 10.0, because the summed predicted minutes vary with sd 25 around 240). A blend of
+  chainteams' regression and the players' points per 240 minutes gives a game total mean miss of
+  14.40 on 2024-25 (chain players 14.39, regression 14.55, closing total 14.14), team points 9.10,
+  margin 10.99 (closing spread 10.54), win log loss 0.601.
+- **What it scored.** G's single stats equal B's; R's are 0.3% to 0.4% better on points and
+  minutes pinball (the past scores carry the walk fold's calibration). Player's points with the game total: G +0.166
+  and R +0.183 against a real +0.179 to +0.183, joint chance 0.9% (G) and 0.5% (R) better than
+  the product on log loss, as the chain (0.7% to 0.8%), with joint minus product right in size
+  (+0.027 to +0.028 against a real +0.028). Two teammates: no measurable gain (pair pinball 0.04%
+  better than the same draws unlinked). Double-doubles and triple-doubles level with
+  `likelihoods`. The chain on the appeared roster still does better on the top-five pair's
+  points (pinball 2.79 against 2.86).
+- **Review (catalog J1, J2).** No leak; reruns repeat byte for byte. The gain of the joint chance
+  over the product is mostly level, not dependence: the single chances ran low in 2024-25, and
+  with them levelled the dependence is worth 0.27% (not 0.85%). On fixed marks (a player's points
+  over 9.5 to 29.5 with the game total over 215.5 to 235.5; the same events for every version,
+  `gamesim_fixed.csv`) G and R are level with each other; their joint is 0.45% to 0.55% better
+  than the product in 2024-25 and 0.28% to 0.42% worse on 2023-24, where the single chances ran
+  high. The chain is not scored on those events yet (its draws were not kept; a 53-minute rerun),
+  so "G matches the chain" holds for the size of the dependence only. Team minutes do not add up
+  in A, B, G or R (a team's drawn minutes have sd 20 to 26 across draws against a real 6);
+  scaling a team's predicted minutes to 240 cuts the ahead point's mean miss on minutes from 4.73
+  to 4.51 and on points from 4.50 to 4.40, which is the chain's appeared-roster edge. That needs
+  the list of who plays, and the appeared list carries the blowout (the number of rows in a game
+  has correlation +0.63 with the size of the final margin).
+- `python -m nbaprops.gamesim` takes about 5 minutes and 7.8 GB per seed.
+
+## In-game joint outcomes (status 2026-12-06)
+
+Catalog Part K, `nbaprops.possjoint`. Rest-of-game outcomes that move together, given the state
+at a checkpoint (minutes 6 to 42): a player's final points with the game total, two teammates, a
+player's combined totals. The players' ranges are the possession GRU's (Part H) or the
+checkpoint trees' (Part G), read and never changed. Nothing sees a line, and nothing is live
+(lineups are rebuilt after the game). Correlations and nets are fitted on the stop and calib
+games of the training seasons, which no marginal model fitted on.
+- **main:** fitted on 2020-21 to 2023-24, scored on 2024-25 (27,515 player-games, 1,315
+  games).
+- **dev:** fitted on 2020-21 to 2022-23, scored on 2023-24, with a GRU refitted on those
+  seasons (`possjoint_work/gru_dev_s42` and `_s43`).
+
+- **Team rest of game (K1).** Boosted trees on the score, possessions and the pre-game team
+  forecast. Team points miss by 8.9 at minute 6, 7.1 at 24 and 3.9 at 42; the game total by
+  14.1, 10.9 and 6.4. The pre-game forecast's share of the time left is level with the trees:
+  within 0.3% early, 0.1% to 2% behind late, and slightly ahead on the game total. So the score
+  so far adds little to the rest-of-game rate (a plain line per checkpoint on the same inputs
+  is 0.1% to 1% ahead of the trees and 0.4% to 2% ahead of the share). With the team link
+  (+0.20 to +0.30) the game total's range is right (77% to 84% inside 10-90) and so is the
+  margin's (77% to 81%; drawn independently it is too wide, 82% to 87%).
+- **Link (K2).** A Gaussian copula per game and checkpoint, with cells by channel and tier.
+  - Single stats unchanged (within 0.07%).
+  - Combined totals: 0.4% (points + rebounds) and 0.7% (points + rebounds + assists) better on
+    pinball, and inside 10-90 from 71% to 74% up to 77% to 78%, in both seasons.
+  - A player's points with the game total: correlation simulated about 0.17 against a real 0.18
+    to 0.19. 0.5% better than the product of single chances in 2024-25 (0.3% with the singles
+    recalibrated), but level in 2023-24 and 0.07% worse recalibrated.
+  - Two teammates: no better than the product in either season.
+- **Learned joint (K3).** Correlations set row by row from the state (Fisher z of the link
+  plus a small net), shrunk toward the link where a game's matrix is not positive definite
+  (three quarters of game-checkpoints, mean 0.6 to 0.8 kept).
+  - The dependence moves a lot with the state. The real correlation of a player's points with
+    his team's is 0.11 in the lowest fifth of rows and 0.35 in the highest, and the learned
+    joint matches that.
+  - Pooled scores are within 0.07% of the link.
+- **Review (2026-12-06).** All six runs repeated. One scoring error fixed (the margin's share
+  inside 10-90, above). Added: the fixed-mark table on row-events still open at the checkpoint
+  (same conclusions: the link 0.6% to 0.7% better than the product in 2024-25, level in
+  2023-24), correlations with extreme misses clipped (the trees and the GRU then agree; an
+  earlier "the link overstates the trees' links" was a few extreme rows), and a table that
+  separates what the learned nets add from the link's own spread (with the link nearly flat,
+  the real correlation runs from about 0.1 to 0.35 across fifths of what the nets add, in both
+  seasons). The learned joint does not move the scores because it changes the joint chance by
+  a third of what the link does, and the gain goes with the square of that.
+- Cost: about 9 minutes per run at 2,000 draws; dev GRU refits about 25 minutes each.
+
+## A Bayesian box-score model fitted by MCMC (status 2026-12-06)
+
+Catalog Part L, `nbaprops.boxbayes`. This is the MCMC experiment: player rates fitted jointly,
+so a player with few games borrows from players like him and each rate has its own uncertainty.
+- **The model, top down.** It is centred on the ahead model's walk-forward forecasts.
+  - Team minutes are fixed at 240 (overtime is ignored).
+  - Each team's points, rebounds, assists and threes are forecast without a line (points:
+    gamesim's blend; the others: a regression on the players' expected totals and chainteams'
+    regression), with a copula tying the eight totals of a game.
+  - The totals are split among the available players by Dirichlet-multinomial shares, so
+    teammates compete and the players add up to the team in every draw.
+  - Partially pooled effects shift each player's rate and minutes: an experience x tier cell, a
+    role mean, a lasting player effect and a one-season effect.
+- **The fit.** NUTS in numpyro (new `bayes` dependency group), 4 chains x (1,500 + 1,500), on sums
+  per player-season-cell; ADVI beside it.
+  - Row-level NUTS ran over 15 minutes for 600 iterations of one stat, so the fit uses sums.
+  - Fit seasons 2020-21 to 2023-24: largest R-hat 1.009, smallest ESS 358, divergences 0 to 3
+    per stat, about 10 minutes in all.
+  - The player effects are small: a player's lasting spread is about 2% for points, rebounds
+    and assists and 3% for threes; the season spread is 5% for assists.
+  - A held-season game updates each player's effect with his earlier games of that season only
+    (checked in review: outcomes at or after a tip-off do not move its forecast). The spreads
+    are held at their posterior means, so it is not a full posterior predictive.
+  - The share concentration's prior is bounded since the review. Unbounded, one chain at MCMC
+    seed 43 ran off to 4 x 10^13 for rebounds, a numerical failure; it is 572 to 581 at both
+    seeds now.
+- **Scores on 2024-25** (fitted on 2020-21 to 2023-24; every development look was on 2023-24).
+  - Earlier-games roster (who plays is drawn; the only roster usable before a game): level
+    with version A on points (mean miss 4.470 against 4.467), 0.2% to 0.4% behind on rebounds
+    and assists, and 2.6% behind on minutes. It is 3.6% ahead of the chain on points and 6.7%
+    ahead on minutes.
+  - Appeared roster (knows who played, so not a pre-game result): 2.5% ahead of A on points,
+    0.7% ahead of scaling minutes to 240 (pinball 0.8%), 0.3% to 0.4% on rebounds and assists,
+    and 4.6% ahead of A on minutes. The rescaling gain is all from knowing who appeared:
+    scaling a drawn roster to 240 is behind A. On minutes it is 7% where 9 or fewer or 12 or
+    more of the team appeared and 0.9% where 10 or 11 did.
+  - Team coherence: team points from the players' sums miss by 9.2 (A 11.4 earlier-games, 14.1
+    appeared) with 81% inside 10-90 (scaling to 240: 9.7 to 10.0, 94% to 96%, too wide). The
+    margin's win log loss is 0.609 against A's 0.684. These are the team forecast's own scores
+    (gamesim's blend), dealt out so the players add up to it.
+  - Fewer than 10 career games (621 rows): 3.8% ahead of the 240 yardstick on points on the
+    appeared roster. On the earlier-games roster 1.3%, with a bootstrap interval of -3.3% to
+    +0.6%; on 2023-24 nothing on either roster. Not a supported gain.
+  - Teammates of an out regular, appeared roster: the points bias falls from -1.14 (A) to -0.15,
+    most of it from plain rescaling (-0.33). This is "if we were told he is out"; the box score
+    told it. On the earlier-games roster nothing is gained, because the roster does not know.
+  - A player's points with the game total: the simulated correlation is right (0.164 against a
+    real 0.169), and the joint chance is 0.3% better than the product of single chances in
+    2024-25 but worse in 2023-24, as with gamesim.
+  - Seed 43 moved every single-stat mean miss by 0.32% or less.
+- **What MCMC bought.** The scores gained nothing over ADVI (within 0.2%), even though ADVI
+  understates the effect spreads. The player effects alone (version P) are level with or behind
+  the 240 yardstick. What the model adds is the top-down team totals and shares, not the MCMC
+  part, and on the usable roster that is coherence, not a better single-stat forecast.
+- **Reviewed 2026-12-06** (catalog L1 and L2, Review): refits and reruns repeat exactly; one
+  soft leak fixed (the availability chance used this game's prediction, which exists only for
+  players who appeared); numbers above are after the fixes and moved by 0.25% or less.
+
 ## What is not done
 
 - Running the pinned model against every sportsbook's main line and alternate rungs.
@@ -651,18 +802,34 @@ steps 5 and 6 (about 53 minutes, 13.7 GB; the existing chain files are left unch
   the padding mask or of the split in `prepare`; `--tip-off` not run. Comparing with in-play
   prices (`data/inplay`) is the next step and has not been started.
 - Still wanted by Steve, not started (carried over from the week-ahead plan, 2026-12-03):
-  1. MCMC: a hierarchical model of per-36 rates, whose draws can feed the simulation.
+  1. MCMC: built (catalog Part L, `boxbayes`, section above); its draws do not yet feed
+     `likelihoods` or the weekly sheet.
   2. The rest of the Monte Carlo plan: version C, charts, two teammates together.
   (The sequence model on in-game data is built: catalog Part G. The Markov chain of possessions
   is built: catalog Part I and the section above.)
 - Possession work (catalog Part H; the possessions table, its sequence input, the network and
   the step trees are built; the Markov chain is built too, see the next item): comparing the in-game and possession models
   with in-play prices (`data/inplay`); live use (the stints are reconstructed after the game, and
-  nothing captures who is on the floor in real time); MCMC; simulation version C; Part C tracking
+  nothing captures who is on the floor in real time); simulation version C; Part C tracking
   data. Open choices for Steve: attention model C (not run, 1 second over its rule), two more
   seeds of the history-hidden model, more trees for the minutes step trees (at the 1,500 cap),
   and a partial step at the checkpoint clock to remove the read handicap (needs a rebuild and a
   retrain).
+- Joint outcomes (catalog Part J): a team forecast coherent with the players' forecasts (their
+  team sums are not usable); G or R behind `likelihoods` and the weekly sheet for joint markets
+  (not done); the game total's link to blowout minutes is not in G (its copula is linear); the
+  chain scored on the fixed marks (`chainjoint.fixed_mark_events`, needs a chain rerun); a
+  version whose team minutes sum to 240 (a new version beside B, it changes every range).
+- Bayesian box-score model (catalog Part L): not in `likelihoods` or the weekly sheet; the
+  hyperparameters are not refitted through a season; overtime is ignored; the earlier-games
+  roster's minutes are 2.5% behind A (scaling a drawn roster to 240 adds noise); within a player
+  the stats' shares are independent given the team totals; the rebounds share concentration
+  is weakly identified (a second MCMC seed ran it off to a plain multinomial; catalog L1).
+- In-game joint (catalog Part K): a learned dependence that is positive definite by
+  construction (a per-team factor model with loadings from the state), a heavier-tailed team
+  link for the margin, learned opponents' and cross-channel teammate links, options (ii) and
+  (iii) of the brief (a joint head on the GRU, a residual net on draws); the trees' real links
+  with the team are lower than the GRU's and the link overstates them (cause not known).
 - Markov chain (catalog Part I), open items:
   - Substitutions: the fitted hazard model (I6) gives real churn and honest minute ranges but a
     worse point forecast than the simple rule (3.4% on the honest roster, worst in blowouts) and
