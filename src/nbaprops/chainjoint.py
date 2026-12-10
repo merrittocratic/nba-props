@@ -371,10 +371,13 @@ def real_check(rows: pd.DataFrame, pairs_real: float) -> dict:
     return player_check(rows, d, one, None, pairs_real)
 
 
-def ingame_scores(tidy: Path, rows: pd.DataFrame, d: dict, minute: int) -> pd.DataFrame:
+def ingame_scores(tidy: Path, rows: pd.DataFrame, d: dict, minute: int,
+                  mask: np.ndarray | None = None) -> pd.DataFrame:  # fmt: skip
     """The chain from the real state after minute against the saved in-game models, on the
     rows they share with the walk rows: median miss, pinball (also with every model's quantiles
-    rounded to whole numbers), inside 10-90 of the final."""
+    rounded to whole numbers), inside 10-90 of the final. mask (rows, sims): the simulated
+    games each row is read on (nbaprops.gamenet's roster known at the checkpoint); default
+    all."""
     keys = ["espn_game_id", "espn_player_id"]
     ig = pd.read_parquet(
         tidy / "ingame_predictions.parquet",
@@ -390,13 +393,15 @@ def ingame_scores(tidy: Path, rows: pd.DataFrame, d: dict, minute: int) -> pd.Da
     pp = pp.astype({"espn_game_id": str, "espn_player_id": str})
     base = rows[["espn_game_id", "pid"]].rename(columns={"pid": "espn_player_id"})
     base["r"] = np.arange(len(rows))
+    if mask is None:
+        mask = np.ones((len(rows), next(iter(d.values())).shape[1]), bool)
     m = base.merge(ig, on=keys).merge(pp, on=keys)
     r = m.r.to_numpy()
     out = []
     for t, fc in IG_TARGETS.items():
         y = m[fc].to_numpy(float)
         meth = {}
-        med, q, mean = cs.summarise(d[t][r], np.ones((len(r), d[t].shape[1]), bool))
+        med, q, mean = cs.summarise(d[t][r], mask[r])
         meth["whole chain"] = (q, mean)
         for mod in IG_SAVED + IG_POSS:
             meth[mod] = (m[[f"{mod}__{t}__{c}" for c in QN]].to_numpy(float), None)

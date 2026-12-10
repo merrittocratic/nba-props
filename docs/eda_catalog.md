@@ -5460,3 +5460,933 @@ in a `data/tidy_long/pricecompare_*` file, on 2024-25 unless named.
   own forecasts to fix: for players with a line, points and the combined totals run about 2 points
   of chance low and threes about 1.5 high. Not fitted here. The blend and the return table are
   step 2 results, not betting advice.
+
+---
+
+## Part N: a learned game simulator (2026-12-10; fitted and scored on the laptop)
+
+`nbaprops.gamenet` is a network that plays a whole game one possession at a time: the game the
+Markov chain of Part I plays, with the chain's counted tables replaced by learned conditionals.
+**Everything ran on the laptop**: data preparation, the fits (CPU), the draws (the laptop's GPU)
+and the scorer. The Databricks GPU job (`deploy/databricks/gamenet/`) was built and never run:
+the workspace's GPU service is not enabled. Nothing sees a betting line. Method and rules are in
+the module docstring. Reviewed twice on 2026-12-10: before any real fit (N, Review: the loss, the
+sampler's masks, the fit's speed and the compute estimate) and after the first real run (N3,
+Review: what the in-game runs knew, where the points go, the runs on dev and a second seed). N1
+and N2 are as written before the real runs; the real scores are in N3.
+
+Folds as boxbayes (Part L): **main** fits 2020-21 to 2023-24 and scores 2024-25 (the 26,331 rows
+of the 1,231 games of I4 to I6, J1 and L2); **dev** fits 2020-21 to 2022-23 and scores 2023-24.
+Ten percent of fit-season games (by game, seed 42) are "stop" games for early stopping. Nothing
+after 2024-25 is read. Rosters as Part L: the **earlier-games roster** is the lead (who plays is
+drawn); the **appeared roster** knows who played; the **strict roster** is the lead with every
+forecast from before the game. In-game there are two: one that knows who appears later and one
+that knows only the game so far (N3, Review).
+
+### N1. Design and data
+
+- **Hypothesis:** learned conditionals given each player's pre-game forecast fix the chain's
+  weak parts (the credit's 1% to 2% loss, narrow ranges, substitution churn) while keeping what
+  the chain earns (a player's points with the game total), because one network sees the whole
+  state: score, clock, both fives, every player's minutes and stats so far and his forecast.
+- **Built** (`nbaprops.gamenet`):
+  - **Step:** one possession of the possessions table (Part H). Before each possession each team
+    may change players (how many, 0 to 5; who comes off; who comes on, from the available bench).
+    Then the ending (the chain's six; an end of period takes the rest of the clock, so it cannot
+    be drawn with more than 72 seconds left), its points (0 to 4), its length (22 bins, uniform
+    inside a bin, never past the clock), the offensive rebounds (0 to 3), and pointers over the five on
+    the floor (plus a "team" entry) for the scorer, the assister, each offensive rebounder and
+    the defensive rebounder. The next possession goes to the other side; the period rule and
+    overtime as in the chain.
+  - **Five a side at every step by construction**, so a team's minutes are exactly 5 x the
+    game's length: 240 in regulation, 25 more per overtime. Stats are credited only to the five
+    on the floor (tests).
+  - **Players described by features known before tip-off,** never per-player ids. The ahead
+    model's walk-forward forecast (predicted minutes, per-36 rates and counts for the four
+    stats; a player without a row for this game takes his latest earlier row, else a
+    no-forecast flag). His rank and top-five flag on the roster (recomputed in each simulated
+    game among the players available in it, which is how the fit saw them). His usual on-floor
+    pattern
+    (chainsubs' history: last 20 games plus season to date, strictly before the date, 3
+    pseudo-games of the league shape), in eight 6-minute blocks, and his number of earlier
+    games. Team inputs: each side's points per possession for and against and possessions per
+    game over its earlier games of the season, shrunk to the earlier seasons' league.
+  - **Network** (436,310 parameters). A player MLP gives each rostered player a 64-vector from
+    his descriptors and his state so far. A team is the masked mean of those vectors over its
+    five, and over its available bench. It is a mean, and the count is not an input, so roster
+    size is not read. A GRU cell (128) carries the game's history. The heads are small MLPs, and
+    the pointers score each player's vector against the step's context.
+  - **Training:** teacher forcing on real games. The loss is the sum of every head's negative
+    log-likelihood, per possession, and each term is the log chance of what the sampler would
+    draw. A set of players changed is the exact chance of the set (every order it can be drawn
+    in, at most 120). A possession that ran to the end of the clock is the chance that its
+    length reaches the clock. A real target the sampler cannot draw is left out and counted (55
+    of 943,238 fit and stop possessions on main). AdamW (lr 2e-3, weight decay 0.01), gradient
+    clip 1, batch 32 games (64 in the GPU job). Early stopping on the stop games, which are fit-
+    season games (patience 3, at most 30 epochs). A checkpoint every epoch; a rerun resumes, and
+    a fit that has stopped early is not trained further. bf16 autocast on CUDA.
+  - **One `step` function** gives both the log-likelihoods (real actions) and the draws, so the
+    two cannot drift apart. The fit calls it once for all the possessions of a batch: with real
+    actions the state before each step is a running sum of the data, and only the GRU needs a
+    loop over the steps. The sampler calls it once a step. A test holds the two to the same loss
+    and gradients.
+  - **Sampling:** batched roll-outs on the device, 400 games per matchup. Pre-game runs start
+    from the tip on both rosters. In-game runs start after minutes 12, 24 and 36 on the appeared
+    roster: the real possessions of the periods played go through the same step with real
+    actions, then the network plays on. Seed 42. One torch generator per chunk, so the draws
+    from one saved model repeat exactly on the same device and chunk size (tested on the CPU,
+    checked on MPS). A refit does not repeat bit for bit (Review).
+- **Departures from the recommended design, and why:**
+  - Substitutions are offered before every possession, not only at dead balls. The data records
+    lineups at each possession's first action, so that is the finest step there is. The network
+    sees the ending just played and learns that a change after a live-ball rebound is rare.
+  - Team strength comes from season-to-date points per possession and pace, not chainteams'
+    rate offsets. This keeps the module free of the chain's machinery. It is the likeliest
+    reason for the game total to come out a little behind the chain (expectation below).
+  - The credit gives all of a possession's points to one scorer, the player with the most. Two
+    players scored in 3,047 possessions (0.26%).
+  - A GRU cell with masked-mean pooling, not a transformer. Sampling is step by step anyway, so
+    a recurrent state is the cheap way to carry history, and one cell serves both paths.
+  - Scoring runs on the laptop, not the GPU. It reads the repo's tables and the saved
+    yardsticks, and it takes seconds.
+  - No fouls. The chain has none either, but foul trouble drives real substitutions.
+  - Earlier-games availability is drawn per simulated game from chainsubs' counted chance (as
+    the chain), not boxbayes' refined chance.
+- **Data** (`prepare`, 17 s main, 14 s dev, about 4.7 GB peak):
+
+  | | main | dev |
+  |---|---|---|
+  | Games fit / stop / held | 4,293 / 477 / 1,231 | 3,185 / 354 / 1,231 |
+  | Possessions (steps) | 1,187,157 | 943,238 |
+  | Held rows (walk-forward) | 26,331 | 26,427 |
+  | Held rows off the earlier-games roster | 423 | 414 |
+  | Players a side, appeared / earlier-games roster (mean) | 10.6 / 18.3 | 10.6 / 18.6 |
+  | Slots a side, largest (appeared / earlier) | 16 / 29 | 16 / 33 |
+  | Folder to upload (`data/tidy_long/gamenet/<fold>/`, with the strict roster) | 72.6 MB | 60.3 MB |
+
+  - The earlier-games roster lists 18.3 players a side because it holds everyone from the
+    team's earlier games this season; each is available with his counted chance.
+  - 18 side-possessions (main) were not five a side; each takes the five of the nearest step.
+  - Six roster members are on the floor in the stints but have no walk-forward row; they are
+    flagged no_forecast.
+  - **Credit check** (main; dev within 0.1 point): the step credits rebuild each player's real
+    totals from the events.
+
+    | | Player-games equal | Share of the real total credited |
+    |---|---|---|
+    | Points | 94.1% | 99.8% |
+    | Rebounds | 97.4% | 99.4% |
+    | Assists | 99.6% | 99.9% |
+    | Threes | 99.9% | 99.9% |
+
+    Points are the loosest. Against the real box score of the 26,331 held rows: equal in
+    94.5% of player-games, mean absolute gap 0.07 points, 1.1% off by more than 1 and 0.3% off
+    by more than 2, at most 4; the credited total is 0.2% low (players with 20 or more points
+    0.07 low on average). Two players scored in 589 of the 243,919 held possessions, and 62% of
+    those second scorers had free throws only. Rebounds: 96.7% equal, mean gap 0.03. The scores
+    compare the draws with the real box score, so this gap counts as model error. The team's
+    points from the steps are 0.12 a game below the real score (points by the defence are left
+    out).
+- **Real churn** on the 1,231 held games, by the sampler's counters: a new five in 8.6% of
+  team possessions (not period starts), runs of one five of 10.3 possessions, and a new five at
+  81% of period starts. The chain's real figures are 8.5% and 10.4.
+- **Leaks:**
+  - Normalisation, the allowed (ending, points) pairs, the defensive-rebound rule, the league
+    shape and the availability table are all counted on fit (or fit-season) games only.
+  - The descriptors and team inputs of a game are unchanged when that game and every later
+    game are removed or altered. This is tested on synthetic tables.
+  - The walk-forward forecast is the ahead model's out-of-sample prediction for the season.
+- **Inherited and named:**
+  - On the earlier-games roster, a player who appeared takes this game's walk-forward forecast;
+    one who did not takes his latest earlier one. This is chainsubs.earlier_roster's rule, used
+    by the chain and boxbayes. A row exists only for players who appeared, so a fresh forecast
+    marks a player who played. Measured on the 45,040 members of the 2024-25 earlier-games
+    rosters: 57.6% have a fresh row; for them the fresh forecast and the latest earlier one
+    (median 2 days old) differ by 1.65 minutes and 0.92 points on average, and the fresh one is
+    the better forecast (minutes miss 4.72 against 5.02). The players who did not appear have
+    forecasts a median 8 days old (a tenth over 68 days). The network has no input for a
+    forecast's age and is fitted on fresh forecasts only, so it cannot read who played from
+    this. The **strict roster** (same members and slots, every forecast from before the game)
+    is sampled beside it to bound the effect; it also pays for older forecasts, so it is an
+    upper bound, not the size of a leak.
+  - Training uses the appeared rosters of the fit games, so the network never sees a listed
+    player who does not play. In sampling, "available" therefore means "appears": each listed
+    player is in a simulated game with his counted chance (10.6 a side on average, against
+    10.5 who really appeared; the chance is well calibrated by tenth: 0.11 against 0.11, 0.65
+    against 0.64, 0.92 against 0.91), and the rest are left out of that game.
+  - Lineups are the stints rebuilt after the game, so nothing here is live.
+
+### N2. Smoke run and compute estimate
+
+- **Expected (before the first smoke run):** about 15 to 25 s for one epoch on 300 games on the
+  CPU. The per-possession NLL falls from about 14.7 (untrained) to 11 to 13. Untrained or
+  one-epoch games are too short. The scorer runs end to end on 20 games.
+- **First smoke run** (the builder's, before the review; its files are kept as
+  `*_smoke300_builder_before_review`): one epoch on 300 games in 15.1 s, train NLL 11.65, stop
+  NLL 9.11 by the old loss; game totals 45 to 50 points short.
+- **Expected (before the review's smoke run):** with the faster loss, about 3 s an epoch. Stop
+  NLL 7 to 8 after 15 epochs (the exact set term makes it lower than the old loss at the same
+  weights). Team points 100 to 118 against a real 113, possessions 190 to 215 against a real
+  199, a new five in 5% to 15% of team possessions. If points stayed 45 short with the
+  possession count right, that would be a bug, not undertraining.
+- **Review's smoke run** (laptop CPU, M2 Max; `fit --max-games 300 --epochs 15`, then `sample
+  --max-games 40 --sims 40 --model-tag _smoke300`, then `score`; files in
+  `data/tidy_long/gamenet/main/*_smoke300`):
+  - Fit: 15 epochs of 10 batches of 32 games, 0.27 s a batch, 44 s in all. Stop NLL 8.92 after
+    one epoch, 7.93 after 15 and still falling.
+  - Sample: 6 to 8 s per run of 1,600 simulated games, all six runs (the 40 games are spread
+    over the season; the first games of a season have thin earlier-games rosters).
+  - The game moves toward the real one with training, so the short games were undertraining:
+
+    | 40 held games | Real | One epoch (builder) | 15 epochs |
+    |---|---|---|---|
+    | Team points | 113.1 | about 90 | 104.6 |
+    | Possessions a game | 198.8 | | 187.1 |
+    | A new five, share of team possessions | 8.8% | | 8.5% |
+    | Run of one five (possessions) | 10.1 | | 10.3 |
+    | A new five at a period start | 79% | | 81% |
+
+    The 15-epoch net still loses time two ways: it draws an end of period with 38 seconds left
+    on average (real: 8), and its possessions are 1 second too long (15.4 against 14.3). Both
+    are fit quality on 300 games. Before the review an end of period could be drawn at any
+    clock; it is now masked above 72 seconds.
+  - Score: every table was written (three pre-game runs, three in-game). The scores are of a
+    toy fit on 40 games and are not reported.
+  - Box score: team minutes equal 5 x the game's length in every simulated game; the players'
+    points sum to 99.9% of the team's (the rest is the "team" entry) and never exceed it.
+- **Timings measured on the laptop** (speed does not depend on the weights):
+  - Training, seconds per batch (forward and backward over whole games):
+
+    | Batch | CPU, after review | CPU, step by step (before) | MPS, after review |
+    |---|---|---|---|
+    | 32 games | 0.27 | 1.57 to 1.96 | |
+    | 64 games | 0.47 | 1.97 | 0.38 |
+    | 128 games | about 1.0 | 2.74 | |
+
+    Before the review the loss ran the whole network once per step: about 246 Python steps of
+    a few hundred small operations each (profiled: 0.92 s forward and 0.82 s backward for 32
+    games, almost none of it arithmetic). Now the heads run once over every possession of the
+    batch and only a GRU cell loops. Peak memory 4.2 GB at batch 64, 7.2 GB at 128 (CPU,
+    resident, with the data).
+  - Sampling, per simulated game per loop step (the loop runs until the longest game in the
+    chunk ends). Unchanged by the review, and measured again on MPS with 16,000 games on the
+    device: 2.8 us (appeared), 4.2 us (earlier-games), 3.2 us (in-game from minute 24, where
+    the loop also replays the played part).
+
+    | Sims on the device | Roster | CPU | MPS |
+    |---|---|---|---|
+    | 16,000 | appeared | 7.8 us | 2.9 us |
+    | 16,000 | earlier-games | 10.5 us | 4.3 us |
+    | 40,000 | appeared | | 3.1 us |
+    | 40,000 | earlier-games | | 4.3 us |
+
+    A 40,000-game chunk on the 29-slot earlier-games roster peaks at 4.6 GB resident on the CPU,
+    so 100 games x 400 sims per chunk fits an A10's 24 GB.
+- **Size of the work:**
+  - Main fit: 4,293 games, 68 batches of 64 per epoch, about 850,000 possessions per epoch.
+  - Dev fit: 3,185 games, 50 batches.
+  - Sampling one seed on main: 6 runs (three pre-game rosters, three in-game starts) x 1,231
+    games x 400 = 2.95 million simulated games, about 250 to 270 loop steps each.
+- **Laptop estimate (from the measurements above):**
+  - Main fit: 68 batches x 0.47 s is about 35 s an epoch with the stop games. 10 to 30 epochs
+    is 6 to 18 minutes on the CPU; 15 epochs, 9 minutes.
+  - One seed's draws on MPS: appeared pre-game 6 minutes, earlier-games and strict 9 minutes
+    each, three in-game runs 7 minutes each: about 45 minutes.
+  - Main one seed about 55 minutes; dev (fit and three pre-game runs) about 30; a second seed
+    55. **All three: about 2.3 hours of laptop compute.**
+- **A10 GPU-hour estimate.** An ESTIMATE, not a measurement: nothing has run on a GPU. The
+  assumptions:
+  - A CUDA batch of 64 takes 0.1 to 0.5 s (the CPU takes 0.47; what is left is one large pass
+    and about 250 small GRU-cell calls). 10 to 30 epochs. So the fit is 1 to 17 minutes.
+  - Sampling on the A10 is 1 to 2 times faster than the M2 Max GPU: 22 to 45 minutes a seed on
+    main, 12 to 23 on dev.
+  - Job start-up (environment install) 5 to 15 minutes per job. Unverified.
+
+  | Job | Fit | Sample | Total (with start-up) |
+  |---|---|---|---|
+  | Main fit + sample, seed 42 | 1 to 17 min (central 4) | 22 to 45 min (33) | 0.5 to 1.3 h (central 0.8) |
+  | Dev fit + pre-game sample | 1 to 12 min (3) | 12 to 23 min (17) | 0.3 to 0.85 h (0.5) |
+  | Second seed (main, 43) | as main | as main | 0.5 to 1.3 h (0.8) |
+  | All three | | | **1.3 to 3.4 A10-hours, central about 2.1** |
+
+  - The fit's wall-clock cap (150 minutes, checked after each epoch) and the job timeout (240
+    minutes) bound any one job at 4 hours.
+  - **Cost:** the A10's serverless DBU rate is not known here. Read it from the first run's
+    billing (`system.billing.usage`, as the tuning job's README describes) before the full runs.
+    Cost = A10-hours x DBU per hour x $ per DBU.
+- **What it means:**
+  - The builder's estimate (1.8 to 8 A10-hours, central 3.7, and about 3 hours on the laptop)
+    rested on the slow loss. With the fit at minutes, sampling is nearly all of the work, and
+    the laptop's GPU does one seed in about 45 minutes.
+  - The GPU job buys no speed worth paying for. Its value is not tying up the laptop for two
+    hours. Steve decides.
+  - Not built, and the next things to try if sampling cost matters: refilling finished slots
+    (finished games idle for about 25% of loop steps), skipping the heads on the replayed part
+    of an in-game run, and bf16 sampling.
+
+### N3. Scores
+
+**Expected** (written 2026-12-10, before any real fit; seed 42, 400 games per matchup, on the
+same rows as the chain, gamesim and boxbayes). Yardsticks on the 26,331 main rows, mean miss of
+the median, then pinball:
+
+| | Points | Rebounds | Assists | Threes | Minutes |
+|---|---|---|---|---|---|
+| Version A | 4.471, 1.655 | 1.849 | 1.265 | 0.825 | 4.702, 1.766 |
+| Chain, simple rule, earlier-games | 4.633 | 1.902 | 1.324 | 0.840 | 4.992 |
+| Chain, hazard rule, earlier-games | 4.636 | 1.912 | 1.321 | 0.843 | 5.165 |
+| Boxbayes BB, earlier-games | 4.470, 1.655 | 1.856 | 1.268 | 0.827 | 4.820, 1.818 |
+| Chain, simple rule, appeared | 4.484 | | | | 4.524 |
+| Boxbayes BB, appeared | 4.359 | | | | 4.479 |
+
+- **Single stats, earlier-games roster (the lead):**
+  - Between the chain and the ahead model, nearer the ahead model: points 4.52 to 4.65 (1% to
+    4% behind A, 0% to 2.5% ahead of the chain); rebounds 1.87 to 1.92; assists 1.28 to 1.33;
+    threes 0.83 to 0.85; pinball in the same order.
+  - Why: the pointers see each player's forecast directly, so the share of the stat should beat
+    the chain's counted shares. But a stat line is still the sum of about 200 drawn choices, and
+    a small bias in any head compounds; the ahead model is fitted to the stat itself.
+  - Behind boxbayes BB on every stat (1% to 4%): BB keeps the ahead model's forecast as its
+    centre, and this network does not.
+- **Strict roster (earlier forecasts only), beside the lead:** 0.5% to 3% behind the
+  earlier-games roster on points (4.55 to 4.75) and 1% to 5% behind on minutes, because its
+  forecasts are older (the forecast itself is 6% worse on minutes for the players who appeared),
+  not because a leak was closed. A gap much larger than that would mean the lead reads
+  something from the fresh rows.
+- **Minutes, earlier-games roster:** 4.75 to 5.00, 1% to 6% behind A. Ahead of the hazard rule
+  (5.165), level with or ahead of the simple rule (4.992), level with or behind BB (4.820). Drawn
+  availability costs here as it does for BB.
+- **Ranges:** points 79% to 84% inside 10-90 (the chain 79%, A 84%); combined totals 75% to 81%
+  (the chain 71% to 73%); minutes 78% to 86% (the simple rule 69%, the hazard rule 85%). The
+  GRU and the learned heads give game-to-game spread the chain's tables do not.
+- **Appeared roster:** level with A to 2% ahead on points (4.38 to 4.50); minutes 4.45 to 4.65.
+  This roster knows who played.
+- **Game total and margin** (the closing line is a yardstick only):
+  - Game total mean miss 14.3 to 14.8. The chain had 14.34, gamesim 14.40, the closing total
+    14.14. The simpler team inputs may put it a little behind the chain.
+  - Margin within 5% of the chain's mean miss, its sd 15.0 to 16.5 (real 15.9), inside 10-90 by
+    the signed rule 76% to 82%.
+  - Overtime 3.5% to 5.5% (real 4.9%; the chain 3.4%). The network sees score and clock, so
+    late, close play is in its reach even without fouls.
+- **Player's points with the game total:**
+  - Correlation +0.15 to +0.20 against a real +0.177 (the chain +0.165, G +0.166).
+  - On the fixed marks, the joint chance 0.2% to 0.6% better than the product of its own single
+    chances on log loss, as the chain and G. The single chances' level moves this by season
+    (J1 Review), so dev may show the opposite sign.
+- **Two teammates:** correlation -0.03 to +0.01 against a real -0.030. No gain over the
+  product, as for the chain and G.
+- **Double-doubles:**
+  - 7% to 8.5% against a real 8.5% (the chain 7.2%).
+  - Log loss 1% to 4% behind `likelihoods`; the triple-double still understated.
+- **Substitution realism:** a new five in 7.5% to 9.5% of team possessions (real 8.6%), runs of
+  9 to 12 possessions (real 10.3), a new five at 70% to 90% of period starts (real 81%).
+  Possessions a game 198 to 203 (the table has 197.8; the sampler plays about two short
+  end-of-period possessions more), and no game cut at the 420-step guard. This is
+  the part where the network should beat the simple rule (13.4%, 7.1) clearly and match the
+  hazard rule (9.1%, 9.8).
+- **In-game** (appeared roster; pinball of the final total against the checkpoint trees and
+  gru_ens):
+  - Minutes 2% to 8% behind the trees at 12, 24 and 36 (the chain was 4% to 18% behind).
+  - Points within 0% to 3% of the trees at 12, and 1% to 5% behind at 36.
+  - Behind gru_ens on every target. The possession GRU is fitted to the rest of the game
+    itself; this network rebuilds it.
+- **Dev (2023-24):** the same order of methods, with the scores within the season-to-season
+  spread the other parts show.
+- **What would change the plan:**
+  - If the earlier-games single stats come out no better than the chain's, the learned credit
+    has bought nothing, and the network is worth keeping only for churn and joint outcomes.
+  - If they come out level with A, it is a candidate for joint markets in `likelihoods`.
+
+**Expected before the second review's runs** (written 2026-12-10 after the first real run, main
+seed 42, and before each of these was run):
+
+- **In-game on the roster known at the checkpoint** (`fair`, seed 42; the run above handed the
+  simulator everyone who appears later): the edge over the checkpoint trees shrinks. Minutes
+  pinball level with the trees to 4% ahead at 12 (it was 7.5% ahead), within 2% either side at
+  24 and 36. Points within 1.5% either side at every checkpoint. On the rows of players who had
+  not yet played at the checkpoint the fair version is clearly worse than the one that knows
+  they will play; on the rows of players who had played, the two differ by under 2%.
+- **Dev fold (2023-24), seed 42:** the same order as main. Earlier-games roster points 1% to 3%
+  behind boxbayes BB's dev figure, minutes 2% to 6% behind it; game total 2 to 5 points low on
+  average (the stop games of the fit seasons are 3.6 low); overtime 1.5% to 3% of games against
+  a real 4% to 6%; a new five in 8% to 9.5% of team possessions. Fixed marks: the joint chance
+  worse than the product of its own single chances by 0.1% to 0.5%, the sign every earlier
+  method showed in 2023-24.
+- **Main, seed 43:** the fit stops between epoch 12 and 25 with a stop NLL within 0.01 of seed
+  42's. Single stats within 0.6% of seed 42 (earlier-games points 4.51 to 4.57, minutes 4.97 to
+  5.03); game total mean miss within 0.2; in-game pinball within 1% at every checkpoint. The
+  average length of a possession is free to drift by about 1% between fits (teacher-forced, seed
+  42's length head is 0.15 s short on its own fit games), so the game total's level may move by
+  2 to 3 points between seeds.
+
+- **Main, seed 43, lead roster redrawn with the corrected length draw** (written after seed
+  43's scores and before this run; `--length-draw fit`, kept apart under the tag `_fitdraw`).
+  Seed 43 plays 8 possessions a game short with the even draw, and on its stop games the
+  corrected draw is the nearer one (total 1.0 high against 6.8 low). Expected on 2024-25: game
+  total mean miss 14.8 to 15.1 with the median 1 to 2.5 points high (it was 15.72 and 6.4 low);
+  points and minutes within 0.5% of the even draw's 4.529 and 5.018; overtime still about 2%.
+
+**Observed** (2026-12-10). Three runs were made on the laptop, one at a time: main seed 42, dev
+seed 42 and main seed 43. Each fit ran on the CPU (batch 64) and each set of draws on the
+laptop's GPU, 400 games per matchup. The Databricks GPU job was never run: the workspace's GPU
+service is not enabled, so the laptop did the whole plan. Every number here was recomputed or
+re-derived in the second review (N3, Review, below). What to keep in mind:
+
+- **The lead is the earlier-games roster**: who plays is drawn, not known. The appeared roster
+  knows who played. The strict roster is the lead with every forecast from before the game.
+- **The ahead model's kept lists were chosen on 2024-25** (walkforward's own caveat), and its
+  forecasts describe the players here. The main fold is therefore not a clean test of anything
+  built on them; the dev fold has the same forecasts one season earlier.
+- **Lineups are rebuilt after the game**, so no in-game number here is live.
+- Nothing sees a betting line. The closing line is a yardstick only.
+- Numbers are main seed 42 unless a table says otherwise. The mean miss is of the median.
+
+**Fits.** Main seed 42: 19 epochs of 68 batches, 32 s each, 10 minutes; best stop NLL 7.710
+(epoch 16). Draws: nine runs, 70 minutes (pre-game 8.6, 8.6 and 6.2; in-game 6.4 to 6.6 on the
+appeared roster and 8.9 to 9.1 on the roster known at the checkpoint). Scoring: 20 s.
+
+**Single stats, pre-game, 26,331 rows** (mean miss, then pinball where given):
+
+| | Points | Rebounds | Assists | Threes | Pts+reb+ast | Minutes |
+|---|---|---|---|---|---|---|
+| **gamenet, earlier-games roster (lead)** | **4.540, 1.690** | 1.876 | 1.310 | 0.836 | 6.041 | **5.000, 1.901** |
+| gamenet, strict (earlier forecasts only) | 4.612, 1.716 | 1.896 | 1.325 | 0.844 | 6.147 | 5.186, 1.967 |
+| gamenet, appeared roster (knows who played) | 4.328, 1.600 | 1.798 | 1.275 | 0.819 | 5.639 | 4.223, 1.586 |
+| Ahead model, version A | 4.471, 1.656 | 1.849 | 1.265 | 0.825 | 5.864 | 4.702, 1.766 |
+| Boxbayes BB, earlier-games | 4.470, 1.655 | 1.856 | 1.268 | 0.827 | 5.894 | 4.820, 1.818 |
+| Chain, simple rule, earlier-games | 4.633, 1.729 | 1.902 | 1.324 | 0.840 | 6.158 | 4.992, 1.945 |
+| Chain, hazard rule, earlier-games | 4.636, 1.725 | 1.912 | 1.321 | 0.843 | 6.195 | 5.165, 1.967 |
+| Boxbayes BB, appeared | 4.359 | | | | | 4.479 |
+| Chain, simple rule, appeared | 4.484 | | | | | 4.524 |
+
+Against the expectation:
+
+- **Lead, single stats: as expected.** Points 4.540 (expected 4.52 to 4.65): 1.5% behind version
+  A and 2.0% ahead of the chain. Rebounds 1.876, assists 1.310, threes 0.836, all inside their
+  ranges. Behind boxbayes BB on every stat (points 1.6%), as expected. The learned credit does
+  buy something over the chain's counted shares, and it does not reach the ahead model.
+- **Lead, minutes: at the poor end.** 5.000 (expected 4.75 to 5.00): 6.3% behind A, level with
+  the chain's simple rule (4.992) and 3.7% behind BB. Drawn availability costs most in
+  blowouts (5.12 where the final margin is 20 or more, against 4.03 on the appeared roster).
+- **Strict roster: as expected.** Points 1.6% behind the lead, minutes 3.7% (expected 0.5% to
+  3% and 1% to 5%). The forecast itself is 2.2% worse on points and 6.3% worse on minutes when
+  it is the latest earlier one, so the network loses less than the forecast does. Nothing here
+  says the lead reads who played from the fresh rows.
+- **Appeared roster: better than expected.** Points 4.328 (expected 4.38 to 4.50) and minutes
+  4.223 (4.45 to 4.65), ahead of BB and the chain on the same roster. It knows who played.
+- **Ranges: a little wider than expected.** Inside 10-90: points 84.7% (expected 79% to 84%),
+  combined totals 82.4% and 82.7% (75% to 81%), minutes 83.1% (78% to 86%). The chain's
+  combined totals were 71% to 73% and its minutes 69%.
+- **Level.** The "bias" column of the scores is the median's, and a median is below the mean
+  for a skewed count: -0.71 points here, -0.94 for version A's median on the same rows. The
+  mean of the draws is level on points (+0.04 per player-game), rebounds (+0.05) and minutes
+  (+0.18), low on assists (-0.10) and high on threes (+0.07).
+- **Tails.** Twenty points or more in 16.2% of player-games against a real 16.0%, thirty or
+  more in 3.8% against 3.8% (the chain: 2.6%). Assists are too tight: sd 2.33 against 2.62, ten
+  or more in 1.2% against 2.4%. Threes are too many (1.34 a player-game against 1.27).
+
+**Game level, 1,231 games** (the closing line is a yardstick only):
+
+| | Game total, mean miss | Bias | Margin, mean miss | Margin inside 10-90 | Team points |
+|---|---|---|---|---|---|
+| gamenet, earlier-games roster | 14.94 | -2.74 | 11.39 | 79.5% | 9.48 |
+| the same, with the stop games' level (x1.0164) | 14.74 | +0.95 | | | 9.46 |
+| gamenet, strict | 15.26 | -2.71 | 11.78 | 77.4% | 9.72 |
+| gamenet, appeared roster | 14.79 | -2.31 | 10.15 | 85.8% | 9.14 |
+| Closing line | 14.14 | | 10.54 | | |
+
+- **Game total: worse than expected** (14.3 to 14.8). The chain had 14.34 and gamesim 14.40.
+  The simulated game is 2.7 points short. Where the points go is in the review below; the level
+  factor is counted on the stop games of the fit seasons (real 224.8 against a simulated 221.1)
+  and is shown beside the raw row, not instead of it.
+- **Margin: as expected.** 11.39, 8.1% behind the closing spread (the chain: 5.6%). The sd of
+  the simulated margin over all games is 15.5 against a real 15.9. The appeared roster's 10.15
+  is ahead of the closing spread because it knows who played (blowouts empty the bench).
+- **Overtime: not as expected.** 1.8% of simulated games against a real 4.9% (expected 3.5% to
+  5.5%; the chain 3.4%).
+
+**Joint outcomes (lead):**
+
+- **A player's points with the game total: as expected.** Correlation +0.163 against a real
+  +0.174 (the chain +0.165, G +0.166).
+- **Fixed marks (the same events for every method, pooled):**
+
+  | | Joint, log loss | Product of its own single chances | Joint against product |
+  |---|---|---|---|
+  | gamenet, earlier-games roster | 0.3983 | 0.4014 | 0.77% better |
+  | gamenet, appeared roster | 0.3867 | 0.3901 | 0.87% better |
+  | gamesim G | 0.3860 | 0.3877 | 0.45% better |
+  | Boxbayes BB, earlier-games roster | 0.3866 | 0.3878 | 0.30% better |
+
+  The joint beats its own product by more than expected (0.2% to 0.6%), but part of that is
+  level: its single chances run low (mean joint chance 0.190, product 0.177, real rate 0.212).
+  In absolute terms the lead is 3.2% behind G and BB on the same events, because its points
+  ranges and its game total are both worse than theirs.
+- **Two teammates: no gain, as expected.** Correlation -0.032 against a real -0.015; joint log
+  loss 0.5527 against 0.5525 for the product; the pair's points together 7.785 against 7.790
+  with one player's games shifted, and 7.702 for version A drawn independently.
+- **Double-doubles: as expected.** 7.4% of player-games against a real 8.5%; log loss 0.1983
+  against 0.1908 for `likelihoods` (3.9% behind). Triple-doubles 0.25% against 0.57%. On the
+  ladder it is 2.8% to 7.0% behind `likelihoods` on log loss (points 0.2194 against 0.2135,
+  assists 0.1704 against 0.1593).
+
+**Substitutions: as expected, and the part that works best.**
+
+| | Real 2024-25 | gamenet (lead) | Chain, simple rule | Chain, hazard rule |
+|---|---|---|---|---|
+| A new five, share of team possessions (not period starts) | 8.6% | 8.6% | 13.4% | 9.1% |
+| Run of one five (possessions) | 10.3 | 10.3 | 7.1 | 9.8 |
+| A new five at a period start | 81% | 82% | | 83% |
+| Minutes inside 10-90 (earlier-games roster) | | 83% | 69% | 85% |
+| Minutes mean miss (earlier-games roster) | | 5.000 | 4.992 | 5.165 |
+
+- Team minutes are 5 x the game's length in every simulated game (240, and 25 per overtime), by
+  construction and checked on the draws. No game reached the 420-step guard.
+- Minutes by rank of predicted minutes among the players who appeared (mean of the draws
+  against real): on the lead roster the five highest are 0.28 low (30.29 against 30.57), ranks
+  6 to 8 level (+0.13) and rank 9 and deeper 1.09 high (11.39 against 10.30) in the simulated
+  games they are in. On the appeared roster all three are within 0.2.
+- Possessions a game: 195.3 against the table's 198.1 (expected 198 to 203). See the review.
+
+**In-game, 25,722 rows a checkpoint** (pinball of the final figure; the full table, what each
+side knows and the split by whether the player had played are in N3, Review):
+
+| | Minute | gamenet, knows who appears later | gamenet, roster known at the checkpoint | Checkpoint trees | Possession GRU, three seeds |
+|---|---|---|---|---|---|
+| Minutes | 12 | 1.402 | 1.496 | 1.515 | 1.506 |
+| | 24 | 1.102 | 1.173 | 1.162 | 1.153 |
+| | 36 | 0.853 | 0.894 | 0.916 | 0.890 |
+| Points | 12 | 1.397 | 1.421 | 1.435 | 1.431 |
+| | 24 | 1.103 | 1.123 | 1.133 | 1.126 |
+| | 36 | 0.736 | 0.750 | 0.767 | 0.758 |
+
+- **The first expectation was wrong, for a reason that is not skill.** It said minutes 2% to 8%
+  behind the trees and behind the possession GRU on every target. The appeared-roster run came
+  out 5% to 7.5% ahead of the trees on minutes and ahead of both on every target. That run
+  knows who appears later in the game; the trees and the GRU do not.
+- **On the roster known at the checkpoint, about as the second expectation said.** Minutes
+  1.3% ahead of the trees at 12 (expected level to 4% ahead), 1.0% behind at 24 and 2.4% ahead
+  at 36 (expected within 2% either side). Points 1.0%, 0.9% and 2.3% ahead (expected within
+  1.5%). Against the possession GRU: minutes 0.7% ahead, 1.7% behind and 0.5% behind; points
+  0.3% to 1.0% ahead.
+- **Not as expected:** on the rows of players who had played by the checkpoint the two versions
+  were expected to be within 2%. On minutes they are 5.5% apart: the later roster tells the
+  simulator about the rest of the game for everyone.
+- **Ranges:** by the closed rule the in-game "inside 10-90" reads 85% to 96%. That is the rule
+  on whole-number quantiles, not wide ranges (N3, Review): by randomised position points are
+  79% to 80% inside and minutes 80% to 83%.
+
+**Dev fold (2023-24), seed 42** (26,427 rows, 1,231 games; fitted on 2020-21 to 2022-23, 28
+epochs, best stop NLL 7.679; pre-game runs only, 26 minutes of draws). Against the expectation
+written before the run:
+
+| | Points | Rebounds | Assists | Threes | Pts+reb+ast | Minutes |
+|---|---|---|---|---|---|---|
+| **gamenet, earlier-games roster (lead)** | **4.463, 1.664** | 1.825 | 1.298 | 0.796 | 5.937 | **4.948, 1.879** |
+| gamenet, strict | 4.527, 1.684 | 1.846 | 1.316 | 0.801 | 6.052 | 5.147, 1.948 |
+| gamenet, appeared roster | 4.282, 1.581 | 1.764 | 1.268 | 0.782 | 5.614 | 4.274, 1.603 |
+| Version A (2023-24) | 4.393, 1.633 | 1.800 | 1.264 | 0.784 | 5.827 | 4.734, 1.775 |
+| Boxbayes BB, earlier-games | 4.400, 1.633 | 1.807 | 1.266 | 0.784 | 5.842 | 4.820, 1.814 |
+| Boxbayes BB, appeared | 4.318 | 1.778 | 1.251 | 0.778 | 5.689 | 4.507 |
+
+- **Single stats: the same order as main, as expected.** Lead points 1.4% behind BB and 1.6%
+  behind A (expected 1% to 3%); minutes 2.7% behind BB and 4.5% behind A (expected 2% to 6%).
+  Strict 1.4% behind the lead on points and 4.0% on minutes. The appeared roster is again
+  ahead of BB on the same roster (points 0.8%, minutes 5.2%).
+- **Game total: not as expected, and the opposite sign from main.** Mean miss 15.68 with the
+  median 3.3 points **high** (expected 2 to 5 low; main is 2.7 low). Closing total 14.24;
+  gamesim's team forecast on the same season 14.93 and 1.8 high. Simulated possessions are 1.0
+  a game short of real (196.2 against 197.3), as in main, but points per possession are 2.5%
+  high (1.186 against 1.157; made threes 26.6 a game against 25.5, free-throw trips 19.1
+  against 17.7, misses 62.8 against 65.8). Two things push the same way: the ahead model's
+  forecasts ran high in 2023-24 (the sum of a team's player forecasts is 2.9 points high in
+  gamesim's table), and this fit plays 1.9% more points per possession than real on its own
+  fit games when it runs free. The stop games did not show it (224.5 simulated against 224.8,
+  factor 1.001), so the level factor changes nothing here. The level of the game total is not
+  something this simulator holds from season to season.
+- **Margin:** 11.46 against the closing spread's 10.52 (8.9% behind; main 8.1%). Its range is
+  too narrow in dev: 74.7% inside 10-90, sd across draws 12.8 against 14.5 in main.
+- **Overtime: as expected, still short.** 2.1% of simulated games against a real 4.8%.
+- **Substitutions: as expected, a little busier than real.** A new five in 9.0% of team
+  possessions against a real 8.4%, runs of 9.8 possessions against 10.6, a new five at 82% of
+  period starts against 77%.
+- **Tails.** Points per player-game 11.07 against 10.64 and thirty or more in 4.8% against
+  4.2%: the high level shows in the tails too. Assists ten or more 1.6% against 2.5%;
+  double-doubles 7.9% against 8.5%.
+- **Fixed marks: the sign flips, as expected, and by a little more.** Pooled over 184,560
+  events the joint chance is 0.67% **worse** than the product of its own single chances (0.4114
+  against 0.4086; expected 0.1% to 0.5% worse). G is 0.28% worse and BB 0.41% worse on the same
+  season. The single chances ran high (mean joint chance 0.256 against a real rate of 0.220),
+  and adding a positive link to chances that are already too high costs. In absolute terms the
+  lead is 3.9% behind G (0.3958) and 3.7% behind BB (0.3966).
+- **The story is the same as main** for the single stats, the roster order, the substitutions
+  and the short overtime. It is different for the level of the game total (high, not low) and
+  with it the sign of the joint gain. No in-game runs were made on dev (`--starts 0`).
+
+**Main, seed 43, beside seed 42** (the same folds, rosters and draws per game; the fit ran 27
+epochs, 15 minutes, best stop NLL 7.695 at epoch 24; seed 42: 19 epochs, 7.710):
+
+| | Seed 42 | Seed 43 |
+|---|---|---|
+| Lead: points / rebounds / assists / threes | 4.540 / 1.876 / 1.310 / 0.836 | 4.529 / 1.878 / 1.300 / 0.836 |
+| Lead: pts+reb+ast / minutes | 6.041 / 5.000 | 6.024 / 5.018 |
+| Strict: points / minutes | 4.612 / 5.186 | 4.588 / 5.206 |
+| Appeared: points / minutes | 4.328 / 4.223 | 4.321 / 4.210 |
+| Game total, mean miss (median's bias) | 14.94 (-2.7) | 15.72 (-6.4) |
+| Game total with the stop games' level | 14.74 (x1.016) | 14.82 (x1.031) |
+| Margin, mean miss / inside 10-90 | 11.39 / 79.5% | 11.31 / 75.1% |
+| Possessions a game (real 198.1) | 195.3 | 189.9 |
+| Overtime, share of games (real 4.9%) | 1.8% | 1.7% |
+| A new five, share of team possessions (real 8.6%) | 8.6% | 8.9% |
+| Run of one five (real 10.3) | 10.3 | 9.9 |
+| Player's points with the game total, correlation (real +0.174) | +0.163 | +0.180 |
+| Fixed marks: joint, log loss / against its own product | 0.3983 / 0.77% better | 0.4048 / 1.65% better |
+| In-game, fair roster, minutes pinball at 12 / 24 / 36 | 1.496 / 1.173 / 0.894 | 1.497 / 1.177 / 0.895 |
+| In-game, fair roster, points pinball at 12 / 24 / 36 | 1.421 / 1.123 / 0.750 | 1.421 / 1.123 / 0.748 |
+| In-game, knows who appears later, minutes at 12 / 24 / 36 | 1.402 / 1.102 / 0.853 | 1.394 / 1.094 / 0.846 |
+
+- **Players: as expected, the two seeds agree.** Single stats within 0.4% of each other on the
+  lead roster except assists (0.8%; expected within 0.6%). The fit ran longer than expected
+  (best epoch 24, stop NLL 0.015 better; expected within 0.01).
+- **In-game: as expected, the same story.** Every in-game pinball is within 0.9% of seed 42's,
+  and the fair roster's within 0.7%. Fair against the trees on minutes: -1.2%, +1.3%, -2.3%
+  (seed 42: -1.3%, +1.0%, -2.4%); against the possession GRU -0.6%, +2.1%, +0.6%.
+- **Game total: not as expected.** The mean miss differs by 0.78 (expected within 0.2) and the
+  level by 3.7 points (expected 2 to 3). Seed 43's possessions average 15.19 s in play against
+  a real 14.55 (seed 42: 14.78), so its games are 8 possessions short. Its length head is not
+  short as seed 42's is, so nothing cancels the even draw's extra half second.
+- **The level factor from the stop games does its job here.** It brings seed 43's game total
+  from 15.72 to 14.82 and seed 42's from 14.94 to 14.74: the two seeds agree once each is
+  levelled on its own stop games (fit seasons only).
+- **Seed 43's lead roster redrawn with the corrected length draw** (`--length-draw fit`,
+  outputs under the tag `_fitdraw`; the expectation is above): as expected. Game total mean
+  miss 14.82 with the median 1.5 high (expected 14.8 to 15.1 and 1 to 2.5 high), points 4.531
+  and minutes 5.021 (4.529 and 5.018 with the even draw), overtime 1.7%. On its stop games the
+  corrected draw is 1.0 high against the even draw's 6.8 low.
+- **What the redraw says about the joint gain.** With the level about right, seed 43's joint
+  chance on the fixed marks is 0.35% **worse** than the product of its own single chances
+  (0.3960 against 0.3946; mean chance 0.229 against a real 0.212). With the level 6 points low
+  it was 1.65% better. So this simulator's gain over its own product is the level of its game
+  total, in both directions, and is no evidence of a better dependence. In absolute log loss it
+  stays behind G (0.3860) and BB (0.3866) on the same events in every version.
+
+Commands (laptop, one at a time): `fit --fold main --seed 42 --batch 64 --device cpu`, `level
+--fold main --seed 42 --device mps`, `fair --fold main` (once), `sample --fold main --seed 42
+--device mps` and `score --fold main --seed 42`, each as `uv run --group model --group torch
+python -m nbaprops.gamenet ...`. The dev fold is sampled with `--starts 0`.
+
+### N3, Review (2026-12-10)
+
+A second independent review, of the first real results. Main seed 42 existed (fit, 400 draws a
+game, scored); the review recomputed its scores from the saved draws, built the in-game version
+that knows only the game so far, traced the game total's missing points, and then made the dev
+and seed 43 runs with the reviewed code. Nothing was refitted or tuned on 2024-25. Findings,
+most important first.
+
+- **Is the in-game edge real? Mostly not.** The first run's in-game draws were on the appeared
+  roster: the simulator was handed everyone who appears at any point in the game. At minute 12
+  that list holds 1.7 players a side who have not played yet (they are the garbage-time and
+  late-rotation players, so their names say a blowout or an injury is coming), and it leaves out
+  every listed player who never plays. The checkpoint trees and the possession GRU know only
+  the game so far.
+  - *What each side knows.*
+
+    | | Checkpoint trees, possession GRU | gamenet, "knows who appears later" | gamenet, roster known at the checkpoint |
+    |---|---|---|---|
+    | The game so far (score, each row's own stats and minutes) | yes | yes, and both fives and every player's line | the same |
+    | Who has played so far | the row's own minutes | yes | yes |
+    | Who will appear later | no | **yes, all of them** | no: each listed player not yet seen is in a simulated game with a counted chance |
+    | Listed players who never play | not used | **left out** | listed, with their chance |
+    | Fouls | yes (trees) | no | no |
+    | That a seen player cannot return (six fouls, ejection, injury) | no (fouls only) | no | no |
+
+  - *The fair roster* (`python -m nbaprops.gamenet fair`, then `sample --rosters fair`). At
+    minute m the roster is the players who have been on the floor in the periods played, plus
+    every other member of the earlier-games roster. A not-yet-seen player is described by his
+    latest earlier forecast (never this game's row, which exists only if he appears) and is in a
+    simulated game with the chance that a listed player with no minutes by minute m still
+    appears. That chance is a counted table on the fit seasons only: his pre-game counted chance
+    (5 bands) x his earlier predicted minutes (4) x the size of the margin at the checkpoint
+    (3), shrunk toward the rate without the margin. On the fit seasons 17.0%, 11.5% and 10.1% of
+    such players appear later (minutes 12, 24, 36); the table gives the held season's players
+    17.3%, 11.8% and 10.8% and 17.5%, 12.1% and 10.8% of them do. 211, 164 and 153 players of the
+    season appear later without being on the earlier-games roster; they are not listed and
+    score 0 for the rest of the game.
+  - *The rows are the same for every model, and they are selected on the final box score.* The
+    in-game tables hold a row for every player with box-score minutes in the game, at every
+    checkpoint: 15% of the rows at minute 12 (9% at 24, 8% at 36) are of players who had not
+    played yet. The trees and the GRU were fitted on rows chosen the same way, so each of them
+    reads such a row as "given that he plays". The fair roster's version of that is to read a
+    not-yet-seen player on the simulated games he is in, as the pre-game lead does. The split
+    below shows the two kinds of rows apart; the rows of players who had played carry no such
+    choice for anyone.
+  - *The scored final is the real figure at the checkpoint plus the simulated rest.* Checked in
+    the code and by recomputing the scores from the saved draws (the same pinball to four
+    digits). The minutes target is the in-game models' own: stint minutes so far plus stint
+    minutes after.
+  - *Result, 25,722 rows a checkpoint, seed 42.* Pinball of the final figure, lower is better;
+    the percentages are the fair roster against each yardstick (minus is ahead):
+
+    | | Minute | Knows who appears later | **Roster known at the checkpoint** | Checkpoint trees | Possession GRU, three seeds | Fair against trees | Fair against GRU |
+    |---|---|---|---|---|---|---|---|
+    | Minutes | 12 | 1.402 | **1.496** | 1.515 | 1.506 | -1.3% | -0.7% |
+    | | 24 | 1.102 | **1.173** | 1.162 | 1.153 | +1.0% | +1.7% |
+    | | 36 | 0.853 | **0.894** | 0.916 | 0.890 | -2.4% | +0.5% |
+    | Points | 12 | 1.397 | **1.421** | 1.435 | 1.431 | -1.0% | -0.7% |
+    | | 24 | 1.103 | **1.123** | 1.133 | 1.126 | -0.9% | -0.3% |
+    | | 36 | 0.736 | **0.750** | 0.767 | 0.758 | -2.3% | -1.0% |
+    | Rebounds | 12 | 0.573 | **0.581** | 0.592 | 0.588 | -1.8% | -1.2% |
+    | | 24 | 0.447 | **0.453** | 0.460 | 0.458 | -1.6% | -1.1% |
+    | | 36 | 0.298 | **0.302** | 0.311 | 0.309 | -2.7% | -2.1% |
+    | Assists | 12 | 0.401 | **0.405** | 0.405 | 0.405 | -0.1% | -0.1% |
+    | | 24 | 0.305 | **0.309** | 0.311 | 0.311 | -0.9% | -0.8% |
+    | | 36 | 0.190 | **0.192** | 0.197 | 0.196 | -2.7% | -2.2% |
+    | Threes | 12 | 0.255 | **0.258** | 0.266 | 0.264 | -3.2% | -2.3% |
+    | | 24 | 0.194 | **0.196** | 0.204 | 0.201 | -3.6% | -2.3% |
+    | | 36 | 0.114 | **0.116** | 0.121 | 0.119 | -4.5% | -2.5% |
+
+  - *Minutes: the edge was the roster.* Knowing who appears later the simulator was 7.5%, 5.2%
+    and 6.9% ahead of the trees on minutes. On the roster known at the checkpoint it is 1.3%
+    ahead, 1.0% behind and 2.4% ahead, and against the possession GRU 0.7% ahead, 1.7% behind
+    and 0.5% behind. About five of the seven points were the roster. Mean miss of the median
+    says the same: 3.985, 3.138 and 2.428 minutes against the trees' 4.036, 3.096 and 2.467 and
+    the GRU's 4.028, 3.087 and 2.408.
+  - *The later roster helps the players already seen too.* On the rows of players who had
+    played by the checkpoint, the version that knows is still 5.8% to 7.7% ahead of the trees on
+    minutes and the fair one 0.2% to 3.4%. A list with the deep bench on it says the game will be
+    one-sided; a list without a regular says his minutes go to the others. The expectation
+    written before the run (the two within 2% on these rows) was wrong for minutes; on points
+    they are 1.4% to 1.7% apart.
+  - *Rows of players not yet seen* (3,854, 2,434 and 2,139): the fair roster is behind the trees
+    on minutes by 5%, 16% and 13% and on points by 2% to 4%. The trees and the GRU were fitted
+    on rows that exist only for players who do appear, and score them knowing it; the
+    simulator's "he appears in this simulated game" is a weaker version of the same condition.
+  - *Counts: a small edge that is partly the whole-number quantiles.* As scored, the fair
+    roster is 1% to 2.3% ahead of the trees on points, 1.6% to 2.7% on rebounds and 3.2% to 4.5%
+    on threes. With every model's quantiles rounded to whole numbers (the like-for-like
+    comparison for counts) it is 0.6% to 1.4% ahead of the trees on points, 0.4% to 1.1% on
+    rebounds and 0.7% to 1.1% on threes, 1.1% to 1.4% behind on assists at 12 and 24, and within
+    0.6% of the possession GRU on points, rebounds and threes (1.3% to 1.7% behind it on
+    assists at 12 and 24).
+  - *Verdict.* The first run's "ahead on every target at every checkpoint" does not survive.
+    Given only what is known at the checkpoint, the simulator is level with the possession GRU
+    (inside about 2% either way, target by target) and about 1% ahead of the checkpoint trees
+    on points, rebounds and threes. That is still a real result for a model that was not
+    fitted to the rest of the game: the Markov chain was 4% to 18% behind the trees on minutes.
+    Neither number is live: lineups are rebuilt after the game.
+- **Why the in-game ranges looked too wide (85% to 96% inside 10-90): mostly the rule, not the
+  ranges.** Nothing double counts spread: the simulated rest is the final state minus the state
+  after the real possessions, and the real figure at the checkpoint is added once.
+  - *Counts.* The scorer calls a value inside when it is on or between the two quantiles. The
+    simulator draws box scores, so its quantiles are whole numbers, and a closed interval of
+    whole numbers holds much more than 80% of a small count (the rest of the game at minute 36
+    is 0 or 1 assist for most players). The trees' quantiles are fractions, so the same rule
+    gives them about 80%. By a randomised position among the draws (the rule already used for
+    the margin), points are 80.0%, 79.5% and 79.7% inside at minutes 12, 24 and 36 for the
+    version that knows who appears and 79.3%, 78.7% and 79.1% on the fair roster; the trees by
+    the same rule are 78.7%, 78.8% and 80.4%. The count ranges are right.
+  - *Minutes.* The target has a point mass at "no more minutes" (0.9%, 3.8% and 14.1% of rows at
+    12, 24 and 36), the simulator's 10% quantile sits exactly on it, and the closed rule counts
+    all of those rows inside. By randomised position the fair roster's minutes are 83.1%, 81.8%
+    and 80.2% inside (the version that knows who appears: 85.1%, 84.1%, 81.7%; the trees 80.9%,
+    81.2%, 81.0%). So the minutes ranges are 1 to 5 points too wide early in the game and right
+    by minute 36.
+  - *Pinball.* Whole-number quantiles also flatter pinball on small counts (chainjoint's own
+    note). The in-game table therefore gives pinball twice, as scored and with every model's
+    quantiles rounded to whole numbers; the second is the like-for-like one for rebounds,
+    assists and threes.
+  - The pre-game "inside 10-90" uses the same closed rule, as the chain's, gamesim's and
+    boxbayes' tables do, so it compares like with like between simulators and reads a few points
+    high against the ahead model's fractional quantiles on the small counts.
+- **A player who cannot return is not handled with future knowledge, and not handled at all.**
+  Both in-game rosters keep every player seen so far available. At minute 36 two rows have six
+  fouls and the simulator gives them 5.2 more minutes. Rows of players who had played, were off
+  the floor at the checkpoint and never came back: 133, 870 and 2,629 at minutes 12, 24 and 36;
+  the fair roster gives them 14.7, 7.0 and 3.5 more minutes on average, the trees' median 13.5,
+  6.1 and 2.8. The trees have the foul count and whether he is on the floor; the network has
+  neither as such (it has how long he has been off).
+- **Where the missing points go.** The "-0.7 points per player" is not missing points. It is the
+  bias of the median, and a median sits below the mean for a skewed count: version A's median is
+  0.94 below the real figure on the same rows. The mean of the draws is level (earlier-games
+  roster +0.04 points per player-game, appeared roster -0.11). The game total is short: 2.5
+  points on the mean on the earlier-games roster (2.7 on the median), 2.1 on the appeared
+  roster. Per game, both teams, seed 42, appeared roster so that the roster is not in the way
+  (20 games per matchup):
+
+  | Per game, both teams | Real 2024-25 | Simulated |
+  |---|---|---|
+  | Points, box score | 227.61 | 225.58 |
+  | Points in the steps (no points by the defence) | 227.40 | 225.58 |
+  | Possessions in regulation | 197.1 | 194.9 |
+  | Points per possession in regulation | 1.148 | 1.155 |
+  | Points in regulation | 226.25 | 225.09 |
+  | Games with overtime | 4.9% | 2.1% |
+  | Points in overtime, per game | 1.15 | 0.49 |
+  | Seconds per possession | 14.55 | 14.78 |
+  | Seconds of regulation inside a possession | 2,868 | 2,880 |
+  | Possessions that start in the last 24 s of a period | 5.1 | 7.0 |
+  | Points on those | 4.6 | 6.0 |
+  | Made twos / made threes | 56.0 / 27.0 | 53.8 / 28.2 |
+  | Misses with a defensive rebound / turnovers / free throws | 66.1 / 28.5 / 17.8 | 67.1 / 26.3 / 17.3 |
+  | Points credited to the "team" entry | 0.30 | 0.28 |
+
+  The 2.03 points split as: 2.25 fewer possessions (-2.58), more points per possession
+  (+1.42), fewer overtimes (-0.66), points by the defence left out (-0.21). The one-scorer
+  credit moves no points between teams and costs players 0.2% of theirs (N1).
+- **Why the possessions are short: three errors in how the sampler spends the clock, which
+  partly cancel.**
+  1. *An even draw inside a length bin.* The data's lengths are whole seconds in 93% of
+     possessions. A possession in the bin 14 to 16 is 14 or 15 seconds long, 14.5 on average;
+     the sampler drew evenly from 14 to 16, 15.0 on average. Over all bins that is 0.47 s too
+     long (15.12 against 14.65 for possessions not cut by the clock, fit games).
+  2. *The network's own lengths are short.* Teacher-forced on its own fit games, the length
+     head's mean is 14.72 s against a real 14.88 (possessions with more than 80 s left); on the
+     held season 14.63 against 14.86. Playing on its own it is about 0.2 s short. This is fit
+     quality, and it differs by seed.
+  3. *The clock the table does not have.* The real possessions cover 2,868 of regulation's
+     2,880 seconds (gaps between possessions, and the seconds left after a period's last shot).
+     The sampler plays all 2,880, and plays 1.9 more possessions in the last 24 seconds of
+     periods than the real game has (7.0 against 5.1). Those score 1.5 points, and they break
+     ties: overtime is 2.1% of simulated games against a real 4.9%. The fit never sees the
+     unplayed seconds, so it has not learned that a period usually just ends there.
+- **The corrected length draw, and why the default is still the even one.** `--length-draw fit`
+  draws a possession's place inside its bin as the fit games fall in it (counted on fit games
+  only; the loss is on bins, so no refit is needed). It removes error 1 alone. What that leaves
+  depends on the fit, because error 2 differs by seed:
+
+  | Appeared roster, 40 games per matchup | Real | Even draw (default) | Draw as the fit games |
+  |---|---|---|---|
+  | Seed 42, stop games (477, fit seasons): game total | 224.8 | 221.1 (-3.6) | 228.9 (+4.2) |
+  | Seed 42, stop games: mean miss of the median total | | 14.61 | 15.07 |
+  | Seed 42, 2024-25 (1,231): game total | 227.6 | 225.4 (-2.2) | 233.4 (+5.8) |
+  | Seed 43, stop games: game total | 224.8 | 217.9 (-6.8) | 225.8 (+1.0) |
+  | Seed 43, stop games: mean miss of the median total | | 15.93 | 14.98 |
+  | Seed 43, 2024-25: game total | 227.6 | 221.4 (-6.2) | 229.4 (+1.8) |
+
+  The stop games (fit seasons, not trained on) pick the even draw for seed 42 and the
+  corrected draw for seed 43, and 2024-25 agrees with each without having decided either. The
+  review chose the default on seed 42's stop games before seed 43 was fitted, so every score in
+  N3 uses the even draw, the main seed 42 draws are the ones first made, and nothing was
+  resampled except seed 43's lead roster (above, kept apart). The honest reading: the sampler's
+  clock is wrong in three ways, the length head's own level moves by about 0.4 s a possession
+  between fits, and which draw looks right is luck of the fit. Per fit, the stop games can pick
+  the draw or set the level factor; either brings the game total to about 14.7 to 14.8. The
+  real fix is the unplayed seconds in the step data (so the network learns that a period ends),
+  whole-second lengths, and a refit. Not done.
+- **Recomputed from the saved draws.** Every pre-game single-stat row (three rosters, seven
+  series, both seeds and the dev fold) and every game row was recomputed by a separate script
+  from the `.npz` draws and the rows table and matches the score files exactly. The in-game
+  pinball was recomputed the same way to four digits.
+- **Defects found and what was done.**
+  1. *The in-game runs knew who appears later* (`gamenet.py`, `sample`: the in-game starts used
+     only `roster_appeared`). Fixed by adding the roster known at the checkpoint
+     (`prepare_fair`, `seen_by`, `late_table`; `python -m nbaprops.gamenet fair`), drawing on it
+     (`sample`, runs `fair_m12/24/36`) and scoring both versions under plain labels with the
+     split by whether the player had played (`score`; `chainjoint.ingame_scores` takes a mask).
+  2. *The even draw inside a length bin is 0.47 s long* (`GameNet.step`). A corrected draw was
+     added (`length_within_bins`, `--length-draw fit`) and is off by default, for the reason
+     above. Not a fix; a named choice, and the wrong one for seed 43.
+  3. *The game total has a level error that differs by fit.* `python -m nbaprops.gamenet level`
+     counts real against simulated totals on the stop games of the fit seasons and `score`
+     reports the levelled total beside the raw one. It helps a little in main seed 42 (14.94 to
+     14.74), a lot in main seed 43 (15.72 to 14.82) and not at all in dev.
+  4. *The score table's "bias" is the median's.* Not changed (every other part reports the
+     same column); the mean bias is given in the text here.
+  5. *"Inside 10-90" on whole-number quantiles reads high.* Not changed in the pre-game tables
+     (the other simulators are scored the same way); the in-game table adds pinball with every
+     model's quantiles rounded, and the coverage by randomised position is given above.
+- **Not a defect, checked:** team minutes are 5 x the game's length in every draw; no simulated
+  game reached the step guard; the in-game start equals the real state at the checkpoint (test);
+  the fair roster's chances use fit seasons only and match the held season's rate; the strict
+  roster never reads a row of the game being simulated; nothing after 2024-25 is read.
+- **Could not be verified.**
+  - Whether the in-game result holds on another season: the in-game runs exist for 2024-25
+    only (the dev fold has no fair rosters; `prepare_fair` is written for the main fold).
+  - Whether a refit with the unplayed seconds in the steps fixes the clock and the overtime
+    rate. It was not run.
+  - Anything live. The checkpoint state comes from lineups rebuilt after the game.
+  - The Databricks job. It was never run, so its timings and outputs are untested.
+- **Decision.** Keep `gamenet` as an experiment, not as a forecast. Pre-game it is behind the
+  ahead model and boxbayes on every single stat and on joint events in absolute terms; its
+  substitutions are the best of the three simulators and its ranges are honest. In-game, on
+  what is known at the checkpoint, it is level with the possession GRU. The ahead model,
+  `likelihoods`, gamesim G and the in-game models stay where they are.
+
+### N, Review (2026-12-10)
+
+An independent review of the laptop phase before any real compute. Everything was rerun; no real
+fit was made. Findings, most important first.
+
+- **Defects fixed:**
+  - *A loss that could blow up.* 12 real possessions on main credit the assist to the scorer,
+    whom the assister pointer masks; the term for a masked target is about 1e9. The 300-game
+    smoke fit happened to hold none. A real fit would have had about 9 in its fit games and any
+    in the stop games would have broken early stopping. Every pointer and count term now leaves
+    out a target outside its mask and counts it (55 on main: 51 fit, 4 stop, most of them the
+    rare points values the builder had already found).
+  - *The set term was a lower bound.* The chance of a set of players was scored as its single
+    most likely draw order. That is a valid lower bound on the set's chance, loose by up to
+    log 120 = 4.8 for a starting five, and fitting a bound instead of the chance pushes the
+    scores of the chosen players apart. It is now the exact chance (all orders, at most 120).
+    NLL figures before and after the review are not comparable.
+  - *An end of period at any clock.* The sampler could end a period with any time left, which
+    is how the one-epoch net lost 45 to 50 points a game. That ending is now masked with more
+    than 72 seconds left (the longest possession), in the loss and in the sampler alike. No real
+    possession is outside the mask (the latest real one starts with 55.7 seconds left).
+  - *Length at the end of the clock.* A possession that ran to the end of the clock on another
+    ending was scored by its length's bin; the sampler produces it whenever the drawn length
+    reaches the clock. The term is now that chance.
+  - *Rank on the earlier-games roster.* The stored rank is a player's place among all 18 listed
+    players; the fit saw ranks among the 10.6 who played. Players who appeared had a stored rank
+    of 7.1 on average against 4.9 in the fit's data, a quarter of them 11 or deeper, and only
+    3.7 of the five flagged "top five" played. Rank and the flag are now recomputed in each
+    simulated game among the available players. On 60 held games the toy model's minutes miss
+    did not move (5.02 against 5.00), so this is for consistency with the fit, not a measured
+    gain.
+  - *A rerun of a finished fit trained one more epoch* (the loop restarted after an early
+    stop). It no longer does. A checkpoint from another fit or from the old loss is refused.
+  - *Writes to the volume.* `torch.save` and numpy's zip writer make random writes, which a
+    Unity Catalog volume path does not take. Checkpoints, models and draw files are now written
+    locally and copied in one pass. Not yet tried on a volume.
+  - *The smoke sample took the season's first games,* where a third of the scored rows are not
+    yet on the earlier-games roster. It now spreads its games over the season.
+  - *README:* `databricks fs mkdir` before the copy loop; the strict roster file; the cost.
+- **Speed.** The builder's claim that the fit was bound by per-step overhead was right
+  (profiled). The cure was not a GPU: the loss now runs every possession of a batch through the
+  heads at once and is 4 to 6 times faster on the CPU (0.47 s against 1.97 s for 64 games),
+  with the same loss to 7 digits and the same gradients to 3e-6 on 32 real games, and a test
+  that holds it to the step-by-step loss. The main fit is about 10 minutes on the laptop's CPU.
+  The compute estimate in N2 is rewritten; the builder's 1.8 to 8 A10-hours and "3 hours on the
+  laptop" are replaced by 1.3 to 3.4 and 2.3.
+- **Leak checks.**
+  - Team inputs, the on-floor pattern and the count of earlier games read strictly earlier
+    dates (same-day games are not read); stop games are fit-season games; the normalisation, the
+    masks, the league shape and the availability table are counted on fit seasons. Confirmed by
+    reading the code and by the tests.
+  - The forecast's freshness on the earlier-games roster is measured in N1. The network cannot
+    read it. The strict roster was added to bound it, and its expectation is in N3.
+  - In-game starts: after the forced part the state's stats equal the saved checkpoint table
+    for 96.6% to 99.2% of rows on points (the credit rule again) and minutes are within 0.06 to
+    0.14 on average (the table has small gaps between possessions). The scored final is the
+    checkpoint table's real figure plus the simulated rest, so those gaps reach only the
+    network's inputs. Steps after the checkpoint are not read.
+- **What stands.** Five a side and team minutes by construction; stats only on the floor; the
+  box score adds up; the period and overtime rules (a level game after period 4 plays 5-minute
+  periods, at most four); the scoring goes through chainjoint's functions on the chain's rows,
+  against the real box score; draws from one model repeat exactly (CPU and MPS); prepare's five
+  data files are byte-identical when rebuilt with the reviewed code, so the uploaded folder is
+  still good (add `roster_strict.parquet`).
+- **What does not.**
+  - "A run repeats exactly" is true of the draws, not of the fit: three CPU fits of the same
+    300 games ended with stop NLL 7.933266 to 7.933268 and weights up to 0.003 apart (threaded
+    sums). A resumed fit equals an uninterrupted one in the small test and to that noise at
+    full size.
+  - "The GPU's value is sampling": the laptop's own GPU samples a seed in 45 minutes.
+- **Left as it is, and named:**
+  - The one-scorer credit (N1): 5.5% of player-games off, by 0.07 points on average.
+  - The real table leaves a median 1.3 seconds unplayed after a period's last shot in 58% of
+    periods. The sampler fills it with a short end-of-period possession, about two more
+    possessions a game than the table has.
+  - Training on rosters that know who appeared (N1).
+- **Not verified:** anything on CUDA or on a Databricks volume (bf16 was run under CPU autocast
+  only: the same loss to 4 digits); the dev fold beyond `prepare`; the real scores.

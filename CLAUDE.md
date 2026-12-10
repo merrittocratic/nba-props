@@ -283,13 +283,65 @@ bettable at size. Every 2024-25 score here is on the season the kept lists were 
 test seasons were not read. Reviewed 2026-12-10 (catalog Part M, Review): no leak found, numbers
 reproduced. Vig 6.80% to 7.02%; the power method changes nothing.
 
+The learned game simulator (2026-12-10, catalog Part N; fitted and scored on the laptop,
+reviewed twice): `nbaprops.gamenet` plays a game one possession at a time, like the chain, with
+learned heads in place of counted tables. A GRU cell carries the game's history and players are
+pooled by masked mean (436,310 parameters). Players are described by their pre-game walk-forward
+forecast and their earlier on-floor pattern, never by an id. There are five a side at every step
+and stats go only to the five on the floor. It is trained by teacher forcing and sampled on the
+device, 400 games per matchup. Folds as boxbayes (main fits 2020-21 to 2023-24 and scores
+2024-25; dev scores 2023-24). Three runs exist: main seed 42, main seed 43, dev seed 42. The
+Databricks GPU job (`deploy/databricks/gamenet/`) was never run: the workspace's GPU service is
+not enabled, so the laptop did the whole plan (a fit about 10 minutes on the CPU, one seed's
+draws about 70 minutes on MPS). The ahead model's kept lists were chosen on 2024-25, so the main
+fold is not a clean test; lineups are rebuilt after the game, so nothing is live; no line.
+- Rosters: the **earlier-games roster is the lead** (who plays is drawn). "Strict" is the lead
+  with every forecast from before the game. "Appeared" knows who played.
+- Pre-game, 2024-25, lead, seed 42: points 4.540, minutes 5.000 (version A 4.471 and 4.702; the
+  chain 4.633 and 4.992; boxbayes BB 4.470 and 4.820). 1.5% behind the ahead model on points,
+  2.0% ahead of the chain; minutes level with the chain. Strict: 4.612 and 5.186. Appeared:
+  4.328 and 4.223. Ranges honest (points 85% inside 10-90, combined totals 82% to 83%).
+- Game total 14.94 mean miss, 2.7 points low (closing 14.14); margin 11.39 (closing 10.54);
+  overtime 1.8% of games against a real 4.9%. The "-0.7 points per player" in the score table is
+  the median's bias, not missing points. The total is short because the simulated game has 2.3
+  fewer possessions: three clock errors that partly cancel (an even draw inside a 2-second
+  length bin, 0.47 s long; the network's own lengths about 0.2 s short; about two extra scoring
+  possessions in the last 24 seconds of periods, which also break ties). `--length-draw fit`
+  corrects the first alone: for seed 42 that puts the game 4 to 6 points high, for seed 43
+  (lengths not short, 8 possessions a game missing, total 6.4 low, 15.72) it is the better
+  draw. The even draw is the default (chosen on seed 42's stop games) and every reported score
+  uses it; nothing was resampled except seed 43's lead roster, kept apart as `_fitdraw`
+  (14.82). `level` counts a factor on each fit's stop games, reported beside the raw total
+  (seed 42 14.74, seed 43 14.82). On the dev fold the total is 3.3 points **high**: its level
+  does not hold from season to season or from fit to fit.
+- Substitutions are its best part: a new five in 8.6% of team possessions against a real 8.6%,
+  runs of 10.3 possessions against 10.3 (the chain's rules: 13.4% and 9.1%).
+- Joint: a player's points with the game total +0.163 against a real +0.174; on fixed marks the
+  joint is 0.77% better than its own product in 2024-25 and 0.67% worse in 2023-24; that gain
+  follows the level of its game total (seed 43 with the level about right: 0.35% worse), and it
+  is 3% to 4% behind gamesim G and boxbayes in absolute log loss. No gain for two teammates.
+- In-game: the first run knew who appears later in the game and beat the checkpoint trees and
+  the possession GRU on every target. That did not survive the review. On the roster known at
+  the checkpoint (`gamenet fair`: players seen so far, the rest of the earlier-games roster
+  with a counted chance of still appearing) minutes pinball at 12, 24 and 36 is 1.496, 1.173 and
+  0.894 against the trees' 1.515, 1.162, 0.916 and the possession GRU's 1.506, 1.153, 0.890;
+  points 1.421, 1.123, 0.750 against 1.435, 1.133, 0.767 and 1.431, 1.126, 0.758. Level with the
+  possession GRU, about 1% ahead of the trees on points, rebounds and threes. Both versions are
+  in the score table under plain labels. The in-game rows are of players who appeared in the
+  game, the same for every model.
+- Seed 43 agrees with seed 42 on players (lead points 4.529, minutes 5.018) and in-game (fair
+  roster within 0.7% at every checkpoint), not on the game total (above). Dev (2023-24) has
+  the same order on single stats (points 4.463 against BB's 4.400, minutes 4.948 against 4.820).
+- Decision: an experiment, not a forecast. Nothing else changes.
+
 The absence correction (2026-12-05, catalog F8): `nbaprops.absent.adjust_shift` lowers every
 forecast a little (points 0.35, minutes 0.45) and adds a share of the teammate-out effect
 (points 0.65) where a listed player is out. Fitted on 2020-21 to 2023-24 with absences known
 the day before only; the reader page mockup applies it. The weekly sheet's absence flag now
 covers 1 to 20 missed team games.
 
-Not done yet: the points and threes lean of our chances for players with a line (catalog Part M), a real forecast for the coming week (the table was refreshed through
+Not done yet: the learned game simulator's open items (catalog Part N: the unplayed seconds of a
+period in the step data and a refit, in-game runs on a second season, fouls, live lineups), the points and threes lean of our chances for players with a line (catalog Part M), a real forecast for the coming week (the table was refreshed through
 2026-12-03 on 2026-12-04; it needs `--allow-after-2025`), the rest of `docs/workplan_montecarlo.md`,
 comparing the in-game and possession models with in-play prices, the Markov chain's open items
 (a substitution model that keeps the hazard rule's ranges and churn without its point loss, a
@@ -372,6 +424,12 @@ uv run --group model python -m nbaprops.boxbayes run --fold main [--seed 43]    
 uv run --group model python eda/absence_adjust.py --known   # two-part absence correction (five fits, about 20 minutes)
 uv run --group model python -m nbaprops.pricecompare --tidy-dir data/tidy_long   # our chance against the book's fair chance, 2024-25 (about 7 minutes, 10.7 GB; --cache-dir DIR keeps the draws, a rescore is then about 40 s)
 uv run python -m nbaprops.injuries [--dry-run]        # ESPN injury report, one fetch
+uv run --group model --group torch python -m nbaprops.gamenet prepare --fold main   # learned game simulator: steps and rosters (17 s; also --fold dev)
+uv run --group model --group torch python -m nbaprops.gamenet fair --fold main      # in-game rosters that know only the game so far (main fold, seconds)
+uv run --group model --group torch python -m nbaprops.gamenet fit --fold main --seed 42 --batch 64 --device cpu   # the fit (about 10 minutes; --seed 43, --fold dev; --max-games 300 --epochs 15 is a 44 s smoke fit)
+uv run --group model --group torch python -m nbaprops.gamenet level --fold main --seed 42 --device mps   # game total's level on the stop games (20 s), reported beside the raw total
+uv run --group model --group torch python -m nbaprops.gamenet sample --fold main --seed 42 --device mps   # 400 games per matchup, nine runs (about 70 minutes); dev: --starts 0; --rosters fair for some only
+uv run --group model --group torch python -m nbaprops.gamenet score --fold main --seed 42   # scores beside the yardsticks, on the laptop (20 s)
 uv run python -m nbaprops.livegame [--dry-run] [--for 285]   # live game summaries from ESPN (lineups test)
 uv run python -m nbaprops.livegame --replay           # rebuild lineups from plays so far, past games, no fetch
 uv run python -m nbaprops.livegame --check --data-dir data/mini   # judge captured live games

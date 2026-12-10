@@ -1,0 +1,33 @@
+# Learned game simulator (nbaprops.gamenet; catalog Part N): fit, then sample, on one A10.
+# Submit only after Steve has approved the cost (see README.md in this folder).
+# Validate for free:  databricks air run --file deploy/databricks/gamenet/workload.yaml --dry-run -p DEFAULT
+# Change a parameter without editing:  --override parameters.fold=dev --override parameters.seed=43
+experiment_name: nba-props-gamenet
+compute:
+  num_accelerators: 1
+  accelerator_type: GPU_1xA10
+environment:
+  version: databricks_ai_v6  # the Databricks AI environment: CUDA and PyTorch preinstalled
+  dependencies:
+    - pyyaml
+code_source:
+  root_path: ../../..  # the repo root, relative to this file
+  include_paths:  # only the package and this folder are uploaded (never data/ or .env)
+    - src/nbaprops
+    - deploy/databricks/gamenet
+parameters:
+  stage: fit+sample  # fit+sample, fit or sample
+  fold: main  # main (fit through 2023-24, score 2024-25) or dev (fit through 2022-23)
+  seed: 42
+  work_dir: /Volumes/themerrittocracytest/nba_props/landing/gamenet
+  batch: 64
+  epochs: 30  # early stopping (patience 3) usually ends sooner
+  max_minutes: 150  # wall-clock cap on the fit; the best epoch so far is kept
+  max_games: 0  # 0 = all fit games; e.g. 300 for a smoke run
+  sims: 400
+  starts: "0,12,24,36"
+  chunk_games: 100  # 100 games x 400 sims = 40,000 games on the device at once
+timeout_minutes: 240
+max_retries: 0  # a failed run is resubmitted by hand; the fit resumes from its last checkpoint
+command: |-
+  bash "$CODE_SOURCE_PATH/deploy/databricks/gamenet/run.sh"

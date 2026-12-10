@@ -822,8 +822,110 @@ Catalog Part M, `nbaprops.pricecompare`. Step 2 work: the stat model still never
   builder's numbers were reproduced; the wording on calibration, the open and the tip-off model
   was corrected.
 
+## A learned game simulator (status 2026-12-10: fitted and scored on the laptop, reviewed twice)
+
+Catalog Part N, `nbaprops.gamenet`. Three real runs exist, all on the laptop: main seed 42, main seed 43 and dev seed 42 (fit on the
+CPU, 400 draws a game on the laptop's GPU). **The Databricks GPU job was never run**: the
+workspace's GPU service is not enabled, so the laptop did the whole plan.
+- **What it is.** The chain's game, played by a network instead of counted tables. Before each
+  possession each team may change players. Then the network draws the ending, the points, the
+  length, the offensive rebounds, and who scored, assisted and rebounded, from the five on the
+  floor. There are five a side at every step, so a team's minutes are 240 plus 25 per overtime.
+  It has a GRU cell for the game's history, masked-mean pooling over players and 436,310
+  parameters. Players are described by the ahead model's walk-forward forecast, their rank and
+  their earlier on-floor pattern, never by an id. Team inputs are season-to-date points per
+  possession and pace. No line. Trained by teacher forcing; one step function trains and
+  samples. In-game starts replay the real possessions so far, then play on.
+- **Folds and rosters** as boxbayes: main fits 2020-21 to 2023-24 (4,293 fit games, 477 for
+  early stopping) and scores the 26,331 rows of 2024-25; dev scores 2023-24. The earlier-games
+  roster is the lead (who plays is drawn); the appeared roster knows who played; the strict
+  roster is the lead with every forecast from before the game.
+- **Read these with care.** The ahead model's kept lists were chosen on 2024-25 and its
+  forecasts describe the players, so the main fold is not a clean test. Lineups are rebuilt
+  after the game, so no in-game number is live. Nothing sees a line.
+- **Pre-game, 2024-25, earlier-games roster, seed 42** (mean miss of the median):
+  - Points 4.540, rebounds 1.876, assists 1.310, threes 0.836, minutes 5.000. The ahead model's
+    version A has 4.471, 1.849, 1.265, 0.825 and 4.702; the chain 4.633 and 4.992; boxbayes BB
+    4.470 and 4.820. So it is 1.5% behind the ahead model on points and 6.3% on minutes, 2.0%
+    ahead of the chain on points and level with it on minutes.
+  - Strict roster: points 4.612 (1.6% behind the lead), minutes 5.186 (3.7%). The lead does not
+    read who played from the fresh forecasts.
+  - Appeared roster: points 4.328, minutes 4.223 (it knows who played).
+  - Ranges are honest: 85% inside 10-90 on points, 82% to 83% on the combined totals and
+    minutes (the chain: 71% to 73% and 69%).
+  - Thirty-point games 3.8% against a real 3.8%. Assists are too tight (ten or more in 1.2% of
+    player-games against 2.4%).
+- **Game level.** Game total mean miss 14.94 with the median 2.7 points low (closing total
+  14.14; the chain 14.34). Margin 11.39 (closing spread 10.54). Overtime in 1.8% of simulated
+  games against a real 4.9%.
+  - The "-0.7 points per player" in the score table is the median's bias, not missing points:
+    the mean of the draws is level. The game total is really 2 to 2.5 short.
+  - Where it goes: the simulated game has 2.3 fewer possessions (-2.6 points), slightly more
+    points per possession (+1.4), fewer overtimes (-0.7) and no points by the defence (-0.2).
+  - Why: three errors in how the sampler spends the clock, which partly cancel. A possession's
+    length is drawn evenly inside its 2-second bin though real lengths are whole seconds (0.47 s
+    too long); the network's own lengths are about 0.2 s short; and the sampler plays about two
+    more scoring possessions in the last 24 seconds of periods than real games have, which also
+    break ties. A corrected length draw (`--length-draw fit`) removes the first alone. What
+    that leaves depends on the fit: for seed 42 it puts the game 4 to 6 points too high, for
+    seed 43 (whose own lengths are not short) it is the better draw. The even draw is the
+    default, chosen on seed 42's stop games before seed 43 existed, and every reported score
+    uses it. The clock is not fixed; that needs the unplayed seconds in the step data and a
+    refit.
+  - A level factor counted on each fit's stop games (`level`) is reported beside the raw
+    total: seed 42 14.74 against 14.94 raw, seed 43 14.82 against 15.72 raw.
+- **Substitutions are the part that works best.** A new five in 8.6% of team possessions
+  against a real 8.6% (the chain's simple rule 13.4%, hazard rule 9.1%), runs of 10.3
+  possessions against 10.3, a new five at 82% of period starts against 81%. Team minutes are
+  240 plus 25 per overtime in every draw.
+- **Joint outcomes.** A player's points with the game total: correlation +0.163 against a real
+  +0.174. On the fixed marks the joint chance is 0.77% better than the product of its own
+  single chances in 2024-25 (seed 43: 1.65%) and 0.67% worse in 2023-24. That gain follows the
+  level of its game total, not a better dependence: seed 43 redrawn with the level about right
+  is 0.35% worse than its product. In absolute log loss it is 3% to 4% behind gamesim G and
+  boxbayes on the same events in every version. Two
+  teammates: no gain. Double-doubles 3.9% behind `likelihoods`.
+- **In-game: the first result did not survive the review.**
+  - The first run handed the simulator everyone who appears later in the game, and it beat the
+    checkpoint trees and the possession GRU on every target (minutes by 5% to 7.5%).
+  - On the roster known at the checkpoint (players seen so far, plus the rest of the
+    earlier-games roster each with a counted chance of still appearing, from the fit seasons;
+    `python -m nbaprops.gamenet fair`), minutes pinball at 12, 24 and 36 is 1.496, 1.173 and
+    0.894. The trees have 1.515, 1.162 and 0.916 and the possession GRU (three seeds) 1.506,
+    1.153 and 0.890. Points: 1.421, 1.123, 0.750 against the trees' 1.435, 1.133, 0.767 and the
+    GRU's 1.431, 1.126, 0.758.
+  - So it is level with the possession GRU (inside about 2% either way) and about 1% ahead of
+    the trees on points, rebounds and threes, not ahead on everything. The chain was 4% to 18%
+    behind the trees on minutes.
+  - The in-game rows are of players who appeared in the game (the same rows for every model).
+    The in-game ranges are not too wide: the 85% to 96% in the score table is the closed rule
+    on whole-number quantiles; by randomised position points are 79% to 80% inside and minutes
+    80% to 83%.
+  - A player who cannot return (six fouls, ejection, injury) is not known to any model here.
+- **Dev fold (2023-24), seed 42.** The same order on single stats (points 4.463 against
+  boxbayes BB's 4.400 and version A's 4.393; minutes 4.948 against 4.820 and 4.734) and the
+  same substitutions (a new five in 9.0% against 8.4%). The game total is 3.3 points high, not
+  low (mean miss 15.68; closing 14.24): the level of the game total does not hold from season
+  to season.
+- **Seed 43 against seed 42 (main).** Players agree: lead points 4.529 against 4.540, minutes
+  5.018 against 5.000, every single stat within 0.8%. In-game agrees: the fair roster's
+  pinball is within 0.7% at every checkpoint (minutes 1.497, 1.177, 0.895). The game total
+  does not: seed 43 plays 8 possessions a game short and its total is 6.4 points low (mean miss
+  15.72), 14.82 with its stop-games level, and 14.82 when its lead roster is redrawn with the
+  corrected length draw (kept apart under the tag `_fitdraw`).
+- **Compute, measured.** A fit is 10 to 11 minutes on the laptop CPU. One seed's nine runs of
+  draws are about 70 minutes on the laptop's GPU; scoring 20 s. The Databricks job
+  (`deploy/databricks/gamenet/`) is untested.
+- **Decision.** An experiment, not a forecast. The ahead model, `likelihoods`, gamesim G and
+  the in-game models stay where they are.
+
 ## What is not done
 
+- Learned game simulator (catalog Part N): the unplayed seconds of a period in the step data
+  and a refit (the clock, the game total's level and the overtime rate); in-game runs on a
+  second season (the fair rosters exist for the main fold only); a foul count and "cannot
+  return"; assists' spread; live lineups. Also not built: refilling finished sampler slots, bf16
+  sampling, a team-strength input as rich as chainteams'. The Databricks GPU job was never run.
 - Our chance at the line (catalog Part M): the points and combined-total lean (and threes the
   other way) for players with a line, and an ahead-model run against the open on the test seasons
   (not run; the test seasons stay closed). No calibration layer is needed for the ranges.
