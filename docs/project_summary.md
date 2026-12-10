@@ -775,7 +775,58 @@ so a player with few games borrows from players like him and each rate has its o
   soft leak fixed (the availability chance used this game's prediction, which exists only for
   players who appeared); numbers above are after the fixes and moved by 0.25% or less.
 
+## Our chance against the sportsbook's (status 2026-12-10)
+
+Catalog Part M, `nbaprops.pricecompare`. Step 2 work: the stat model still never sees a line.
+- **What it compares.** Our chance of an over, read off the simulation at each posted main prop
+  line (the same draws as `likelihoods --check`, exactly), against the book's fair chance: the
+  over price's implied chance with the vig taken out (proportional method; the power method moves
+  log loss by under 0.0001). 2024-25 only; 243,081 headline rows, one per player-game, market and
+  timing (the books' median fair chance at the line most books hang), from 18,493 player-games.
+  Players who did not play are dropped from both sides.
+- **Timing.** The ahead model is written a day or more ahead, so its nearest clean pairing
+  (labelled "fair") is the open: the game's first snapshot with any points line inside 30 hours
+  (median 22.6 hours before tip, 1.72 books per row; 20% of rows sit at the 30-hour cap). It is
+  not each book's first price. The tip-off model has no clean pairing: it reads tonight's starting
+  five and who was out from the box score, and the game's closing spread and total (market
+  information from the same hour as the close snapshot, 1.07 hours before tip).
+- **Log loss, all markets** (lower is better; 50/50 is 0.69315):
+
+  | | open | close |
+  |---|---|---|
+  | Book fair chance | 0.68794 | 0.68645 |
+  | Ours, ahead model (B) | 0.69084 (fair) | 0.69941 (book later) |
+  | Ours, tip-off model (B) | 0.68587 (model later) | 0.68920 (model later) |
+  | Blend, ahead model (weight fitted on 2023-24) | 0.68550 | 0.68618 |
+
+- **What it shows.** In the fair pairing the ahead model is 0.4% behind the open book, ahead of it
+  on assists and level on threes; blended it is 0.35% ahead (se about 0.06% of the book's log
+  loss). At the close the book wins and the blend adds nothing. Read at the book's line our
+  chances are further from 50% than the outcome (ahead model at the close: stated 60-70% happens
+  55.6%). That is not a fault in the ranges: on marks chosen without a line the same rows are
+  calibrated (stated 60-70% happens 65.7%). The line carries the book's information, so the
+  outcome falls between our chance and the book's. For players with a line our chances do run
+  about 2 points low on points and the combined totals and about 1.5 high on threes; the book's
+  own under lean (overs 1.0 point short at the close) is not in ours. In points terms the ahead model's half-point estimate misses 2.65%
+  more than the closing line on points, and its chances are as good as the book's line would be
+  with random errors of sd 1.25 points.
+- **Returns** are a secondary table (`pricecompare_returns.csv`) and are not betting advice. Our
+  side where the gap is 10 or more points of chance returns +4.2% at the open (se 1.3% to 1.5%;
+  all of it from unders; +6.5% on 2023-24) and -0.9% at the close. These are first posted prices
+  from 1.72 books a row; whether they could be bet at size is not in the data.
+- **Limits.** The kept feature lists were chosen on 2024-25, so every 2024-25 score of ours here
+  is on the season they were picked on, and 2023-24 was training data when they were picked. The
+  open has few books. Dropping players who did not play (5.5% of lines at the open) is the same
+  for both sides but cannot be undone.
+- **Reviewed 2026-12-10** (catalog Part M, Review): no leak found in the ahead/open pairing; the
+  builder's numbers were reproduced; the wording on calibration, the open and the tip-off model
+  was corrected.
+
 ## What is not done
+
+- Our chance at the line (catalog Part M): the points and combined-total lean (and threes the
+  other way) for players with a line, and an ahead-model run against the open on the test seasons
+  (not run; the test seasons stay closed). No calibration layer is needed for the ranges.
 
 - Running the pinned model against every sportsbook's main line and alternate rungs.
 - A model of the *earlier* price (open or morning), where the EDA says information is

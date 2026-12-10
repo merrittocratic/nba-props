@@ -5138,3 +5138,325 @@ Two rosters, and every number names its roster:
     feed the injury list into the availability chance.
   - The MCMC layer can be swapped for ADVI for speed with no loss in the scores; keep NUTS for
     the spreads and diagnostics.
+
+---
+
+## Part M: our chance against the sportsbook's fair chance (2026-12-10)
+
+Step 2 work: tie the stat model to the market. `nbaprops.pricecompare` reads our chance of an
+over off the simulation at each posted prop line and sets it beside the sportsbook's fair
+chance on the same line. The model never sees the line; the line is only where the chance is
+read. Method, rules and file names are in the module docstring.
+
+Terms used in Part M:
+- **Fair chance:** the book's over chance with the vig taken out. Lead method: proportional,
+  io / (io + iu), where io and iu are the chances implied by the over and under prices.
+  Beside it: the power method (io^k with io^k + iu^k = 1).
+- **Vig:** io + iu - 1, the book's margin on one line.
+- **Our chance:** share of the simulation's 2,000 draws (version B unless named) above the
+  line, as `likelihoods` computes it. Over means strictly more than the line.
+- **Ahead model** (`walkforward_ahead.parquet`, the file `likelihoods --check` uses) and
+  **tip-off model** (`walkforward.parquet`). Simulation fitted on the walk fold, 2020-21 to
+  2023-24, as `likelihoods --check` does.
+- **Timing:** `open`, `morning` (11:00 ET), `close` (about an hour before tip). The open is one
+  snapshot per game: the first 15-minute point, inside the 30 hours before tip, at which any US
+  book had a points line up. It is not each book's first price. A book that posted later has no
+  open row, and where lines were up more than 30 hours out the snapshot sits at the 30-hour cap.
+  Pairings: the ahead model with the open is labelled "fair" (the nearest clean one); the tip-off
+  model has no clean pairing (M2). "Book later" means the book's snapshot came after the
+  information the model had; "model later" the reverse.
+- **Headline row:** one per player-game, market and timing: the consensus (median fair chance
+  across books) at the modal line. Per-book rows are kept beside it.
+- **d:** our chance minus the book's fair chance, in points of chance (1 point = 0.01).
+- **Rows:** 2024-25 main lines only (alternates in their own table). Players who did not play
+  have no outcome and are dropped from both sides. Whole-number lines: pushes are dropped from
+  both sides, and both chances are "over given no push".
+- **Blind return of the same sides:** what the same mix of overs and unders returns with no
+  model, from the mean return of every over and every under on the same rows.
+
+Expected (written 2026-12-10, before the first scoring run; the same text is in the module
+docstring):
+- **M1.** Vig at the main line about 6.8% at the close (A2), the same or a little more at the
+  open (7% to 8%). Proportional and power differ by under 1 point of chance on average; their
+  log losses are within 0.0005. Book log loss about 0.687 at the close, about 0.689 at the open;
+  50/50 is 0.6931.
+- **M2.** Our chances are worse than the book's at every timing, for both models: log loss
+  0.695 to 0.705, at or above 50/50. The tip-off model is closer to the book than the ahead
+  model. The ahead model's gap is smallest at the open and largest at the close. Our chances
+  are calibrated against the outcome (within 2 points per middle bin). Blend weight on ours
+  0.05 to 0.25; the blend beats the book by 0.0005 or less at the open and not at the close.
+  Version A level with B.
+- **M3.** d has a mean within 2 points of 0 and an sd of 8 to 12 points, widest for bench
+  players. Where |d| >= 10 the outcome sits between the two chances, about a third of the way
+  toward ours. The under lean does not show in our chances (within 1 point by market). Our
+  half-point estimate misses by 2% to 4% more than the closing line (ahead), 1% to 2%
+  (tip-off). Shift t: mean within 0.5 points, mean size 1.5 to 2.5 points on points; sigma
+  about 2 to 3 points on points. Flat stakes on our side return about -4% to -8%.
+
+Run: `uv run --group model python -m nbaprops.pricecompare --tidy-dir data/tidy_long`
+(2026-12-10; 2,000 draws, seed 42; about 7 minutes, 10.7 GB peak; a fresh rerun gave byte-identical
+files). Our survival tables equal `likelihood_check_validation.parquet` at all 1,328,455 ladder
+chances (largest gap 3e-08), so our chance is exactly `likelihoods`' chance. Every number below is
+in a `data/tidy_long/pricecompare_*` file, on 2024-25 unless named.
+
+### M1. The book's fair chance and the vig
+
+- **Rows** (`pricecompare_funnel.csv`, both seasons together, 2023-08-01 to 2025-06-30): 3,306,603
+  main-market rows read. Dropped: 567 with a snapshot or last update at or after the start
+  (in-play), 248,309 DFS rows, 147,500 with a price missing, 45,968 not matched to an ESPN
+  player (every one is a player who was not in the box score, or whose game was not found, so
+  these are voids too), 33,370
+  players in the box score who did not play (void), 587,425 ladder rungs that are not the book's
+  main line, 71 player-games with no walk-forward row. Left: 2,243,392 book-lines, of which 1,042,739 in
+  2024-25. No main line left is a whole number in 2024-25, so no push occurs and the push rule never
+  applies there.
+- **Headline rows, 2024-25:** 243,081 (open 55,395; morning 83,371; close 104,315), from 18,493
+  player-games.
+- **Voids** (`pricecompare_voids.csv`, 2024-25, player-game-markets with a priced main line). At
+  the open 5.5% have no outcome (3.3% not in the box score, 2.0% in it without playing, 0.2% no
+  game found); at the morning 5.7%; at the close 2.2%. Their mean fair chance is like the played
+  rows' (open: 0.4976 and 0.4948 against 0.4959), so the dropped lines were not priced as
+  lopsided. What they would have scored cannot be known. The drop is the same for the book and
+  for us.
+- **Timing** (`pricecompare_timing.csv`). The open is a median 22.6 hours before tip (5% at 17.8
+  hours, 95% at 30.1); 40.6% of open rows are 24 hours or more ahead and 94.2% are 18 or more. The
+  open is thin: 1.72 books per headline row against 4.36 at the close. 20.1% of open rows sit at
+  the 30-hour cap, so for those the price is a day-ahead price, not the first one. The open
+  book-lines (100,453; `pricecompare_books.csv`) are Caesars 28.7%, FanDuel 18.5%, BetMGM 16.8%,
+  DraftKings 13.2%, Bovada 8.5%, BetOnline 6.8%, BetRivers 4.9%, Fanatics 2.6%: no single book,
+  and 15% offshore. The morning is a median 9.1 hours ahead, the close 1.07 hours. On 583 open
+  rows (1.05%) the previous game of the player's team (204 rows) or of the opponent (426) had not
+  ended at the snapshot, while the walk-forward features include both games. Games the night
+  before usually end before the open: with a back-to-back on either side the open is a median 19
+  hours before tip, against 24.4 otherwise (a review script, not an output file).
+- **Vig** (`pricecompare_vig.csv`, book-lines): mean 7.02% at the open, 6.88% at the morning, 6.80%
+  at the close, as A2 found.
+- **Proportional against power:** the fair chances differ by 0.36 to 0.37 points of chance on
+  average (95th percentile about 1.1 points), most for threes (0.74 to 0.77 points). Headline log
+  loss: open 0.687943 against 0.687930, close 0.686449 against 0.686376. The method does not matter
+  here.
+- **Book log loss** (headline): 0.68794 at the open, 0.68707 at the morning, 0.68645 at the close.
+  The close is better than the open by 0.2%, a little less than A3's 1% on the line's miss.
+
+### M2. Our chance against the book's
+
+- **Hypothesis:** our chance, read at the posted line, is close to the book's but worse, because
+  the line already sits near the middle of the outcome.
+- **Log loss, all markets, headline rows** (`pricecompare_scores.csv`; the pairing in brackets).
+  Lower is better.
+
+  | Chance | open | morning | close |
+  |---|---|---|---|
+  | Book fair chance (proportional) | 0.68794 | 0.68707 | 0.68645 |
+  | Book fair chance (power) | 0.68793 | 0.68705 | 0.68638 |
+  | 50/50 | 0.69315 | 0.69315 | 0.69315 |
+  | Ours, ahead model, B | 0.69084 (fair) | 0.69327 (book later) | 0.69941 (book later) |
+  | Ours, ahead model, A | 0.69103 (fair) | 0.69346 (book later) | 0.69967 (book later) |
+  | Ours, tip-off model, B | 0.68587 (model later) | 0.68666 (model later) | 0.68920 (nearest, model later) |
+  | Ours, tip-off model, A | 0.68601 (model later) | 0.68679 (model later) | 0.68936 (nearest, model later) |
+  | Blend, ahead model | 0.68550 (fair) | 0.68592 (book later) | 0.68618 (book later) |
+  | Blend, tip-off model | 0.68320 (model later) | 0.68334 (model later) | 0.68413 (nearest, model later) |
+
+- **The tip-off pairing is not clean**, for two reasons. (1) Its availability and teammates-out
+  groups hold tonight's starting five and who was out, both read from the box score after the
+  game. That is later than any pre-game snapshot: lineups come out about 30 minutes before tip,
+  after the close snapshot (1.07 hours), and a late scratch is in the box score too. (2) Its
+  game-market group is the game's closing spread and total, taken at the same hour as the close
+  snapshot. That is market information, though never a prop line; the kept lists use
+  `team_spread`, `abs_spread`, `team_implied` and `implied_vs_avg`. So at every timing the tip-off
+  model knows something the book did not, and its pairing at the close is labelled "nearest, model
+  later", not "fair". Split by whether the player's start status differs from his previous game (a
+  diagnostic, read from `features_wide`): at the close, on the 7,226 rows where it changed, the
+  tip-off model scores 0.67138 against the book's 0.68684 (the ahead model 0.75307); on the 97,089
+  rows where it did not, 0.69053 against 0.68642. At the open the tip-off model is ahead of the
+  book on both kinds of row (changed, 1,781 rows: 0.66069 against 0.68542; same, 53,614 rows:
+  0.68670 against 0.68803), so its edge there is not only the starting lineup; who is out and the
+  game line are in it as well.
+- **The fair pairing, ahead model at the open:** ours 0.69084 against the book's 0.68794, 0.00289
+  worse (clustered se 0.00113), but better than 50/50. By market (`pricecompare_scores.csv`) ours
+  is better than the open book on assists (0.68231 against 0.68672) and level on threes (0.67479
+  against 0.67517); worse on points and the combined totals. Leaving out the 583 rows where a
+  previous game had not ended changes nothing (ours 0.690913 against 0.687932 on 54,812 rows).
+- **Ahead model at the close (book later):** 0.69941 against 0.68645, 0.01296 worse (se 0.00107),
+  worse than 50/50.
+- **Blend** (`pricecompare_blend.csv`; weight fitted on 2023-24 headline rows, the dev fold, from
+  walk-forward predictions of models fitted on earlier seasons and simulation parameters fitted
+  on 2020-21 to 2022-23; applied unchanged to 2024-25). Blend minus book, log loss, clustered se:
+
+  | Model | Timing | Pairing | Weight on ours | Dev rows | 2024-25 rows | Blend minus book |
+  |---|---|---|---|---|---|---|
+  | ahead | open | fair | 0.38 | 47,723 | 55,395 | -0.00244 (0.00042) |
+  | ahead | morning | book later | 0.35 | 61,574 | 83,371 | -0.00114 (0.00033) |
+  | ahead | close | book later | 0.25 | 96,688 | 104,315 | -0.00027 (0.00024) |
+  | tipoff | open | model later | 0.50 | 47,723 | 55,395 | -0.00474 (0.00056) |
+  | tipoff | morning | model later | 0.50 | 61,574 | 83,371 | -0.00372 (0.00045) |
+  | tipoff | close | nearest, model later | 0.38 | 96,688 | 104,315 | -0.00232 (0.00031) |
+
+  In the fair pairing the blend beats the open book by 0.35% of its log loss (0.68550 against
+  0.68794). At the close the ahead blend is level with the book (one se). On close rows where the
+  start status did not change the tip-off blend is 0.68496 against 0.68642. Limits on the open
+  result: it is one season; the kept feature lists were chosen on that season (see Review); and
+  the open is a thin day-ahead price from 1.72 books. It says our forecast holds information the
+  first prices do not, which the later prices then take in (0.00244, 0.00114, 0.00027 from open to
+  close).
+- **Our chance at the book's line** (`pricecompare_calibration.csv`, all markets). The book's fair
+  chance sits near the diagonal (close: stated 30-40% happens 36.8%, 60-70% happens 65.0%). Ours,
+  read at the book's line, is further from 50% than the outcome: ahead model at the close, stated
+  30-40% (mean 0.361, 16,903 rows) happens 44.0% and stated 60-70% (mean 0.637, 9,964 rows) happens
+  55.6%; at the open 41.8% and 57.7%. The tip-off model at the close: 41.7% and 57.2%.
+- **This does not mean the ranges are wrong** (`pricecompare_fixed_marks.csv`). On marks chosen
+  without a line (`likelihoods`' ladder, F3), for the same player-games and markets, the ahead
+  model's stated 30-40% happens 34.6% (open rows) and 34.8% (close rows), and its stated 60-70%
+  happens 66.4% and 65.7%. The line is not a neutral mark. The book puts it near the middle of
+  what it expects, so a row where our chance at the line is 36% is a row where we and the book
+  disagree, and the outcome falls between the two. Any forecast that lacks some of the book's
+  information shows this at the book's line, however good its ranges. The size of the pull is the
+  blend weight: 0.25 to 0.38 on ours, the rest on the book.
+- **One level difference is real on fixed marks too.** For players with a line, our points
+  chances run low (close rows, stated 40-50% happens 47.5%, 60-70% happens 68.2%) and our threes
+  chances run high (stated 40-50% happens 43.0%, 60-70% happens 63.4%). This is the lean in M3.
+- **Version A** is a little behind B everywhere (open 0.69103 against 0.69084); equal on points by
+  design.
+- **Alternate lines** (`pricecompare_alt.csv`, both prices posted): 207,653 close rows (BetMGM,
+  DraftKings, FanDuel; 3,605 at the open, FanDuel only). Book 0.6046 at the close, ahead model
+  0.6146, tip-off 0.6087. These lines are far from 50%, so the log losses are lower and not
+  comparable with the main-line table.
+- **Against expectation:** M1 as expected (vig 6.80% to 7.02%, methods level, book 0.6865 to
+  0.6879). M2 partly wrong: (1) in the fair pairing the ahead model is better than 50/50 (0.69084)
+  and only 0.4% behind the open book; it is behind 50/50 only at the morning and close. (2) The
+  tip-off model is ahead of the book at the open and morning, from lineup timing. (3) The blend
+  weight on ours is 0.25 to 0.50, not 0.05 to 0.25, and the fair-pairing blend beats the open book
+  by 0.00244, five times the expected 0.0005. (4) Read at the book's line our chances are too far from 50%
+  by 6 to 8 points in the 30-40% and 60-70% bins. The expectation was badly put: the ranges are
+  calibrated on fixed marks (within 2 points), and the gap at the line is the book's information,
+  not a fault in the ranges.
+  As expected: ahead model worst at the close and best at the open; A level with B.
+
+### M3. Where we disagree with the book
+
+- **d = ours (B) - book fair chance** (`pricecompare_disagree.csv`, headline rows). Ahead model at
+  the open: mean -1.38 points, sd 8.30, 10th to 90th percentile -11.8 to +8.6, mean size 6.51.
+  At the close: mean -1.87, sd 9.00. By market at the open: points -2.30, pts+reb -2.43,
+  pts+reb+ast -2.18, rebounds -1.84, assists +0.34, threes +0.47. By predicted minutes at the
+  open: 28 and over -0.91 (40,871 rows), 15 to 28 -2.55 (14,103), under 15 -7.91 (421; at the
+  close -11.54 on 2,112 rows). By book at the close (`pricecompare_books.csv`): -1.75 (BetMGM) to
+  -2.32 (Fanatics); every book's own fair chance beats ours.
+- **Large disagreements** (`pricecompare_gaps.csv`). Ahead model at the open, |d| >= 10 points:
+  11,789 rows; the book is closer (log loss 0.6888 against ours 0.7019). Where ours is above, the
+  share over (0.5316) sits 0.29 of the way from the book's mean chance (0.4912) to ours (0.6304);
+  where ours is below, 0.43 of the way. At the close (|d| >= 10) the share moves only 0.12 to 0.19 of the way
+  toward ours. At |d| >= 20 (1,364 open rows) the book is still closer. The tip-off model's large
+  disagreements are closer to the outcome than the book at the open (0.54 to 0.62 of the way) and
+  not at the close (0.33 to 0.48).
+- **Under lean** (`pricecompare_lean.csv`, share over minus mean chance). The book: -0.57 points
+  at the open, -1.01 at the close (player-games), -1.61 and -1.07 on book-lines (A2's unit).
+  Ours runs the other way: the ahead model understates overs by 0.81 points at the open and 0.86 at
+  the close. By market at the close: points +2.36, pts+reb +2.25, pts+reb+ast +1.72, rebounds
+  +0.45, assists -0.40, threes -1.43. So the book's under lean does not show in ours; ours has its
+  own lean, too low on points and the combined totals and too high on threes.
+- **Points scale** (`pricecompare_points.csv`, half-point headline rows, model B). Mean miss of the
+  line against our half-point estimate, and t (the points our range must move to match the book's
+  chance; positive = the book expects more):
+
+  | Model, timing | Points line / ours (gap) | Log loss gap | mean t, mean size of t | sigma |
+  |---|---|---|---|---|
+  | ahead, open (fair) | 5.3390 / 5.3871 (+0.90%) | +0.0041 | +0.47, 1.20 | 0.72 |
+  | ahead, close (book later) | 4.9666 / 5.0981 (+2.65%) | +0.0155 | +0.58, 1.24 | 1.25 |
+  | tip-off, close (nearest, model later) | 4.9666 / 5.0136 (+0.95%) | +0.0053 | +0.56, 1.10 | 0.73 |
+
+  sigma: the sd, in points, of random errors in the book's line that would raise its log loss to
+  ours. At the close the ahead model's points chances are as good as the book's line would be with
+  random errors of sd 1.25 points; pts+reb+ast 2.06, threes 0.15. Where ours is better than the book
+  (ahead at the open on assists and threes) sigma is 0. On points the book expects 0.5 to 0.6 points
+  more than our range, the lean above.
+- **Returns** (secondary; `pricecompare_returns.csv` and `pricecompare_returns_split.csv`; a flat
+  1-unit stake at each book's own posted price and line, with d against that book's own fair
+  chance; the vig is 6.8% to 7.0%). Every over loses 9.64% at the open and 8.44% at the close;
+  every under 3.54% and 4.40%. Our side, ahead model, |d| >= 10: +4.23% at the open (21,851
+  book-lines, 32% of them overs; se 1.46% clustered by game, 1.32% by date) and -0.86% (se 0.90%,
+  113,902) at the close. What the open figure is and is not:
+  - It is all from the under side: unders +6.97% (14,901), overs -1.66% (6,950). The same mix of
+    sides staked blind returns -5.48%, so the model's part is about 9.7 points.
+  - It is not one book (each of the eight is positive, +2.8% to +5.3%), not one market (assists
+    +11.0%, threes +5.4%, pts+reb+ast +3.8%, rebounds +3.6%, points +2.7%, pts+reb -0.6%), and
+    not a timing leak (+4.04% where neither team played the night before, 18,455 bets).
+  - By month it is positive in seven of nine; October (-1.3%) and April (-0.3%) are not.
+  - The same rule on 2023-24 returns +6.51% (se 1.52% by game, 1.60% by date; 31,944 bets), so
+    the sign repeats in a second season.
+  - It is not evidence of money to be made. These are the first posted prices in a historical
+    feed, 1.72 books a row, at whatever size those books took; the bets are 21,851 book-lines on
+    214 dates, and book-lines in one game move together; and the kept lists were chosen on
+    2024-25 (Review).
+  It is consistent with the blend result: the first prices leave out some of what the box scores
+  say, and by the close that is gone (-0.86%).
+- **Against expectation:** d's sd (8.3 to 9.0 points) is inside 8 to 12, and its mean (-1.4 to -1.9) is
+  within 2 points of 0, as expected, but it is -2.2 to -3.2 on points and the combined totals. Widest for bench
+  players, as expected. Toward ours: 0.29 to 0.43 at the open, near the third expected; at the close
+  less (0.12 to 0.19 at |d| >= 10). The under lean is not in ours, as expected, but ours has a lean of its own
+  (points +2.4 at the close), not within 1 point. The ahead model's points miss is 2.65% behind the
+  line at the close, inside 2% to 4%, and 0.90% at the open; the tip-off model 0.95%, inside 1% to
+  2%. mean t 0.47 to 0.58 (expected within 0.5), mean size 1.10 to 1.24 (below 1.5 to 2.5); sigma
+  0.72 to 1.25 on points (below 2 to 3). Returns are not -4% to -8%: at the open they are positive
+  in both seasons; at the close -0.86%.
+
+### M, Review and decision
+
+- **Leaks checked.** Prop rows are read only for commence times before 2025-07-01, inside the
+  parquet read; walk-forward rows only for seasons through 2025. Snapshots at or after the start
+  or the ESPN tip are dropped. The main line and the modal line are chosen from prices and book
+  counts, never the outcome. Voids are dropped from both sides; outcome-based row choice is limited
+  to that. Simulation parameters: the walk fold (2024-25 rows) or 2020-21 to 2022-23 (2023-24 rows).
+  The blend weight is fitted on 2023-24 only. Our actual totals equal the prop table's `actual` on
+  every row.
+- **Known optimism:** the kept feature lists were chosen by scoring on 2024-25 (catalog E5), and
+  the models scored here are the ones those lists were chosen for. So every 2024-25 score of ours
+  in Part M, the blend gain and the open return included, is on the season the lists were picked
+  on. 2023-24 is not a clean second season either: it was training data when the lists were
+  picked. A clean check needs the test seasons, which this module does not read. The tip-off
+  model reads the box score's absences and the game's closing line. A previous game of either
+  team had not ended at the open snapshot on 1.05% of open rows.
+- **Review (2026-12-10, second pass, by a reviewer who did not build it).** Checked: the open
+  snapshot's definition in `backfill.find_open`; what the ahead model holds for a walk-forward
+  row; the snapshot against the previous games of the player, his team and the opponent; the
+  dropped rows by status; prices, vig removal (both methods, plus and minus prices), the push
+  rule, the main and modal line, the DFS and in-play drops; that every table scores all chances
+  on the same rows; the blend fit; the returns, recomputed from `pricecompare_rows.parquet` with
+  separate code; calibration against `likelihood_check_validation.parquet`. Rescored from the
+  builder's saved draws (the draw code is unchanged; two runs gave identical files). Every number
+  the builder reported was reproduced, and the older output files are unchanged.
+  - **Fixed in the code.** `prev_game_open` counted only the player's team. The opponent's
+    previous game feeds the opponent features too: 583 open rows, not 204. Scores without them
+    are unchanged. Added `both_rested`, the voids file, the fixed-marks file, the split of the
+    open return, a standard error clustered by date, the blind return of the same sides, and the
+    2023-24 rows of the returns file.
+  - **Corrected in the text.** (1) The open is the game's first snapshot with any points line
+    inside 30 hours, not each book's first price; 20.1% of open rows sit at the 30-hour cap.
+    (2) The tip-off model's pairing is unclean because of box-score absences and the game's
+    closing line as well as the starting five; its lead at the open is not "mostly" the lineup.
+    (3) "Not matched to an ESPN player" rows are players absent from the box score: voids, not
+    name misses. (4) "Miscalibrated at the line" is now stated as what it is: on fixed marks the
+    ranges are calibrated, and at the book's line the outcome is pulled toward the book.
+    (5) The open return is softened as written in M3.
+  - **No leak found** in the ahead/open pairing. The ahead model's inputs are older than the
+    open snapshot on 98.95% of open rows, and the results are the same without the rest. The
+    model does know the player played (a row exists only then); the book's line is void if he
+    does not, so both are conditional on it.
+  - **Row selection.** Dropping players who did not play is the only outcome-dependent choice.
+    Void lines were priced like played ones. The book's under lean at the open is there for
+    players who had not missed a team game (-0.5 points of chance, 52,038 rows) and larger for
+    players back from one or more missed games (-1.1 on 3,215 rows); the open return is the same
+    without the returning players (+4.0%). These three figures are from a review script, not an
+    output file. Whether players listed questionable who then played were priced low cannot be
+    checked: the injury-report history starts in December 2026.
+  - **Not verified.** A fresh run without the saved draws was not repeated in the review. The
+    wide feature build was not re-audited feature by feature (the E1 audit stands). Whether an
+    open price could have been bet, and at what size, is not in the data.
+- **Decision:** the ahead model at the open is the nearest clean comparison: on its own 0.4%
+  behind the open book on log loss, ahead on assists, level on threes; blended, 0.35% ahead of the
+  open book, on the season its feature lists were chosen on. At the close the book wins and a
+  blend adds nothing. Our ranges need no calibration layer: they are calibrated on fixed marks.
+  When our chance is set beside a posted line in content, say that the line carries information
+  and that the outcome tends to fall between the two chances, nearer the book. One thing in our
+  own forecasts to fix: for players with a line, points and the combined totals run about 2 points
+  of chance low and threes about 1.5 high. Not fitted here. The blend and the return table are
+  step 2 results, not betting advice.

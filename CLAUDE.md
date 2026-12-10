@@ -262,13 +262,34 @@ first is usable before a game.
   concentration's prior is bounded (one chain had run off to 4 x 10^13 at MCMC seed 43, a
   numerical failure; rebounds is 572 to 581 at both seeds now).
 
+Our chance against the book's (2026-12-10, catalog Part M, step 2): `nbaprops.pricecompare` reads
+`likelihoods`' chance of an over at each posted main prop line in 2024-25 and sets it beside the
+book's fair (vig-removed, proportional) chance on the same rows: 243,081 headline rows (consensus at
+the modal line; open, morning, close). Nearest clean pairing (labelled "fair"): the ahead model
+with the open, which is the game's first snapshot with any points line inside 30 hours (median
+22.6 hours before tip, 1.72 books a row, 20% of rows at the 30-hour cap), not each book's first
+price. There the ahead model's log loss is 0.69084 against the book's 0.68794 (0.4% behind, better
+than 50/50, ahead of the book on assists); at the close it is 0.69941 against 0.68645. A logit
+blend with a weight fitted on 2023-24 beats the open book by 0.00244 (se 0.00042) and is level at
+the close. The tip-off model is not a clean pairing at any timing: it reads tonight's starting
+five and who was out from the box score, and the game's closing spread and total. Read at the
+book's line our chances are further from 50% than the outcome (ahead model, close: stated 60-70%
+happens 55.6%), but on fixed marks the same rows are calibrated (60-70% happens 65.7%): the line
+carries the book's information, the ranges are not wrong. For players with a line our points and
+combined-total chances run about 2 points low and threes about 1.5 high. Returns are a secondary
+table only: our side at a gap of 10+ points returns +4.2% at the open (se 1.3% to 1.5%, all from
+unders; +6.5% on 2023-24) and -0.9% at the close, at first posted prices that may not have been
+bettable at size. Every 2024-25 score here is on the season the kept lists were chosen on; the
+test seasons were not read. Reviewed 2026-12-10 (catalog Part M, Review): no leak found, numbers
+reproduced. Vig 6.80% to 7.02%; the power method changes nothing.
+
 The absence correction (2026-12-05, catalog F8): `nbaprops.absent.adjust_shift` lowers every
 forecast a little (points 0.35, minutes 0.45) and adds a share of the teammate-out effect
 (points 0.65) where a listed player is out. Fitted on 2020-21 to 2023-24 with absences known
 the day before only; the reader page mockup applies it. The weekly sheet's absence flag now
 covers 1 to 20 missed team games.
 
-Not done yet: a real forecast for the coming week (the table was refreshed through
+Not done yet: the points and threes lean of our chances for players with a line (catalog Part M), a real forecast for the coming week (the table was refreshed through
 2026-12-03 on 2026-12-04; it needs `--allow-after-2025`), the rest of `docs/workplan_montecarlo.md`,
 comparing the in-game and possession models with in-play prices, the Markov chain's open items
 (a substitution model that keeps the hazard rule's ranges and churn without its point loss, a
@@ -349,6 +370,7 @@ uv run --group model --group torch python -m nbaprops.possjoint run --fold main 
 uv run --group model --group bayes python -m nbaprops.boxbayes fit --fold main   # Bayesian box-score model: NUTS and ADVI fits (about 10 minutes; --fold dev about 6)
 uv run --group model python -m nbaprops.boxbayes run --fold main [--seed 43]      # draw and score 2024-25 on both rosters (about 8 minutes); --fold dev scores 2023-24
 uv run --group model python eda/absence_adjust.py --known   # two-part absence correction (five fits, about 20 minutes)
+uv run --group model python -m nbaprops.pricecompare --tidy-dir data/tidy_long   # our chance against the book's fair chance, 2024-25 (about 7 minutes, 10.7 GB; --cache-dir DIR keeps the draws, a rescore is then about 40 s)
 uv run python -m nbaprops.injuries [--dry-run]        # ESPN injury report, one fetch
 uv run python -m nbaprops.livegame [--dry-run] [--for 285]   # live game summaries from ESPN (lineups test)
 uv run python -m nbaprops.livegame --replay           # rebuild lineups from plays so far, past games, no fetch
