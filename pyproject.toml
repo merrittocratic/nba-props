@@ -13,6 +13,10 @@ dependencies = [
 bayes = [
     "numpyro>=0.22.0",
 ]
+databricks = [
+    "databricks-sdk>=0.171.0",
+    "mlflow>=3.18.0",
+]
 dev = [
     "pytest>=8",
     "ruff>=0.6",
@@ -21,8 +25,6 @@ eda = [
     "plotly>=7.1.0",
 ]
 model = [
-    "databricks-sdk>=0.171.0",
-    "mlflow>=3.18.0",
     "scikit-learn>=1.9.1",
     "shap>=0.54.1",
 ]
