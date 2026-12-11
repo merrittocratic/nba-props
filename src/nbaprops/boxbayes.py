@@ -178,6 +178,47 @@ prediction). Mean miss of the median on points:
   ADVI level with NUTS within 0.2%. The player effects alone (P) add nothing; what BB adds is
   the team totals and shares.
 
+Outside availability chance (2026-12-11): `run --avail-file F --avail-col C --tag T` replaces
+the earlier-games roster's counted chance with column C of F (nbaprops.injhist's
+injhist_avail_<fold>.parquet), joined on (espn_game_id, side, pid): a player can sit on both
+teams' rosters after a trade, so the side counts, and the keys must be unique. The chance is
+clipped to [0.001, 0.999]; members with no match keep the counted chance (both counts in
+_notes.json). Everything else is unchanged: same rows, same random numbers (so a row with a
+very low chance can be left with no draw; injavail scores only the rows every run has). Outputs
+are named boxbayes_<fold>_ia_<T>_* and carry every row's quantiles (_q.parquet); `--tag` alone
+keeps the counted chance (`--tag default`, the baseline). Without these options `run` writes
+exactly what it wrote before. `injavail --fold F` scores the tagged runs side by side
+(boxbayes_injavail_<fold>.csv, _splits.csv, _teams.csv, _notes.json).
+  Expectation (written 2026-12-11 before any run): On 2024-25, earlier-games roster, version
+  BB: points mean miss moves from 4.470 toward the appeared roster's 4.359 by about a quarter of
+  the gap with the day-ahead report (about 4.44), a third with the evening-before report (about
+  4.43), and most of it near tip (about 4.38); history-only trees about 4.46. Minutes mean miss
+  from 4.820 to about 4.75, 4.72 and 4.50. The gain sits in games where a 20+ minute teammate is
+  expected out, and the teammates' points bias there moves toward zero; second nights of
+  back-to-backs gain nothing from the day-ahead report. Team points from the players' sums
+  barely change (the team forecast does not see the report). Ranges stay honest (inside 10-90
+  within 2 points of the default).
+  Observed (2026-12-11; dev looked at first, then main scored once with nothing chosen on it;
+  boxbayes_injavail_<fold>*.csv): the join matches every roster row both ways on both folds;
+  `--avail-col current` reproduces the default earlier-games scores exactly (same chance to the
+  last digit, every output equal). On 2024-25, BB, points mean miss 4.470: history-only trees
+  4.475, day-ahead 4.457, evening before 4.444, near tip 4.416 (appeared 4.359): 12%, 23% and
+  49% of the gap, about half what was expected. Minutes 4.820: 4.844, 4.817, 4.808, 4.810, not
+  the expected 4.75 to 4.50 (appeared 4.479). By tier the minutes gain below 28 predicted
+  minutes is undone by the 28-and-over tier (4.18 to 4.34 day-ahead, 4.73 near tip): with fewer
+  players drawn, the 240 minutes go to the regulars too. Dev (2023-24) is weaker: points 4.400,
+  4.409, 4.410, 4.406, 4.386 (appeared 4.319). Where the day-ahead report turns out a 20+
+  minute teammate with a counted chance of 0.5 or more (2,008 rows), BB points mean miss 4.830
+  to 4.690 and the teammates' bias (actual - mean) goes from +1.25 to -0.33 points and from
+  +2.55 to -0.58 minutes: it overshoots, partly because players new to the roster (drawn as A,
+  outside the 240) play 6.8 minutes a side in those team-games against 1.9 elsewhere. The
+  broader "teammate expected out" split (any 20+ minute teammate under 0.2) is mostly long
+  absences the counted chance already had. Second nights of back-to-backs: points 4.574 to
+  4.552 day-ahead, history-only 4.560 (most of it is history, not the report). Team points from
+  the players' sums: 9.18 to 9.16, 9.16, 9.11. Inside 10-90 within 2 points of the default
+  everywhere (minutes 85.8% to 84.0% near tip). Fixed-mark joint log loss 0.3866 to 0.3856,
+  0.3851, 0.3837.
+
 Repeats: every draw of `run` uses numpy Generators seeded by [seed, block start, stream]; the
 main run was made twice at seed 42 in review and every output was identical. The fit uses fixed
 PRNG keys from --seed (4 chains in parallel on CPU devices, float64); a refit of both folds in
@@ -192,6 +233,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -1089,6 +1131,53 @@ def appear_table(tr: pd.DataFrame) -> np.ndarray:
     return (a + cs.PRIOR_APPEAR * base[:, None]) / (n + cs.PRIOR_APPEAR)
 
 
+AVAIL_CLIP = (0.001, 0.999)  # an outside availability chance is kept inside this range
+AVAIL_KEY = ["espn_game_id", "side", "pid"]
+
+
+def load_avail(path: Path, col: str) -> pd.DataFrame:
+    """An outside availability chance (e.g. injhist_avail_<fold>.parquet): espn_game_id, side,
+    pid and the named column, renamed avail_new. Keys must be unique on (game, side, player):
+    a player can sit on both teams' earlier-games rosters after a trade, so the side counts."""
+    a = pd.read_parquet(path, columns=[*AVAIL_KEY, col])
+    a = a.astype({"espn_game_id": str, "pid": str, "side": int}).rename(columns={col: "avail_new"})
+    dup = int(a.duplicated(AVAIL_KEY).sum())
+    if dup:
+        raise ValueError(f"{path}: {dup} duplicate (espn_game_id, side, pid) keys")
+    return a
+
+
+def override_avail(mem: pd.DataFrame, src: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+    """The earlier-games roster with its availability chance replaced by src.avail_new (joined
+    on game, side and player; clipped to AVAIL_CLIP). Members with no match, or a missing value,
+    keep the counted chance. Returns the roster (same rows, same order) and counts."""
+    if mem.duplicated(AVAIL_KEY).any():
+        raise ValueError("earlier-games roster has duplicate (espn_game_id, side, pid) keys")
+    key = mem[AVAIL_KEY].astype({"espn_game_id": str, "pid": str, "side": int})
+    j = key.merge(src, on=AVAIL_KEY, how="left", validate="one_to_one")
+    raw = j.avail_new.to_numpy(float)
+    hit = np.isfinite(raw)
+    old = mem.avail.to_numpy(float)
+    new = np.where(hit, np.clip(raw, *AVAIL_CLIP), old)
+    out = mem.copy()
+    out["avail_counted"] = old
+    out["avail"] = new
+    d = np.abs(raw[hit] - old[hit]) if hit.any() else np.zeros(1)
+    clipped = (raw[hit] < AVAIL_CLIP[0]) | (raw[hit] > AVAIL_CLIP[1])
+    notes = {
+        "roster rows": len(mem),
+        "matched": int(hit.sum()),
+        "unmatched (kept the counted chance)": int((~hit).sum()),
+        "source rows not on the roster": len(src) - int(hit.sum()),
+        "clipped to [0.001, 0.999]": int(clipped.sum()),
+        "largest |source - counted| on matched rows (before clipping)": float(d.max()),
+        "mean |source - counted| on matched rows": float(d.mean()),
+        "mean counted chance": float(old.mean()),
+        "mean chance used": float(new.mean()),
+    }  # fmt: skip
+    return out, notes
+
+
 # --------------------------------------------------------------------------- drawing
 
 
@@ -1344,9 +1433,10 @@ class Fold:
     notes: dict
 
 
-def build(tidy: Path, fold: str, rosters=ROSTERS) -> Fold:
+def build(tidy: Path, fold: str, rosters=ROSTERS, avail: pd.DataFrame | None = None) -> Fold:
     """Everything fitted on the fold's fit seasons (the MCMC fit read from its files), the
-    held season's games, rows and rosters."""
+    held season's games, rows and rosters. avail (load_avail): an outside chance that replaces
+    the earlier-games roster's counted one (override_avail)."""
     fit_seasons, held = FOLDS[fold]
     fitj = json.loads((tidy / f"{prefix(fold)}_fit.json").read_text())
     players = pd.read_parquet(tidy / f"{prefix(fold)}_players.parquet")
@@ -1390,6 +1480,7 @@ def build(tidy: Path, fold: str, rosters=ROSTERS) -> Fold:
     model = Model(params, tt, ins, fitj, kappa, alpha)
     career = Career(tidy, held)
     ro = {}
+    avail_notes = None
     if "appeared" in rosters:
         ro["appeared"] = appeared_roster(rows, len(hg))
     if "earlier" in rosters:
@@ -1398,6 +1489,8 @@ def build(tidy: Path, fold: str, rosters=ROSTERS) -> Fold:
         er = cs.earlier_roster(tr, games, wf2)
         appear = appear_table(er.assign(pred_minutes=band_minutes(er, games, wf2)))
         mem = earlier_members(hg, games, wf2, appear, rows, career, rs)
+        if avail is not None:
+            mem, avail_notes = override_avail(mem, avail)
         ro["earlier"] = to_roster("earlier", mem, len(hg), rows)
     notes = {
         "fold": fold,
@@ -1424,6 +1517,8 @@ def build(tidy: Path, fold: str, rosters=ROSTERS) -> Fold:
             float(r.avail.sum(axis=2).mean()), 2
         )
         notes[f"{ROSTER_NAMES[k]}: held rows off the roster (drawn as A)"] = len(r.off_roster)
+    if avail_notes is not None:
+        notes["earlier-games roster: outside availability chance"] = avail_notes
     return Fold(fold, fit_seasons, held, hg, rows, reg, ro, model, notes)
 
 
@@ -1771,9 +1866,14 @@ def run(
     n_draws: int = DRAWS,
     versions=VERSIONS,
     rosters=ROSTERS,
+    avail: pd.DataFrame | None = None,
+    keep_q: bool = False,
 ) -> dict:
+    """Draw and score the held season. avail: an outside availability chance for the
+    earlier-games roster (load_avail); keep_q: also return every row's 19 quantiles, mean and
+    number of draws for each roster, version and series (res["q"], for injavail_tables)."""
     t0 = time.time()
-    fd = build(tidy, fold, rosters if "earlier" in rosters else (*rosters, "earlier"))
+    fd = build(tidy, fold, rosters if "earlier" in rosters else (*rosters, "earlier"), avail)
     fd.notes["build seconds"] = round(time.time() - t0, 1)
     rows = fd.rows
     few = {
@@ -1827,7 +1927,20 @@ def run(
                 rows_out[f"{rname}|{v}|{s}|{c}"] = a.q[s][:, i]
             rows_out[f"{rname}|{v}|{s}|mean"] = a.mean[s]
     fd.notes["total seconds"] = round(time.time() - t0, 1)
+    extra = {}
+    if keep_q:
+        cols = {c: rows[c].to_numpy() for c in Q_ID_COLS}
+        for s in SERIES:
+            cols[f"actual|{s}"] = rows[s].to_numpy(float)
+        for (rname, v), a in accs.items():
+            for s in SERIES:
+                for i in range(len(QUANTILES)):
+                    cols[f"{rname}|{v}|{s}|q{i:02d}"] = a.q[s][:, i].astype(np.float32)
+                cols[f"{rname}|{v}|{s}|mean"] = a.mean[s]
+            cols[f"{rname}|{v}|n"] = a.n
+        extra["q"] = pd.DataFrame(cols)
     return {
+        **extra,
         "scores": pd.DataFrame(singles),
         "few": pd.DataFrame(fewt),
         "teams": pd.DataFrame(teams),
@@ -1841,12 +1954,19 @@ def run(
     }
 
 
-def write(res: dict, tidy: Path, fold: str, seed: int) -> None:
-    tag = prefix(fold) + ("" if seed == SEED else f"_s{seed}")
+def run_name(fold: str, seed: int, tag: str | None = None) -> str:
+    """Output name stem: boxbayes_<fold>[_s<seed>][_ia_<tag>] (ia: an availability run)."""
+    return prefix(fold) + ("" if seed == SEED else f"_s{seed}") + (f"_ia_{tag}" if tag else "")
+
+
+def write(res: dict, tidy: Path, fold: str, seed: int, tag: str | None = None) -> None:
+    name = run_name(fold, seed, tag)
     for k in ("scores", "few", "teams", "joint", "fixed", "widths", "whatif", "yardsticks"):
-        res[k].to_csv(tidy / f"{tag}_{k}.csv", index=False)
-    res["rows"].to_parquet(tidy / f"{tag}_rows.parquet", index=False)
-    (tidy / f"{tag}_notes.json").write_text(json.dumps(res["notes"], indent=1, default=str))
+        res[k].to_csv(tidy / f"{name}_{k}.csv", index=False)
+    res["rows"].to_parquet(tidy / f"{name}_rows.parquet", index=False)
+    if "q" in res:
+        res["q"].to_parquet(tidy / f"{name}_q.parquet", index=False)
+    (tidy / f"{name}_notes.json").write_text(json.dumps(res["notes"], indent=1, default=str))
 
 
 def report(res: dict) -> None:
@@ -1884,13 +2004,196 @@ def report(res: dict) -> None:
     print(res["widths"].to_string(index=False, float_format=fmt))
 
 
+# --------------------------------------------------------------------------- availability runs
+
+Q_ID_COLS = ["espn_game_id", "espn_player_id", "pid", "team", "side", "g", "pred_minutes", "tier"]
+INJ_TAGS = ("default", "current", "trees_history", "trees", "trees_eve", "trees_near")
+INJ_VERSIONS = ("A", "S", "P", "BB")
+SPLIT_CHANCE = "trees"  # the day-ahead chance (5:30 PM report) that defines "expected out"
+SPLIT_OUT_MINUTES = 20.0  # a teammate whose latest earlier prediction is at least this ...
+SPLIT_OUT_BELOW = 0.2  # ... with a day-ahead chance below this is "expected out"
+TIER_LABELS = ("predicted under 15 minutes", "predicted 15 to 28", "predicted 28 and over")
+
+
+def injavail_flags(q: pd.DataFrame, av: pd.DataFrame) -> pd.DataFrame:
+    """Split labels for every held row: predicted-minutes tier (this game's prediction,
+    simulate's tiers), whether a teammate on the earlier-games roster with a latest earlier
+    prediction of 20+ minutes has a day-ahead chance (SPLIT_CHANCE) under 0.2, and the team's
+    second night of a back-to-back (injhist's b2b). av: the injhist_avail file."""
+    av = av.astype({"espn_game_id": str, "pid": str, "side": int})
+    tkey = av.espn_game_id + "|" + av.side.astype(str)
+    out_rows = av[(av.band_pm >= SPLIT_OUT_MINUTES) & (av[SPLIT_CHANCE] < SPLIT_OUT_BELOW)]
+    out_team = set(out_rows.espn_game_id + "|" + out_rows.side.astype(str))
+    out_self = set(out_rows.espn_game_id + "|" + out_rows.side.astype(str) + "|" + out_rows.pid)
+    b2b = av.groupby(tkey).b2b.max()
+    k = q.espn_game_id.astype(str) + "|" + q.side.astype(int).astype(str)
+    has = k.isin(set(tkey)).to_numpy()
+    me = (k + "|" + q.pid.astype(str)).isin(out_self).to_numpy()
+    tm = k.isin(out_team).to_numpy()
+    expected = np.select(
+        [~has, me, tm],
+        [
+            "team not on the roster file",
+            "the expected-out player himself (appeared)",
+            "teammate of a 20+ minute player expected out",
+        ],
+        "no 20+ minute teammate expected out",
+    )
+    bb_ = b2b.reindex(k).to_numpy()
+    back = np.where(
+        np.isnan(bb_.astype(float)),
+        "team not on the roster file",
+        np.where(bb_ == 1, "second night of a back-to-back", "not a second night"),
+    )
+    tier = np.array(TIER_LABELS)[sm.tier_of(q.pred_minutes.to_numpy(float))]
+    out = {"tier": tier, "expected out": expected, "back-to-back": back}
+    # added after the dev look: most "expected out" teammates are long absences the counted
+    # chance already has low (dev: 3,413 of 3,843 such roster rows have a counted chance under
+    # 0.2), so these splits keep only the players the report turns out (counted 0.5 or more)
+    for col, nm in ((SPLIT_CHANCE, "turned out by the day-ahead report"),
+                    ("trees_near", "turned out by the near-tip report")):  # fmt: skip
+        if col not in av or "current" not in av:
+            continue
+        o = av[(av.band_pm >= SPLIT_OUT_MINUTES) & (av[col] < SPLIT_OUT_BELOW)
+               & (av.current >= 0.5)]  # fmt: skip
+        ot = set(o.espn_game_id + "|" + o.side.astype(str))
+        os_ = set(o.espn_game_id + "|" + o.side.astype(str) + "|" + o.pid)
+        me = (k + "|" + q.pid.astype(str)).isin(os_).to_numpy()
+        tm = k.isin(ot).to_numpy()
+        out[nm] = np.select(
+            [~has, me, tm],
+            [
+                "team not on the roster file",
+                "the player himself (appeared)",
+                "teammate of a 20+ minute player the report turns out",
+            ],
+            "no such teammate",
+        )
+    return pd.DataFrame(out)
+
+
+def _row_scores(y: np.ndarray, qq: np.ndarray, mn: np.ndarray) -> dict:
+    r = cp.score_rows(qq[:, MEDIAN], qq, y, mn)
+    return {
+        "rows": len(y),
+        **{c: r[c] for c in SCORE_COLS},
+        "mean width 10-90": float((qq[:, 17] - qq[:, 1]).mean()) if len(y) else np.nan,
+        "bias, actual - median": float((y - qq[:, MEDIAN]).mean()) if len(y) else np.nan,
+        "bias, actual - mean": float((y - mn).mean()) if len(y) else np.nan,
+    }
+
+
+def injavail_tables(tidy: Path, fold: str, tags=INJ_TAGS, seed: int = SEED) -> dict:
+    """Score the availability runs side by side on the same rows: for each version and series,
+    the rows every run (and the appeared roster of the default-tagged run) has a forecast for.
+    Writes boxbayes_injavail_<fold>[_s<seed>]{,_splits,_teams}.csv and _notes.json."""
+    qs, notes = {}, {"fold": fold, "split chance": SPLIT_CHANCE, "runs": {}}
+    for t in tags:
+        f = tidy / f"{run_name(fold, seed, t)}_q.parquet"
+        if f.exists():
+            qs[t] = pd.read_parquet(f)
+    if "default" not in qs:
+        raise FileNotFoundError("the default-tagged run (--tag default) is needed")
+    base = qs["default"]
+    for t, q in qs.items():
+        if not q[["espn_game_id", "espn_player_id"]].equals(
+            base[["espn_game_id", "espn_player_id"]]
+        ):
+            raise ValueError(f"{t}: held rows differ from the default run")  # fmt: skip
+    av = pd.read_parquet(tidy / f"injhist_avail_{fold}.parquet")
+    flags = injavail_flags(base, av)
+    srcs = [(t, "earlier") for t in qs] + [("default", "appeared")]
+    srcs = [(t, r) for t, r in srcs if f"{r}|BB|n" in qs[t]]
+    singles, splits = [], []
+    for v in INJ_VERSIONS:
+        for s in SERIES:
+            qcols = [f"q{i:02d}" for i in range(len(QUANTILES))]
+            arr = {
+                (t, r): (
+                    qs[t][[f"{r}|{v}|{s}|{c}" for c in qcols]].to_numpy(float),
+                    qs[t][f"{r}|{v}|{s}|mean"].to_numpy(float),
+                )
+                for t, r in srcs
+                if f"{r}|{v}|{s}|mean" in qs[t]
+            }
+            ok = np.ones(len(base), bool)
+            for qq, _ in arr.values():
+                ok &= np.isfinite(qq).all(axis=1)
+            y = base[f"actual|{s}"].to_numpy(float)
+            for (t, r), (qq, mn) in arr.items():
+                lab = {"availability": t, "roster": ROSTER_NAMES[r], "version": v, "series": s}
+                no_draw = int((~np.isfinite(qq).all(axis=1)).sum())
+                singles.append(
+                    {**lab, **_row_scores(y[ok], qq[ok], mn[ok]), "rows with no draw": no_draw}
+                )
+                if s not in ("minutes", "pts"):
+                    continue
+                for split in flags.columns:
+                    for g in sorted(set(flags[split])):
+                        m = ok & (flags[split].to_numpy() == g)
+                        splits.append(
+                            {**lab, "split": split, "group": g, **_row_scores(y[m], qq[m], mn[m])}
+                        )
+            notes.setdefault("rows dropped (no draw in some run)", {})[f"{v}|{s}"] = int(
+                (~ok).sum()
+            )
+    teams = []
+    for t in qs:
+        name = run_name(fold, seed, t)
+        tm = pd.read_csv(tidy / f"{name}_teams.csv")
+        fx = pd.read_csv(tidy / f"{name}_fixed.csv")
+        fx = fx[fx["player mark"].isna()]
+        for _, r in tm.iterrows():
+            if r.roster == ROSTER_NAMES["appeared"] and t != "default":
+                continue
+            teams.append({"availability": t, **r.to_dict()})
+        for _, r in fx.iterrows():
+            if r.roster == ROSTER_NAMES["appeared"] and t != "default":
+                continue
+            teams.append(
+                {
+                    "availability": t,
+                    "roster": r.roster,
+                    "version": r.version,
+                    "what": f"fixed marks, all pooled: {r.method}",
+                    "rows": r.rows,
+                    "log loss": r["log loss"],
+                    "Brier": r.Brier,
+                }
+            )
+        nf = tidy / f"{name}_notes.json"
+        nj = json.loads(nf.read_text())
+        notes["runs"][t] = {
+            k: nj[k]
+            for k in (
+                "earlier-games roster: outside availability chance",
+                "earlier-games roster: expected available a side",
+                "earlier-games roster: draw and summary seconds",
+            )
+            if k in nj
+        }
+    notes["split counts (held rows)"] = {c: flags[c].value_counts().to_dict() for c in flags}
+    stem = "boxbayes_injavail_" + fold + ("" if seed == SEED else f"_s{seed}")
+    out = {
+        "scores": pd.DataFrame(singles),
+        "splits": pd.DataFrame(splits),
+        "teams": pd.DataFrame(teams),
+    }
+    out["scores"].to_csv(tidy / f"{stem}.csv", index=False)
+    out["splits"].to_csv(tidy / f"{stem}_splits.csv", index=False)
+    out["teams"].to_csv(tidy / f"{stem}_teams.csv", index=False)
+    (tidy / f"{stem}_notes.json").write_text(json.dumps(notes, indent=1, default=str))
+    out["notes"] = notes
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="python -m nbaprops.boxbayes",
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    ap.add_argument("stage", choices=["fit", "run", "report"])
+    ap.add_argument("stage", choices=["fit", "run", "report", "injavail"])
     ap.add_argument("--tidy-dir", type=Path, default=Path("data/tidy_long"))
     ap.add_argument("--fold", choices=list(FOLDS), default="dev")
     ap.add_argument(
@@ -1906,7 +2209,31 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--channels", nargs="*", default=CHANNELS)
     ap.add_argument("--versions", nargs="*", default=list(VERSIONS))
     ap.add_argument("--rosters", nargs="*", default=list(ROSTERS))
+    ap.add_argument(
+        "--avail-file",
+        type=Path,
+        default=None,
+        help="run: an outside availability chance for the earlier-games roster "
+        "(e.g. data/tidy_long/injhist_avail_dev.parquet); needs --avail-col and --tag",
+    )
+    ap.add_argument("--avail-col", default=None, help="run: the column of --avail-file to use")
+    ap.add_argument(
+        "--tag",
+        default=None,
+        help="run: outputs named boxbayes_<fold>[_s<seed>]_ia_<tag>_*, with every row's "
+        "quantiles (_q.parquet); without --avail-file the counted chance is kept "
+        "(use --tag default for the side-by-side table's baseline)",
+    )
+    ap.add_argument("--tags", nargs="*", default=list(INJ_TAGS), help="injavail: runs to compare")
     args = ap.parse_args(argv)
+    if args.avail_file is not None and not (args.avail_col and args.tag):
+        ap.error("--avail-file needs --avail-col and --tag")
+    if args.tag is not None and not re.fullmatch(r"[A-Za-z0-9_\-]+", args.tag):
+        ap.error("--tag: letters, digits, _ and - only")
+    if args.stage == "injavail":
+        res = injavail_tables(args.tidy_dir, args.fold, tuple(args.tags), args.seed)
+        print(json.dumps(res["notes"], indent=1, default=str))
+        return 0
     if args.stage == "fit":
         fit_fold(
             args.tidy_dir,
@@ -1918,6 +2245,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
     if args.stage == "run":
+        avail = None if args.avail_file is None else load_avail(args.avail_file, args.avail_col)
         res = run(
             args.tidy_dir,
             args.fold,
@@ -1925,11 +2253,13 @@ def main(argv: list[str] | None = None) -> int:
             args.draws,
             tuple(args.versions),
             tuple(args.rosters),
+            avail=avail,
+            keep_q=args.tag is not None,
         )
-        write(res, args.tidy_dir, args.fold, args.seed)
+        write(res, args.tidy_dir, args.fold, args.seed, args.tag)
         report(res)
         return 0
-    tag = prefix(args.fold) + ("" if args.seed == SEED else f"_s{args.seed}")
+    tag = run_name(args.fold, args.seed, args.tag)
     res = {
         k: pd.read_csv(args.tidy_dir / f"{tag}_{k}.csv")
         for k in ("scores", "few", "teams", "joint", "fixed", "widths", "whatif", "yardsticks")

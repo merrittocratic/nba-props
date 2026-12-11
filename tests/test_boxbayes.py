@@ -420,3 +420,153 @@ def test_rate_model_recovers_a_player_spread():
     assert 0.09 < tau_u < 0.22
     assert diag["divergences"] < 30
     del jax
+
+
+# --------------------------------------------------------------------------- outside availability
+
+
+def _members():
+    # player 7 sits on both teams' rosters of game 1 (a trade): the side tells them apart
+    return pd.DataFrame(
+        {
+            "espn_game_id": ["1", "1", "1", "1", "2"],
+            "side": [0, 0, 1, 1, 0],
+            "pid": ["5", "7", "7", "9", "5"],
+            "avail": [0.9, 0.8, 0.7, 0.6, 0.5],
+            "other": [1, 2, 3, 4, 5],
+        }
+    )
+
+
+def test_override_avail_joins_on_side_keeps_unmatched_and_clips():
+    mem = _members()
+    src = pd.DataFrame(
+        {
+            "espn_game_id": ["1", "1", "1", "1", "3"],
+            "side": [0, 0, 1, 1, 0],
+            "pid": ["5", "7", "7", "9", "5"],
+            "avail_new": [0.0, 0.25, 0.4, 1.0, 0.3],
+        }
+    )
+    out, notes = bb.override_avail(mem, src)
+    assert out.drop(columns=["avail", "avail_counted"]).equals(mem.drop(columns="avail"))
+    assert np.allclose(out.avail, [0.001, 0.25, 0.4, 0.999, 0.5])  # game 2 unmatched: kept
+    assert np.allclose(out.avail_counted, mem.avail)
+    assert notes["matched"] == 4
+    assert notes["unmatched (kept the counted chance)"] == 1
+    assert notes["source rows not on the roster"] == 1
+    assert notes["clipped to [0.001, 0.999]"] == 2
+    # a missing value keeps the counted chance too
+    src.loc[1, "avail_new"] = np.nan
+    out2, notes2 = bb.override_avail(mem, src)
+    assert out2.avail[1] == 0.8 and notes2["unmatched (kept the counted chance)"] == 2
+
+
+def test_override_avail_with_the_same_chance_changes_nothing():
+    mem = _members()
+    src = mem[bb.AVAIL_KEY].assign(avail_new=mem.avail)
+    out, notes = bb.override_avail(mem, src)
+    assert np.array_equal(out.avail.to_numpy(), mem.avail.to_numpy())
+    assert notes["largest |source - counted| on matched rows (before clipping)"] == 0.0
+
+
+def test_load_avail_refuses_duplicate_keys(tmp_path):
+    a = _members().rename(columns={"avail": "trees"})
+    f = tmp_path / "a.parquet"
+    a.to_parquet(f)
+    got = bb.load_avail(f, "trees")
+    assert list(got.columns) == [*bb.AVAIL_KEY, "avail_new"]
+    pd.concat([a, a.iloc[:1]]).to_parquet(f)
+    with pytest.raises(ValueError, match="duplicate"):
+        bb.load_avail(f, "trees")
+    with pytest.raises(ValueError, match="duplicate"):
+        bb.override_avail(pd.concat([_members(), _members().iloc[:1]]), got)
+
+
+def test_default_run_names_and_files_are_unchanged(tmp_path):
+    assert bb.run_name("dev", bb.SEED) == "boxbayes_dev"
+    assert bb.run_name("main", 43) == "boxbayes_main_s43"
+    assert bb.run_name("main", bb.SEED, "trees") == "boxbayes_main_ia_trees"
+    df = pd.DataFrame({"a": [1]})
+    keys = ("scores", "few", "teams", "joint", "fixed", "widths", "whatif", "yardsticks")
+    res = {k: df for k in keys} | {"rows": df, "notes": {}}
+    bb.write(res, tmp_path, "dev", bb.SEED)
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(
+        [f"boxbayes_dev_{k}.csv" for k in keys] + ["boxbayes_dev_rows.parquet",
+                                                   "boxbayes_dev_notes.json"]
+    )  # fmt: skip
+    bb.write(res | {"q": df}, tmp_path, "dev", bb.SEED, "x")
+    assert (tmp_path / "boxbayes_dev_ia_x_q.parquet").exists()
+    assert len(list(tmp_path.glob("boxbayes_dev_ia_x_*"))) == len(keys) + 3
+
+
+def test_avail_file_needs_column_and_tag():
+    with pytest.raises(SystemExit):
+        bb.main(["run", "--avail-file", "x.parquet", "--avail-col", "trees"])
+    with pytest.raises(SystemExit):
+        bb.main(["run", "--tag", "../x"])
+
+
+def test_injavail_flags_marks_teammates_of_an_expected_out_regular():
+    q = pd.DataFrame(
+        {
+            "espn_game_id": ["1", "1", "1", "1", "2"],
+            "side": [0, 0, 1, 1, 0],
+            "pid": ["5", "6", "7", "8", "5"],
+            "pred_minutes": [10.0, 30.0, 20.0, 15.0, 5.0],
+        }
+    )
+    av = pd.DataFrame(
+        {
+            "espn_game_id": ["1", "1", "1", "1", "1"],
+            "side": [0, 0, 0, 1, 1],
+            "pid": ["5", "6", "4", "7", "8"],
+            "band_pm": [10.0, 30.0, 25.0, 30.0, 15.0],
+            "trees": [0.9, 0.1, 0.05, 0.9, 0.1],  # 6 and 4 expected out; 8 is under 20 minutes
+            "b2b": [1, 1, 1, 0, 0],
+        }
+    )
+    f = bb.injavail_flags(q, av)
+    assert list(f["expected out"]) == [
+        "teammate of a 20+ minute player expected out",
+        "the expected-out player himself (appeared)",
+        "no 20+ minute teammate expected out",
+        "no 20+ minute teammate expected out",
+        "team not on the roster file",
+    ]
+    assert (
+        list(f["back-to-back"][:4])
+        == ["second night of a back-to-back"] * 2 + ["not a second night"] * 2
+    )
+    assert list(f.tier) == [bb.TIER_LABELS[i] for i in (0, 2, 1, 1, 0)]
+
+
+def test_injavail_flags_turned_out_keeps_only_players_the_report_moves():
+    q = pd.DataFrame(
+        {
+            "espn_game_id": ["1", "1", "1"],
+            "side": [0, 0, 1],
+            "pid": ["5", "6", "7"],
+            "pred_minutes": [10.0, 30.0, 20.0],
+        }
+    )
+    av = pd.DataFrame(
+        {
+            "espn_game_id": ["1", "1", "1", "1"],
+            "side": [0, 0, 1, 1],
+            "pid": ["5", "4", "7", "8"],
+            "band_pm": [10.0, 30.0, 30.0, 25.0],
+            "current": [0.9, 0.8, 0.9, 0.1],  # 8 was already counted out: not "turned out"
+            "trees": [0.9, 0.1, 0.9, 0.05],
+            "trees_near": [0.9, 0.9, 0.9, 0.05],
+            "b2b": [0, 0, 0, 0],
+        }
+    )
+    f = bb.injavail_flags(q, av)
+    assert list(f["turned out by the day-ahead report"]) == [
+        "teammate of a 20+ minute player the report turns out",
+        "teammate of a 20+ minute player the report turns out",
+        "no such teammate",
+    ]
+    assert list(f["turned out by the near-tip report"]) == ["no such teammate"] * 3
+    assert list(f["expected out"])[2] == "teammate of a 20+ minute player expected out"
