@@ -60,7 +60,12 @@ def run(
     Returns plan lines and the snapshot kinds captured (or, in a dry run, due).
     An open check that finds no lines posted yet costs nothing and is not saved.
     """
-    window = (iso_z(now), iso_z(now + timedelta(hours=hours_ahead)))
+    # The early points trial (snapshots.early_kind) needs the events out to EARLY_LOOKBACK;
+    # listing events is free, and nothing else here acts on a game further out than its window.
+    ahead = timedelta(hours=hours_ahead)
+    if now < snapshots.EARLY_UNTIL:
+        ahead = max(ahead, snapshots.EARLY_LOOKBACK)
+    window = (iso_z(now), iso_z(now + ahead))
 
     def on_response(resp):
         budget.record(resp)
@@ -97,6 +102,12 @@ def run(
     for ev in events:
         kind = snapshots.intraday_kind(snapshots.parse_tip(ev["commence_time"]), now)
         if kind and (ev["id"], "open") in taken and (ev["id"], kind) not in taken:
+            intraday.append((ev, kind))
+    # Early trial: the same points-only check 30 to 48 hours out, before any open exists.
+    # Queued last. An empty answer costs nothing and is saved, so the slot is not asked twice.
+    for ev in events:
+        kind = snapshots.early_kind(snapshots.parse_tip(ev["commence_time"]), now)
+        if kind and (ev["id"], kind) not in taken:
             intraday.append((ev, kind))
     worst, worst_intra = worst_case_cost(), intraday_cost()
     run_worst = worst * len(due) + worst_intra * len(intraday)

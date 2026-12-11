@@ -240,3 +240,52 @@ def test_backfill_kinds_close_takes_only_the_close(tmp_path, monkeypatch, capsys
     assert len(odds) == 1 and odds[0]["markets"] != "player_points"  # no open probes
     m = Manifest(tmp_path)
     assert {k for _, k in snapshots.done(m, backfill.SOURCE)} == {"close"}
+
+
+def test_early_kind_slots_and_trial_end():
+    tip = datetime(2026, 12, 20, 0, 0, tzinfo=UTC)
+    assert snapshots.early_kind(tip, tip - timedelta(hours=48)) is None  # before the window
+    assert snapshots.early_kind(tip, tip - timedelta(hours=47, minutes=59)) == "pts_t46"
+    assert snapshots.early_kind(tip, tip - timedelta(hours=30)) == "pts_t30"
+    # inside 30 hours it is the ordinary intraday snapshot's turn, never both
+    at = tip - timedelta(hours=29, minutes=59)
+    assert snapshots.early_kind(tip, at) is None
+    assert snapshots.intraday_kind(tip, at) == "pts_t28"
+    assert snapshots.intraday_kind(tip, tip - timedelta(hours=40)) is None
+    # the open's window is unchanged
+    assert snapshots.due_kind(tip, tip - timedelta(hours=40)) is None
+    # the trial ends by itself
+    late_tip = snapshots.EARLY_UNTIL + timedelta(hours=40)
+    assert snapshots.early_kind(late_tip, snapshots.EARLY_UNTIL) is None
+    assert snapshots.early_kind(late_tip, snapshots.EARLY_UNTIL - timedelta(minutes=1)) == "pts_t40"
+
+
+def test_early_trial_checks_points_before_any_open(tmp_path, make_recorder, monkeypatch):
+    http = live_http(empty_event_body(), "0")
+    now = at(2025, 1, 14, 8)  # 40h10m and 40h40m before the two tips: no open is due yet
+    budget = CreditBudget(spent_today=0)
+
+    def odds_calls():
+        return [c for c in http.calls if c[1].endswith("/odds")]
+
+    _, kinds = odds_api.run(make_recorder(http), FAKE_KEY, budget, now, 30)
+    assert kinds == {"pts_t40"}
+    assert len(odds_calls()) == 2
+    for c in odds_calls():
+        params = dict(c[2])
+        assert params["markets"] == "player_points" and params["regions"] == "us"
+    listing = dict(next(c for c in http.calls if c[1].endswith("/events"))[2])
+    assert listing["commenceTimeTo"] == "2025-01-16T08:00:00Z"  # 48 hours, not 30
+    assert budget.spent_today == 0  # an empty answer is free
+    # the empty answer is saved, so the slot is not asked again
+    odds_api.run(make_recorder(http), FAKE_KEY, budget, now, 30)
+    assert len(odds_calls()) == 2
+    labels = [r["request"] for r in manifest_rows(tmp_path) if "/odds" in r["request"]]
+    assert sum("[pts_t40]" in lab for lab in labels) == 2 and not any("[open]" in x for x in labels)
+    # after the trial's end date nothing is asked that far out
+    monkeypatch.setattr(snapshots, "EARLY_UNTIL", at(2025, 1, 1))
+    http2 = live_http(empty_event_body(), "0")
+    _, kinds = odds_api.run(make_recorder(http2), FAKE_KEY, budget, at(2025, 1, 14, 6), 30)
+    assert kinds == set() and not [c for c in http2.calls if c[1].endswith("/odds")]
+    listing = dict(next(c for c in http2.calls if c[1].endswith("/events"))[2])
+    assert listing["commenceTimeTo"] == "2025-01-15T12:00:00Z"  # back to 30 hours

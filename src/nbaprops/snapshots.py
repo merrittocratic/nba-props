@@ -30,6 +30,13 @@ OPEN_LOOKBACK = timedelta(hours=30)
 
 INTRADAY_STEP = timedelta(hours=2)
 
+# Trial (Steve, 2026-12-11): do any books post a points line 30 to 48 hours out? Points-only
+# checks every 2 hours in that window (kinds pts_t46 .. pts_t30), not tied to the open
+# snapshot, which stays at OPEN_LOOKBACK. A check that finds no line costs no credits. The
+# trial stops by itself at EARLY_UNTIL; see early_kind.
+EARLY_LOOKBACK = timedelta(hours=48)
+EARLY_UNTIL = datetime(2026, 12, 27, tzinfo=UTC)
+
 _LABEL = re.compile(r"/events/([0-9a-f]+)/odds \[(\w+)\]")
 
 
@@ -73,6 +80,17 @@ def intraday_kind(tip: datetime, now: datetime) -> str | None:
     """
     left = tip - now
     if left < INTRADAY_STEP or left >= OPEN_LOOKBACK:
+        return None
+    return f"pts_t{int(left // INTRADAY_STEP) * 2:02d}"
+
+
+def early_kind(tip: datetime, now: datetime) -> str | None:
+    """'pts_tHH' when now is HH to HH+2 hours before tip-off, HH even, 30..46, and the
+    trial is still on (now before EARLY_UNTIL); else None. Never overlaps intraday_kind."""
+    if now >= EARLY_UNTIL:
+        return None
+    left = tip - now
+    if left < OPEN_LOOKBACK or left >= EARLY_LOOKBACK:
         return None
     return f"pts_t{int(left // INTRADAY_STEP) * 2:02d}"
 
