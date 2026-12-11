@@ -411,6 +411,21 @@ tracking data. The possessions table and its sequence model are done
   are marked out and their teammates' ranges redone (about +0.6 points on average against
   everyone playing; the change against the plain forecast is negative on average, see its
   docstring). The reader page mockup uses both. The history starts when the job starts.
+- **Nightly data refresh** (`nbaprops.refresh`, 2026-12-11; plist
+  `deploy/launchd/com.merritt.nba-props.refresh.plist`, 03:15 local, **not installed yet**): fetches
+  the finished games not stored yet from ESPN (free, no Odds API call), appends them to
+  `data/tidy_long` (games, box_scores, plays, stints), rebuilds `features_wide.parquet` in full
+  and checks the result (exit 1 with FAIL lines on a data problem; writes are atomic; a second
+  run makes no request). Tested on the laptop in a scratch copy only: 30 games for 2026-12-04 to
+  12-10, about 65 s, peak memory 11.2 GB (14.1 GB with `--full`); old rows unchanged. The Mini
+  needs a one-time setup first (README, "Nightly data refresh": the 2018-19 to 2022-23 ESPN
+  files, 2.6 GB, exist only on the laptop; `game_lines.parquet`; a first `--full` build), and
+  its memory has not been checked against the 11 GB peak. The forecast step after it needs the
+  `model` and `torch` groups (`simulate` imports `torchmodel`) and the kept lists, tuned settings
+  and walk-forward files, which the refresh does not make.
+- **Early points trial** (2026-12-11 to 2026-12-27, `snapshots.early_kind`): points-only checks
+  at US books every 2 hours from 48 to 30 hours before tip, free when no line exists, to learn
+  how early any book posts. It ends by itself; read the result from the Mini's manifest after.
 - **Odds API credits are limited** (20K tier since 2026-11-25). Do not add or widen a
   pull without saying what it costs first.
 - **Data is not in git.** The laptop copy is `data/tidy_mini/` (see
@@ -424,7 +439,7 @@ tracking data. The possessions table and its sequence model are done
 
 ```sh
 uv run --group dev pytest -q                          # tests
-uv run --group dev --group model --group torch --with optuna pytest -q   # all tests, incl. torch and tuning
+uv run --group dev --group model --group torch --group databricks --with optuna pytest -q   # all tests, incl. torch and tuning (mlflow and databricks-sdk are in the databricks group; only --mlflow runs and the tuning tests need it)
 uv run --group dev --group model --group bayes pytest -q   # with the MCMC tests (numpyro)
 uv run --group dev ruff check src tests eda deploy    # lint
 uv run --group dev ruff format src tests eda          # format
@@ -464,6 +479,7 @@ uv run --group model python -m nbaprops.boxbayes run --fold main [--seed 43]    
 uv run --group model python eda/absence_adjust.py --known   # two-part absence correction (five fits, about 20 minutes)
 uv run --group model python -m nbaprops.pricecompare --tidy-dir data/tidy_long   # our chance against the book's fair chance, 2024-25 (about 7 minutes, 10.7 GB; --cache-dir DIR keeps the draws, a rescore is then about 40 s)
 uv run --group model python -m nbaprops.offmarket --tidy-dir data/tidy_long --cache-dir DIR   # off-market lines and the best posted line (30 s with pricecompare's cache; 7 minutes without)
+uv run python -m nbaprops.refresh --data-dir data --data-dir ~/nba-props-history   # nightly data refresh (Mini): new games from ESPN into data/tidy_long, features rebuilt; --dry-run, --check, --full
 uv run python -m nbaprops.injhist pull                # NBA archived injury report PDFs, 2020-21 to 2024-25 (about 60 minutes, one request a second; resumable)
 uv run --group pdf --group model python -m nbaprops.injhist parse   # PDFs to injhist_reports.parquet (2 minutes); then match, features, fit --fold main, score --fold main (seconds each; --fold dev looks at 2023-24)
 uv run --group model python -m nbaprops.boxbayes run --fold main --versions A S P BB --rosters earlier --avail-file data/tidy_long/injhist_avail_main.parquet --avail-col trees --tag trees   # box-score model with the report's chance (3.5 minutes); then boxbayes injavail --fold main
@@ -490,7 +506,7 @@ scikit-learn, scipy, shap or torch (directly or through an `nbaprops` module) mu
 model tests do, or CI fails at collection.
 
 Add `--group model` to the pytest command to include the model tests. The torch and tuning
-tests need `--group torch` and `--with optuna`, as in the first pytest line.
+tests need `--group torch`, `--group databricks` and `--with optuna`, as in the first pytest line.
 
 ## Writing and content
 

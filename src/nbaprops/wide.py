@@ -89,6 +89,20 @@ def window_words(window, unit: str = "his") -> str:
 def load(tidy: Path):
     games = pd.read_parquet(tidy / "games.parquet")
     box = pd.read_parquet(tidy / "box_scores.parquet")
+    plays = pd.read_parquet(tidy / "plays.parquet") if (tidy / "plays.parquet").exists() else None
+    stints = (
+        pd.read_parquet(tidy / "stints.parquet") if (tidy / "stints.parquet").exists() else None
+    )
+    lines = None
+    if (tidy / "game_lines.parquet").exists():
+        cols = ["kind", "espn_game_id", "snapshot_ts", "home_spread", "total"]
+        lines = pd.read_parquet(tidy / "game_lines.parquet", columns=cols)
+    return prepare(games, box, plays, stints, lines)
+
+
+def prepare(games, box, plays, stints, lines):
+    """The tables as build() takes them: regular season, play-in and playoffs between real
+    clubs only. Shared by load() and nbaprops.refresh (which holds the tables in memory)."""
     counts = pd.concat([games.home_team, games.away_team]).value_counts()
     real = set(counts[counts >= REAL_TEAM_GAMES].index)
     games = games[
@@ -98,14 +112,6 @@ def load(tidy: Path):
     ].copy()
     games["post"] = (games.season_type != 2).astype(int)
     box = box[box.espn_game_id.isin(games.espn_game_id)]
-    plays = pd.read_parquet(tidy / "plays.parquet") if (tidy / "plays.parquet").exists() else None
-    stints = (
-        pd.read_parquet(tidy / "stints.parquet") if (tidy / "stints.parquet").exists() else None
-    )
-    lines = None
-    if (tidy / "game_lines.parquet").exists():
-        cols = ["kind", "espn_game_id", "snapshot_ts", "home_spread", "total"]
-        lines = pd.read_parquet(tidy / "game_lines.parquet", columns=cols)
     return games, box, plays, stints, lines
 
 

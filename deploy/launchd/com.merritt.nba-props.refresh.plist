@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Nightly data refresh on the Mac Mini at 03:15 local time: fetches from ESPN (free, no key,
+  no Odds API credit) the box scores and play-by-play of the finished games not stored yet,
+  appends them to data/tidy_long (games, box_scores, plays, stints), rebuilds
+  features_wide.parquet and checks the result (exit 1 with FAIL lines on a data problem).
+  The game days are US Eastern whatever the Mini's own zone; 03:15 is after the last West Coast
+  game ends (about 01:30 Eastern at the latest) and leaves an hour before the 04:30 forecast
+  job. A run missed while the Mini sleeps fires on wake.
+
+  Needs no secret; the launcher is used so every job starts the same way (it prints a warning
+  when ODDS_API_KEY is not in the Keychain, which is fine). Before the first run the Mini needs
+  the one-time setup in README "Scheduling" (the 2018-19 to 2022-23 ESPN files in
+  __HOME__/nba-props-history, game_lines.parquet, a first full build). __REPO__ and __HOME__
+  are substituted at install time; see README "Scheduling".
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.merritt.nba-props.refresh</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>__REPO__/scripts/with-secrets.sh</string>
+    <string>uv</string>
+    <string>run</string>
+    <string>python</string>
+    <string>-m</string>
+    <string>nbaprops.refresh</string>
+    <string>--data-dir</string>
+    <string>data</string>
+    <string>--data-dir</string>
+    <string>__HOME__/nba-props-history</string>
+    <string>--tidy-dir</string>
+    <string>data/tidy_long</string>
+  </array>
+
+  <key>WorkingDirectory</key>
+  <string>__REPO__</string>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:__HOME__/.local/bin</string>
+  </dict>
+
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>3</integer>
+    <key>Minute</key>
+    <integer>15</integer>
+  </dict>
+
+  <key>StandardOutPath</key>
+  <string>__REPO__/data/logs/refresh.log</string>
+  <key>StandardErrorPath</key>
+  <string>__REPO__/data/logs/refresh.log</string>
+</dict>
+</plist>

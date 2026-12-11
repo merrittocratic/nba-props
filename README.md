@@ -202,6 +202,99 @@ Check it with `launchctl print gui/$(id -u)/com.merritt.nba-props.weeksheet`, ru
 `launchctl bootout gui/$(id -u)/com.merritt.nba-props.weeksheet`. Output goes to
 `data/logs/weeksheet.log`.
 
+**Nightly data refresh (launchd, not installed yet):**
+`deploy/launchd/com.merritt.nba-props.refresh.plist` runs `python -m nbaprops.refresh` at 03:15
+local time (`StartCalendarInterval`). It brings `data/tidy_long` up to last night's games so the
+04:30 forecast reads current rows. Game days are US Eastern whatever the Mini's zone; 03:15 is
+after the last West Coast game ends (about 01:30 Eastern at the latest). Each run:
+
+- looks at the days from a week before the newest game in `games.parquet` through yesterday
+  (Eastern), fetches from ESPN (free, no key, no Odds API credit, one request at a time with a
+  1-second pause) the scoreboard of any day not stored or with a game not over, and the summary
+  of each finished game not in the tables. Postponed, cancelled and unfinished games are never
+  recorded. Fetches are stored under `data/raw/espn/` with manifest rows, like
+  `nbaprops.outcomes`;
+- appends the new games to `games`, `box_scores`, `plays` and `stints` (old rows are kept as they
+  are), rebuilds `features_wide.parquet` in full (about a minute), and rebuilds `injuries.parquet`
+  when the stored injury lists changed;
+- writes every table to a temp file and renames it only when all are built and checked, so a
+  crash leaves the old files and a reader never sees half a file; a run that finds nothing new
+  writes nothing and makes no request;
+- prints a check block (latest game day per table, rows added, finished games still missing,
+  922 features and an unchanged dictionary, duplicate keys, how many cells of old feature rows
+  changed, timings) and saves it to `data/tidy_long/refresh_info.json`. It exits 1 with lines
+  starting `FAIL` on a data problem (the newest finished day not in every table, a finished game
+  without a box score, a failed request, duplicates, a feature count other than 922 or a changed
+  dictionary; the last three stop the write).
+
+By hand: `uv run python -m nbaprops.refresh --dry-run` lists what would be fetched and rebuilt
+(no request, nothing written), `--check` prints the check block only, `--full` rebuilds the four
+tidy tables from every stored summary (140 s on the laptop).
+
+Memory: on the laptop a nightly run peaked at 11.2 GB (the feature build) and `--full` at
+14.1 GB. Check the Mini's memory before installing; with 16 GB it fits but with little to spare
+if other heavy jobs run at the same time.
+
+One-time setup on the Mini, before the first run (nothing here has been done):
+
+1. The ESPN files that exist only on the laptop: the 2018-19 to 2022-23 seasons (fetched
+   2026-11-30, 2.5 GB) and 2026-10-30 to 2026-12-03 (fetched 2026-11-15 and 2026-12-04, 117 MB),
+   all under the laptop's `data/raw/espn/` (2.6 GB, 8,554 files) with their rows in the laptop's
+   `data/manifest.csv` (39 MB; the job reads only its `espn` rows). They go outside the repo on
+   the Mini, in `~/nba-props-history`, so `pull-from-mini.sh` does not copy them back and git
+   never sees them. From the laptop's repo root:
+
+   ```sh
+   ssh merrittocracyclaw@Stephens-mac-mini.local 'mkdir -p ~/nba-props-history/raw'
+   rsync -a --partial --stats data/raw/espn \
+       merrittocracyclaw@Stephens-mac-mini.local:nba-props-history/raw/
+   rsync -a data/manifest.csv \
+       merrittocracyclaw@Stephens-mac-mini.local:nba-props-history/manifest.csv
+   ```
+
+2. `game_lines.parquet` in the Mini's `data/tidy_long/` (3.2 MB; on the laptop it is a link to
+   `data/tidy_mini/game_lines.parquet`). Without it the game market group is not built and the
+   check fails on the feature count. It is not refreshed nightly (its new rows would need the
+   Odds API backfill); the ahead model does not use that group. The refresh never replaces a
+   link, so copy the file itself:
+
+   ```sh
+   ssh merrittocracyclaw@Stephens-mac-mini.local 'mkdir -p ~/nba-props/data/tidy_long ~/nba-props/data/logs'
+   rsync -aL data/tidy_mini/game_lines.parquet \
+       merrittocracyclaw@Stephens-mac-mini.local:nba-props/data/tidy_long/game_lines.parquet
+   ```
+
+3. A first full build on the Mini, by hand from the repo root (140 s and 14.1 GB on the laptop,
+   plus about 1 second per ESPN request for the days missing since the newest stored game):
+
+   ```sh
+   uv run python -m nbaprops.refresh --data-dir data --data-dir ~/nba-props-history --full
+   ```
+
+   Its check block should read 922 features and OK. (Copying the laptop's
+   `features_wide_dictionary.parquet` first makes the build also check the dictionary against the
+   laptop's.) The forecast jobs need more in `data/tidy_long` that this job does not make
+   (`kept_features_ahead_*.txt`, `walkforward_ahead*.parquet`, `tuned_settings_ahead.json`) and
+   the `model` dependency group; the refresh itself needs only the base dependencies.
+
+Then install it from the repo root on the Mini, the same way as the others:
+
+```sh
+mkdir -p data/logs
+sed -e "s|__REPO__|$PWD|g" -e "s|__HOME__|$HOME|g" \
+    deploy/launchd/com.merritt.nba-props.refresh.plist \
+    > ~/Library/LaunchAgents/com.merritt.nba-props.refresh.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.merritt.nba-props.refresh.plist
+```
+
+Check it with `launchctl print gui/$(id -u)/com.merritt.nba-props.refresh`, run it now with
+`launchctl kickstart gui/$(id -u)/com.merritt.nba-props.refresh`, and unload it with
+`launchctl bootout gui/$(id -u)/com.merritt.nba-props.refresh`. Output goes to
+`data/logs/refresh.log`; `uv run python -m nbaprops.refresh --check --data-dir data --data-dir
+~/nba-props-history` reads the state at any time. Note that `pull-from-mini.sh` mirrors the
+Mini's `data/`, so after this job runs it also pulls the Mini's `data/tidy_long` (about 0.7 GB,
+most of it rewritten nightly) into the laptop's `data/mini/tidy_long`.
+
 **GitHub Actions:** `.github/workflows/capture.yml` runs on manual dispatch only
 (dry run by default). It reads the key from the repository secret `ODDS_API_KEY`
 and uploads `data/` as a 90-day artifact. To schedule it, uncomment the `schedule`
@@ -803,7 +896,7 @@ line, its no-vig price, the result, and the inputs the EDA catalog
 ```sh
 uv run python -m nbaprops.features --tidy-dir data/tidy_mini
 uv run --group model python -m nbaprops.baseline            # train and score locally
-uv run --group model python -m nbaprops.baseline --mlflow   # also log the run to Databricks
+uv run --group model --group databricks python -m nbaprops.baseline --mlflow   # also log the run to Databricks
 ```
 
 The baseline asks one question: does anything beat the closing price? It trains through
@@ -826,7 +919,7 @@ maximum likelihood. One fit gives the probability of going over any line, so it 
 the main line and every ladder rung. Same train/test split as the baseline.
 
 ```sh
-uv run --group model python -m nbaprops.negbin            # add --mlflow to log to Databricks
+uv run --group model python -m nbaprops.negbin            # add --group databricks and --mlflow to log to Databricks
 ```
 
 Two versions: *anchored* sees the closing line and price; *features only* never sees the
@@ -859,7 +952,7 @@ with the under lean removed. Pinned, the model can only disagree with a sportsbo
 shape, or because that sportsbook is out of step with the market.
 
 ```sh
-uv run --group model python -m nbaprops.skewnormal        # add --mlflow to log to Databricks
+uv run --group model python -m nbaprops.skewnormal        # add --group databricks and --mlflow to log to Databricks
 ```
 
 Result (2026-11-29, test seasons, rungs off the main line, bet when expected return > 5%):
@@ -913,7 +1006,7 @@ from `raw/` on and look it up under `data/mini/`.
 ```sh
 uv run ruff check . && uv run ruff format --check . && uv run pytest
 uv run --group dev ruff check src tests eda deploy
-uv run --group dev --group model --group torch --with optuna pytest -q   # includes torch and tuning tests
+uv run --group dev --group model --group torch --group databricks --with optuna pytest -q   # includes torch and tuning tests (the tuning tests need mlflow, in the databricks group)
 ```
 
 Tests use recorded, trimmed API responses in `tests/fixtures/` and make no network calls.
