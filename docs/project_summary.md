@@ -919,6 +919,49 @@ workspace's GPU service is not enabled, so the laptop did the whole plan.
 - **Decision.** An experiment, not a forecast. The ahead model, `likelihoods`, gamesim G and
   the in-game models stay where they are.
 
+## The injury report and who plays (status 2026-12-11)
+
+Catalog Part O, `nbaprops.injhist` and `boxbayes run --avail-file`. The NBA's archived injury
+report PDFs (2020-21 to 2024-25, 3,164 files) are parsed and matched to our players. On the
+2024-25 earlier-games roster (45,040 rows) the chance a player appears scores, in log loss:
+current 0.394; trees on history only 0.365; with the report at 5:30 PM ET the day before 0.322;
+at 11:59 PM ET 0.296; with the last report before tip 0.204 (not a day-ahead input). Listed Out
+the day before appears 1.2% of the time, Questionable 46%, Probable 85%. At 5:30 PM ET 54% of
+rows are on teams that have not reported yet (all second nights of back-to-backs, most late
+tips); at 11:59 PM ET 24%.
+
+Fed into the Bayesian box-score model (no refit), the sharper chance moves little: points mean
+miss 4.470 to 4.457 day-ahead, 4.444 evening before, 4.416 near tip (4.359 knowing who
+appeared); minutes 4.820 to 4.817, 4.808, 4.810 (4.479); no gain on 2023-24. The teammates of
+a regular the report turns out do gain (points 4.830 to 4.690) but their bias overshoots, and
+the regulars' minutes get worse: proportional scaling to 240 is the limit, not the chance.
+Not adopted as a forecast change.
+
+## Off-market prop lines (status 2026-12-11)
+
+Catalog Part P. `nbaprops.offmarket` (step 2; reads pricecompare's per-book rows and the ahead model's chances;
+no new pulls). A book-row is off-market when its main line differs from the modal line among at
+least three books. Definitions and the one blend weight per timing were set on 2023-24; 2024-25
+is the season the kept lists were chosen on. Off almost always means a full point: books' main
+lines sit on x.5, so half-point gaps do not occur. On 2024-25 a book is a full point off in
+10.1% of book-rows at the open and 12.6% at the close (2023-24: 4.6% and 8.6%), 1.5 points or
+more in 0.2% to 0.5%. The off book covers 70% to 77% of a full-point gap with its price, so its
+real opinion is 0.3 to 0.4 points from the consensus. At the off line, its own fair chance and
+the consensus translated to that line are level on log loss (difference 0.0002 to 0.0008, inside
+one to two standard errors); only at 1.5+ points is the consensus ahead (0.0136 at the close, se
+0.0046, 2,224 rows). 72% to 75% of full-point gaps at the open are gone by the close, and the
+consensus moves to the off book (30%) almost as often as the book moves to it (38%). A blend of
+our chance with the translated consensus beats the off book by 0.0050 at the open (se 0.0025;
+2023-24 0.0062) and is level at the close. Secondary: a flat stake on the consensus side at the
+off book's price loses 3.0% at the open (se 1.6%) and 3.6% at the close; the reverse side loses
+9% to 10%. The best posted line differs from the modal line for 16% to 23% of props; taking it
+is worth mostly its price (about -3% against -6.4% at the modal line's median price, valued with
+the translated consensus), the line itself 0.4 to 0.6 points. The open keeps only 16% of props
+under the three-book rule, and a stale line cannot be told from a fresh one in this data.
+Reviewed 2026-12-11: rerun repeats exactly; shares, log losses and the consensus-side return
+recomputed from the row table. Decision: an off-market line is not an edge by itself; a
+best-line column is a price-shopping aid, not a model result.
+
 ## What is not done
 
 - Learned game simulator (catalog Part N): the unplayed seconds of a period in the step data

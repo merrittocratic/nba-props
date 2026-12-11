@@ -334,13 +334,53 @@ fold is not a clean test; lineups are rebuilt after the game, so nothing is live
   the same order on single stats (points 4.463 against BB's 4.400, minutes 4.948 against 4.820).
 - Decision: an experiment, not a forecast. Nothing else changes.
 
+The injury report and who plays (2026-12-11, catalog Part O): `nbaprops.injhist` (new `pdf`
+group) pulls the NBA's archived injury report PDFs (2020-21 to 2024-25, 3,164 files, nothing
+after 2025-06-30), parses and matches them, and fits the chance that an earlier-games roster
+player appears. 2024-25 log loss (45,040 rows): current counted chance 0.394, trees on history
+only 0.365, with the report at 5:30 PM ET the day before 0.322, at 11:59 PM ET the day before
+0.296, with the last report before tip 0.204 (not a day-ahead input). Listed Out the day before
+appears 1.2%, Questionable 46%, Probable 85%. At 5:30 PM ET 54% of rows are on teams that have
+not reported (every second night of a back-to-back, most late tips); at 11:59 PM ET 24%. So an
+automated read needs the late evening before and game-day morning, not one 5 PM pull
+(`injhist_game_stamps.parquet` lists the report times before each tip). Fed into boxbayes
+(`run --avail-file --avail-col --tag`, no refit; `boxbayes injavail` for the tables) it moves
+little: points mean miss 4.470 to 4.457 day-ahead, 4.444 evening before, 4.416 near tip (4.359
+knowing who appeared); minutes do not move (4.820 to 4.817; appeared 4.479); nothing on 2023-24.
+Teammates of a regular the report turns out gain (4.830 to 4.690) but overshoot, and the
+regulars' minutes get worse: proportional scaling to 240 is the limit. Reviewed 2026-12-11. Not
+adopted as a forecast change.
+
+Off-market prop lines (2026-12-11, catalog Part P, step 2): `nbaprops.offmarket` (step 2; reads pricecompare's per-book rows and the ahead model's chances;
+no new pulls). A book-row is off-market when its main line differs from the modal line among at
+least three books. Definitions and the one blend weight per timing were set on 2023-24; 2024-25
+is the season the kept lists were chosen on. Off almost always means a full point: books' main
+lines sit on x.5, so half-point gaps do not occur. On 2024-25 a book is a full point off in
+10.1% of book-rows at the open and 12.6% at the close (2023-24: 4.6% and 8.6%), 1.5 points or
+more in 0.2% to 0.5%. The off book covers 70% to 77% of a full-point gap with its price, so its
+real opinion is 0.3 to 0.4 points from the consensus. At the off line, its own fair chance and
+the consensus translated to that line are level on log loss (difference 0.0002 to 0.0008, inside
+one to two standard errors); only at 1.5+ points is the consensus ahead (0.0136 at the close, se
+0.0046, 2,224 rows). 72% to 75% of full-point gaps at the open are gone by the close, and the
+consensus moves to the off book (30%) almost as often as the book moves to it (38%). A blend of
+our chance with the translated consensus beats the off book by 0.0050 at the open (se 0.0025;
+2023-24 0.0062) and is level at the close. Secondary: a flat stake on the consensus side at the
+off book's price loses 3.0% at the open (se 1.6%) and 3.6% at the close; the reverse side loses
+9% to 10%. The best posted line differs from the modal line for 16% to 23% of props; taking it
+is worth mostly its price (about -3% against -6.4% at the modal line's median price, valued with
+the translated consensus), the line itself 0.4 to 0.6 points. The open keeps only 16% of props
+under the three-book rule, and a stale line cannot be told from a fresh one in this data.
+Reviewed 2026-12-11: rerun repeats exactly; shares, log losses and the consensus-side return
+recomputed from the row table. Decision: an off-market line is not an edge by itself; a
+best-line column is a price-shopping aid, not a model result.
+
 The absence correction (2026-12-05, catalog F8): `nbaprops.absent.adjust_shift` lowers every
 forecast a little (points 0.35, minutes 0.45) and adds a share of the teammate-out effect
 (points 0.65) where a listed player is out. Fitted on 2020-21 to 2023-24 with absences known
 the day before only; the reader page mockup applies it. The weekly sheet's absence flag now
 covers 1 to 20 missed team games.
 
-Not done yet: the learned game simulator's open items (catalog Part N: the unplayed seconds of a
+Not done yet: the injury work's open items (catalog Part O: how minutes are handed out when a regular is out, the chance in gamenet and the chain, the live ESPN list mapped to the report states, a schedule of report reads), the learned game simulator's open items (catalog Part N: the unplayed seconds of a
 period in the step data and a refit, in-game runs on a second season, fouls, live lineups), the points and threes lean of our chances for players with a line (catalog Part M), a real forecast for the coming week (the table was refreshed through
 2026-12-03 on 2026-12-04; it needs `--allow-after-2025`), the rest of `docs/workplan_montecarlo.md`,
 comparing the in-game and possession models with in-play prices, the Markov chain's open items
@@ -423,6 +463,10 @@ uv run --group model --group bayes python -m nbaprops.boxbayes fit --fold main  
 uv run --group model python -m nbaprops.boxbayes run --fold main [--seed 43]      # draw and score 2024-25 on both rosters (about 8 minutes); --fold dev scores 2023-24
 uv run --group model python eda/absence_adjust.py --known   # two-part absence correction (five fits, about 20 minutes)
 uv run --group model python -m nbaprops.pricecompare --tidy-dir data/tidy_long   # our chance against the book's fair chance, 2024-25 (about 7 minutes, 10.7 GB; --cache-dir DIR keeps the draws, a rescore is then about 40 s)
+uv run --group model python -m nbaprops.offmarket --tidy-dir data/tidy_long --cache-dir DIR   # off-market lines and the best posted line (30 s with pricecompare's cache; 7 minutes without)
+uv run python -m nbaprops.injhist pull                # NBA archived injury report PDFs, 2020-21 to 2024-25 (about 60 minutes, one request a second; resumable)
+uv run --group pdf --group model python -m nbaprops.injhist parse   # PDFs to injhist_reports.parquet (2 minutes); then match, features, fit --fold main, score --fold main (seconds each; --fold dev looks at 2023-24)
+uv run --group model python -m nbaprops.boxbayes run --fold main --versions A S P BB --rosters earlier --avail-file data/tidy_long/injhist_avail_main.parquet --avail-col trees --tag trees   # box-score model with the report's chance (3.5 minutes); then boxbayes injavail --fold main
 uv run python -m nbaprops.injuries [--dry-run]        # ESPN injury report, one fetch
 uv run --group model --group torch python -m nbaprops.gamenet prepare --fold main   # learned game simulator: steps and rosters (17 s; also --fold dev)
 uv run --group model --group torch python -m nbaprops.gamenet fair --fold main      # in-game rosters that know only the game so far (main fold, seconds)

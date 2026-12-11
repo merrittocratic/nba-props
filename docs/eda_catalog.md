@@ -6390,3 +6390,116 @@ fit was made. Findings, most important first.
   - Training on rosters that know who appeared (N1).
 - **Not verified:** anything on CUDA or on a Databricks volume (bf16 was run under CPU autocast
   only: the same loss to 4 digits); the dev fold beyond `prepare`; the real scores.
+
+## Part O: the NBA injury report and the chance a player appears (2026-12-11)
+
+`nbaprops.injhist` (new `pdf` dependency group) and a new option on `nbaprops.boxbayes run`.
+The pre-game simulations draw who plays from the earlier-games roster with a counted chance
+(which of the team's last five games he appeared in; boxbayes also bands it by predicted
+minutes). Our stored ESPN injury list starts 2026-12-05, so it has no history. The NBA's
+official injury report PDFs are archived (2020-21 on): 3,164 were pulled for 2020-21 to
+2024-25 (about 3,200 requests, one a second; nothing after 2025-06-30), parsed (two layouts;
+every file's parsed counts equal the counts in its own text) and matched to our players (100%
+in four seasons, 99.9% of rows in 2024-25).
+
+### O1. The chance of appearing
+
+- **Hypothesis.** The report the day before a game sharpens the chance that a roster player
+  appears, well beyond the last-five pattern.
+- **Expected (written 2026-12-10 before the run).** Log loss on the 2024-25 roster rows from
+  0.404 to 0.30 to 0.34 with the day-ahead report; history-only trees about a third of that
+  gain. Out appears under 3%, Doubtful under 15%, Questionable 50% to 65%, Probable 85% to 92%.
+  Teams not yet submitted at 5 PM ET 10% to 25% of rows. Near tip clearly better.
+- **Method.** Every earlier-games roster row of 2020-21 to 2024-25 (217,597). Report cut for
+  the lead version: 5:30 PM ET the day before the game (a file stamped 05PM is printed 5:30).
+  Secondary: 11:59 PM ET the day before (added after the dev look). Near tip (not ahead): the
+  latest report at least 30 minutes before that game's own tip. Two models fitted on the
+  training seasons: (a) counted, report state x the current chance in tenths; (b) boosted
+  trees on history (last-five pattern, games missed in a row, days since last game, back to
+  back, last box-score line, latest earlier predicted minutes) with and without the report.
+  Dev fold fits to 2022-23 and looks at 2023-24; main fits to 2023-24 and scores 2024-25.
+- **Observed (2024-25, 45,040 rows, 57.6% appear; log loss, base rate 0.681).** Current
+  (boxbayes) 0.3935; pattern only (chainsubs, gamenet) 0.4043; counted 0.3579; trees, history
+  only 0.3646; trees with the day-ahead report 0.3224; evening before 0.2962 (counted 0.3333);
+  near tip 0.2041 (counted 0.2453). Dev: 0.3718, 0.3843, 0.3442, 0.3461, 0.3119, 0.2914, 0.2125.
+  Day-ahead state against what happened: Out 1.15% appear (3,396 rows), Doubtful 4.1%,
+  Questionable 46.0%, Probable 85.0%, Available 88.5%, not listed 69.2%, team not yet
+  submitted 58.3%. Out for injury 0 of 2,158.
+- **Against expectation.** 53.8% of rows are on teams not yet submitted at 5:30 PM ET (the
+  deadline is 5 PM local): 100% for a team on the second night of a back-to-back (18.4% of
+  rows), 80% to 90% for tips at 9 PM ET or later. At 11:59 PM ET it is 23.5%, nearly all
+  back-to-backs. Questionable is 46%, not 50% to 65%. History alone gives about two fifths of
+  the gain. Counted (a) is outside the expected range.
+- **Review (2026-12-11).** Refit repeats exactly; every log loss recomputed; no report is used
+  after its cut in any version (checked on all rows); nine rows checked against the raw PDFs.
+  Note: the roster's history runs through the team's previous game, which on a back-to-back is
+  played after the 5:30 PM cut; the current chance has the same property, so the comparison is
+  like for like, but "day ahead" there means the morning of the game. "Not listed" also covers
+  a team absent from a report that carries its game date. Tree settings are untuned.
+- **Decision.** Keep. For automation: one read at 5 PM ET is not enough; the late evening
+  before and game-day morning (back-to-backs, early tips) are the reads that matter.
+  `injhist_game_stamps.parquet` has every report time before each game's tip.
+
+### O2. The sharper chance in the Bayesian box-score model
+
+- **Hypothesis.** Drawing who plays from the sharper chance moves minutes and points to the
+  teammates of an absent player and closes part of the gap to the appeared roster.
+- **Expected (written 2026-12-11 before the run).** Version BB, 2024-25, points mean miss from
+  4.470 toward 4.359 by a quarter of the gap day-ahead (4.44), a third evening before (4.43),
+  most near tip (4.38); minutes 4.820 to 4.75, 4.72, 4.50; the gain where a 20+ minute teammate
+  is expected out; ranges unchanged.
+- **Method.** `boxbayes run --avail-file ... --avail-col ... --tag ...` replaces the roster's
+  chance; no refit. `--avail-col current` reproduces the default exactly. `boxbayes injavail`
+  writes the tables (`boxbayes_injavail_{fold}*.csv`).
+- **Observed (BB, mean miss of the median, 26,331 rows; default, history trees, day-ahead,
+  evening before, near tip, appeared).** Points 4.470, 4.475, 4.457, 4.444, 4.416, 4.359.
+  Minutes 4.820, 4.844, 4.817, 4.808, 4.810, 4.479. Points + rebounds + assists 5.894, 5.905,
+  5.871, 5.851, 5.799, 5.681. Ranges unchanged (points 85.3% to 85.6% inside 10-90). Team
+  points from the players' sums 9.18 to 9.11. Dev (2023-24): points 4.400, 4.409, 4.410, 4.406,
+  4.386 (appeared 4.319); minutes 4.821, 4.842, 4.840, 4.851, 4.831: no day-ahead gain.
+- **Against expectation.** The gap closes by 12% day-ahead, 23% evening before and 49% near
+  tip on points in 2024-25, nothing on dev, and minutes do not move. Where the report turns a
+  20+ minute player out who had a counted chance of 0.5 or more (2,008 teammates' rows), points
+  mean miss goes 4.830 to 4.690 and the teammates' bias from +1.25 to -0.33 (minutes +2.55 to
+  -0.58): the gain is there but it overshoots. Scaling the drawn players to 240 hands the
+  missing minutes to the regulars in proportion (28+ minute players get worse: 4.180 to 4.344
+  day-ahead, 4.735 near tip), and players new to the roster sit outside the 240. That
+  explanation is a diagnosis, not tested by a fix.
+- **Review (2026-12-11).** Table reproduced from the files; default outputs unchanged (36
+  hashes); tests and lint pass.
+- **Decision.** The chance is much better; the box-score model's use of it is the limit. Not
+  adopted as a forecast change. Open: how minutes are handed out when a regular is out (a
+  learned share in place of proportional scaling), then the same chance in gamenet and the
+  chain, and the live ESPN list mapped to these states.
+
+## Part P: off-market prop lines (2026-12-11, step 2)
+
+- **Expected (written 2026-12-11 before the run).** Half-point gaps 15% to 30% of book-rows, full-point 3% to 8% at the
+  open and half that at the close; about half the gap offset by price; the translated consensus
+  0.002 to 0.006 ahead of the off book at a full point; 60% to 80% of gaps closed by the close,
+  mostly by the off book; consensus side at the off price 0% to +4% at the open; the best line
+  differs for a fifth to a third of props. Most of this was wrong: see below.
+- **Observed, review and decision.**
+
+`nbaprops.offmarket` (step 2; reads pricecompare's per-book rows and the ahead model's chances;
+no new pulls). A book-row is off-market when its main line differs from the modal line among at
+least three books. Definitions and the one blend weight per timing were set on 2023-24; 2024-25
+is the season the kept lists were chosen on. Off almost always means a full point: books' main
+lines sit on x.5, so half-point gaps do not occur. On 2024-25 a book is a full point off in
+10.1% of book-rows at the open and 12.6% at the close (2023-24: 4.6% and 8.6%), 1.5 points or
+more in 0.2% to 0.5%. The off book covers 70% to 77% of a full-point gap with its price, so its
+real opinion is 0.3 to 0.4 points from the consensus. At the off line, its own fair chance and
+the consensus translated to that line are level on log loss (difference 0.0002 to 0.0008, inside
+one to two standard errors); only at 1.5+ points is the consensus ahead (0.0136 at the close, se
+0.0046, 2,224 rows). 72% to 75% of full-point gaps at the open are gone by the close, and the
+consensus moves to the off book (30%) almost as often as the book moves to it (38%). A blend of
+our chance with the translated consensus beats the off book by 0.0050 at the open (se 0.0025;
+2023-24 0.0062) and is level at the close. Secondary: a flat stake on the consensus side at the
+off book's price loses 3.0% at the open (se 1.6%) and 3.6% at the close; the reverse side loses
+9% to 10%. The best posted line differs from the modal line for 16% to 23% of props; taking it
+is worth mostly its price (about -3% against -6.4% at the modal line's median price, valued with
+the translated consensus), the line itself 0.4 to 0.6 points. The open keeps only 16% of props
+under the three-book rule, and a stale line cannot be told from a fresh one in this data.
+Reviewed 2026-12-11: rerun repeats exactly; shares, log losses and the consensus-side return
+recomputed from the row table. Decision: an off-market line is not an edge by itself; a
+best-line column is a price-shopping aid, not a model result.
