@@ -428,7 +428,7 @@ tracking data. The possessions table and its sequence model are done
   ranges under `/nba`. `nbaprops.daily` (04:30) writes the forecast, `nbaprops.sitelines` reads
   the lines for games not yet played from the stored snapshots, `nbaprops.sitepage` fills the
   templates in `site/` (plist `com.merritt.nba-props.site.plist`, 06:00, 11:25 and hourly 13:25 to 22:25). None of the
-  three plists (refresh, daily, site) is installed and nothing is published yet;
+  three plists (refresh, daily, site) was installed as of 2026-12-12; the site was first published by hand from the Mini that day;
   `docs/handover_site.md` has the state. The page shows ranges, chances, the books' average
   line and the friendliest posted number as a shopping aid: no picks, no sportsbook named.
 - **Early points trial** (2026-12-11 to 2026-12-27, `snapshots.early_kind`): points-only checks

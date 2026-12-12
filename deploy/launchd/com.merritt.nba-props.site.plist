@@ -13,8 +13,10 @@
   site/index.template.html from data/site_build/forecast.parquet and writes
   data/site_build/public/index.html and data/site_build/public/nba/index.html.
 
-  It BUILDS only. Publishing (copying data/site_build/public into a clone of the site repo and
-  pushing with a deploy key from the Keychain) is a later step and is not part of this job yet.
+  After a good build it publishes (nbaprops.sitepublish): the two pages are copied into the
+  clone of the site repo at ~/merrittocratic.github.io, committed and pushed with the git access
+  the Mini already has. No commit is made when only the build time changed. The clone must
+  exist before this job is installed (README, "Public pages").
 
   Needs no secret; it goes through with-secrets.sh only because that is the repo's launcher (it
   prints a warning when ODDS_API_KEY is not in the Keychain, which is fine). Base dependencies
@@ -39,6 +41,8 @@
     <string>data</string>
     <string>--templates</string>
     <string>site</string>
+    <string>--publish-repo</string>
+    <string>__HOME__/merrittocratic.github.io</string>
   </array>
 
   <key>WorkingDirectory</key>

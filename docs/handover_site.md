@@ -72,9 +72,12 @@ Mac Mini or change DNS without asking me first.
 5. Publish step: BUILT and committed 2026-12-12: `src/nbaprops/sitepublish.py`,
    `tests/test_sitepublish.py`, and `--publish-repo DIR` on `nbaprops.sitepage`. No deploy key:
    the Mini already pushes to the org's repos, so it uses the site repo clone's own remote.
-   Tested against a scratch bare repo only; never run against the real site repo. Still to do,
-   all needing Steve: clone the site repo on the Mini, add `--publish-repo` to the site plist,
-   install the refresh, daily and site plists. DNS is done.
+   First real publish 2026-12-12, by hand from the Mini (refresh --full 153 s and 8.2 GB there,
+   daily about 11 minutes and 9.1 GB, 55 games and 8 with lines; the site is live). The Mini's
+   token needed the site repo added to its repository access, and a push over ssh needs
+   `security unlock-keychain` first. The site plist now passes `--publish-repo`. Still to do,
+   needing Steve: pull on the Mini and install the refresh, daily and site plists, then read
+   `data/logs/site.log` after the first scheduled publish. DNS is done.
 6. Later: game-day and in-game views (need live lineups; the `livegame` test on the Mini has not
    been judged yet).
 
