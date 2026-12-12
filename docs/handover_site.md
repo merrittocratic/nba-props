@@ -67,9 +67,14 @@ Mac Mini or change DNS without asking me first.
    the template; the mockup's two sketch tabs with made-up numbers are left off. Built in
    scratch from the forecast of as-of 2026-12-11: 44 games, 880 player rows, 345 KB. The script
    was exercised in a DOM stand-in only (every day, game, stat and player detail, no error);
-   NOBODY HAS LOOKED AT IT IN A BROWSER YET, and Steve has not reviewed it. Not reviewed by a
-   second agent.
-5. Site repo and push from the Mini (deploy key in the Mini's Keychain), then DNS.
+   Steve looked at it in a browser on 2026-12-12 (legend reworded by shape, hover text, the
+   middle number in each row, "Today" on the first day chip). Not reviewed by a second agent.
+5. Publish step: BUILT and committed 2026-12-12: `src/nbaprops/sitepublish.py`,
+   `tests/test_sitepublish.py`, and `--publish-repo DIR` on `nbaprops.sitepage`. No deploy key:
+   the Mini already pushes to the org's repos, so it uses the site repo clone's own remote.
+   Tested against a scratch bare repo only; never run against the real site repo. Still to do,
+   all needing Steve: clone the site repo on the Mini, add `--publish-repo` to the site plist,
+   install the refresh, daily and site plists. DNS is done.
 6. Later: game-day and in-game views (need live lineups; the `livegame` test on the Mini has not
    been judged yet).
 

@@ -1,5 +1,9 @@
 """Entry point: python -m nbaprops.sitepage [--build-dir data/site_build] [--templates site]
     [--out-dir data/site_build/public] [--data-dir DIR] [--now ISO] [--per-team 10]
+    [--publish-repo DIR]
+
+With --publish-repo the built pages are then copied into that clone of the site repo, committed
+and pushed (nbaprops.sitepublish); without it nothing leaves the machine.
 
 The public pages, built from files other steps already wrote. It fits nothing and calls no
 service: it reads <build-dir>/forecast.parquet and forecast_info.json (nbaprops.daily),
@@ -67,7 +71,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from nbaprops import sitelines
+from nbaprops import sitelines, sitepublish
 
 ET = ZoneInfo("America/New_York")
 PAGE_STATS = {"pts": "pts", "reb": "reb", "ast": "ast", "fg3m": "fg3m", "pr": "ptsreb",
@@ -232,6 +236,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--data-dir", type=Path, help="capture directory: read the lines first")
     ap.add_argument("--now", help="build as if at this UTC time (ISO 8601)")
     ap.add_argument("--per-team", type=int, default=10)
+    ap.add_argument("--publish-repo", type=Path, help="clone of the site repo: publish after")
     args = ap.parse_args(argv)
     out_dir = args.out_dir or args.build_dir / "public"
     now = datetime.fromisoformat(args.now) if args.now else datetime.now(UTC)
@@ -298,6 +303,8 @@ def main(argv: list[str] | None = None) -> int:
           f"nba page {site_info['nba_page_kb']} KB -> {out_dir}")  # fmt: skip
     for w in warnings:
         print(f"WARNING: {w}")
+    if args.publish_repo:
+        return sitepublish.main(["--public", str(out_dir), "--site-repo", str(args.publish_repo)])
     return 0
 
 

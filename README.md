@@ -388,10 +388,15 @@ after the capture job's 11:00 Eastern morning snapshot). Each run:
   `data/site_build/public/nba/index.html` (the ranges page: one game at a time, picked by day and
   game), plus `data/site_build/site_info.json` (counts, page size, warnings).
 
-It builds only; nothing is published. Copying `data/site_build/public` into the site repo
-(`merrittocratic/merrittocratic.github.io`, served at merrittocracy.org; keep its `CNAME` file)
-and pushing from the Mini with a deploy key is the next step and is not built. Base dependencies
-only. By hand: `uv run python -m nbaprops.sitepage --build-dir data/site_build --data-dir data`
+As committed the plist builds only; nothing is published. Publishing is `nbaprops.sitepublish`
+(or `--publish-repo DIR` on the sitepage command, which runs it after a good build): it copies
+`index.html` and `nba/index.html` into a clone of the site repo
+(`merrittocratic/merrittocratic.github.io`, served at merrittocracy.org), commits and pushes with
+the git access the Mini already has. It touches no other file there (`CNAME` stays), stops when
+the clone has uncommitted changes, and makes no commit when only the build time changed. One-time
+setup on the Mini: clone the site repo (for example to `~/merrittocratic.github.io`) the same way
+the other repos are cloned, then add `--publish-repo` with that path to the plist's arguments.
+Not turned on yet. Base dependencies only. By hand: `uv run python -m nbaprops.sitepage --build-dir data/site_build --data-dir data`
 (on the laptop `--data-dir data/mini`; `--now 2026-12-11T22:30:00+00:00` builds as if at that
 time). To look at the result: `python3 -m http.server --directory data/site_build/public 8765`
 and open `http://127.0.0.1:8765/nba/`.
