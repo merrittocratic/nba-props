@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NBA ranges | The Merrittocracy</title>
+<meta name="description" content="A toy NBA model's range for every player's points, rebounds, assists, threes and minutes in the coming week, with the chance of a few round marks and the sportsbooks' lines beside them. Not betting advice.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+/* Layout idea: a scoreboard column. One stat at a time, one range bar per player on a
+   shared scale, detail only on request. */
+:root {
+  --paper: #f3f5f7;
+  --card: #ffffff;
+  --ink: #15233b;
+  --muted: #5b6779;
+  --rule: #d9dee6;
+  --range: #1f7a8c;
+  --range-soft: #b9dbe2;
+  --flag: #a45a00;
+  --flag-soft: #fbefdc;
+  --market: #7a3fb0;
+  --display: "Barlow Condensed", "Arial Narrow", Arial, sans-serif;
+  --body: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --paper: #0f1622; --card: #18212f; --ink: #e8edf4; --muted: #9aa7b8; --rule: #2b3748;
+    --range: #5cc0d3; --range-soft: #24505b; --flag: #f0b45c; --flag-soft: #3a2c14; --market: #c9a2f2;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #0f1622; --card: #18212f; --ink: #e8edf4; --muted: #9aa7b8; --rule: #2b3748;
+  --range: #5cc0d3; --range-soft: #24505b; --flag: #f0b45c; --flag-soft: #3a2c14; --market: #c9a2f2;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--paper); color: var(--ink); font: 400 15px/1.45 var(--body); }
+.wrap { max-width: 980px; margin: 0 auto; padding: 20px 16px 48px; display: flex; flex-direction: column; gap: 18px; }
+h1, h2, h3 { font-family: var(--display); margin: 0; text-wrap: balance; letter-spacing: .01em; }
+h1 { font-size: 34px; font-weight: 700; line-height: 1.05; }
+h2 { font-size: 24px; font-weight: 600; }
+h3 { font-size: 18px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
+p { margin: 0; }
+.muted { color: var(--muted); }
+.small { font-size: 13px; }
+.num { font-variant-numeric: tabular-nums; }
+header.top { display: flex; flex-direction: column; gap: 8px; }
+.brand { text-decoration: none; font-family: var(--display); font-weight: 600; text-transform: uppercase; letter-spacing: .12em; color: var(--range); font-size: 15px; }
+.toy { max-width: 66ch; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible, summary:focus-visible { outline: 2px solid var(--range); outline-offset: 2px; }
+.chip { background: var(--card); border: 1px solid var(--rule); border-radius: 999px; padding: 5px 12px; font-size: 14px; }
+.chip[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.controls { display: flex; flex-direction: column; gap: 10px; }
+.controls .label { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.key { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; font-size: 13px; color: var(--muted); }
+.key .demo { position: relative; width: 120px; height: 14px; }
+.leaders { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+.leader { background: var(--card); border: 1px solid var(--rule); border-radius: 6px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+.leader .big { font-family: var(--display); font-size: 30px; font-weight: 700; line-height: 1; }
+.game { background: var(--card); border: 1px solid var(--rule); border-radius: 6px; padding: 14px 14px 10px; display: flex; flex-direction: column; gap: 10px; }
+.game-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; align-items: baseline; }
+.teams { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.team { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.team-note { font-size: 12.5px; color: var(--flag); background: var(--flag-soft); border-radius: 4px; padding: 3px 8px; margin: 2px 0 4px; }
+.axis, .row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(110px, 1.1fr) 5.4em; gap: 8px; align-items: center; }
+.axis { font-size: 11px; color: var(--muted); height: 16px; }
+.axis .ticks { position: relative; height: 100%; }
+.axis .ticks span { position: absolute; transform: translateX(-50%); }
+.row { width: 100%; background: none; border: 0; border-top: 1px solid var(--rule); padding: 6px 0; text-align: left; }
+.row:hover .name { text-decoration: underline; }
+.name { overflow-wrap: anywhere; font-weight: 500; }
+.name .dot { color: var(--flag); font-weight: 600; }
+.track { position: relative; height: 14px; }
+.track .grid { position: absolute; inset: 0; border-left: 1px solid var(--rule); }
+.track .grid i { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--rule); }
+.track .outer { position: absolute; top: 4px; height: 6px; background: var(--range-soft); border-radius: 3px; }
+.track .inner { position: absolute; top: 1px; height: 12px; background: var(--range); border-radius: 2px; }
+.track .mid { position: absolute; top: -2px; height: 18px; width: 3px; margin-left: -1.5px; background: var(--ink); border-radius: 1px; }
+.track .mid::after { content: ""; position: absolute; top: 0; bottom: 0; left: -5px; right: -5px; }
+.track .mkt { position: absolute; top: 2px; width: 10px; height: 10px; margin-left: -5px; transform: rotate(45deg); background: var(--card); border: 2px solid var(--market); }
+.vals { text-align: right; font-size: 13.5px; white-space: nowrap; }
+.vals small { display: block; font-size: 12px; color: var(--market); }
+.vals small.midv { color: var(--muted); }
+.lines-note { font-size: 12.5px; color: var(--muted); }
+.lines-note strong { color: var(--market); font-weight: 600; }
+.mk { color: var(--market); }
+.row.away .track, .row.away .vals { opacity: .4; }
+.row.out .why { grid-column: 2 / 4; font-size: 13px; color: var(--flag); }
+.row.out .name { color: var(--muted); }
+.name .redo { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
+.name .tag { display: block; font-size: 12px; font-weight: 500; color: var(--flag); }
+.detail { border-top: 1px dashed var(--rule); padding: 8px 0 12px; display: flex; flex-direction: column; gap: 10px; font-size: 13.5px; }
+.detail .scroll { overflow-x: auto; }
+.detail table { border-collapse: collapse; width: 100%; }
+.detail th, .detail td { text-align: right; padding: 2px 6px; border-bottom: 1px solid var(--rule); }
+.detail th:first-child, .detail td:first-child { text-align: left; padding-left: 0; }
+.detail th { font-weight: 500; color: var(--muted); font-size: 12px; }
+.chances { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 4px 14px; }
+.chance { display: flex; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--rule); }
+.flagline { color: var(--flag); }
+.more { align-self: flex-start; background: none; border: 0; padding: 4px 0; color: var(--range); font-size: 13.5px; text-decoration: underline; }
+footer { border-top: 1px solid var(--rule); padding-top: 14px; display: flex; flex-direction: column; gap: 8px; }
+footer p { max-width: 70ch; }
+[hidden] { display: none !important; }
+@media (max-width: 640px) {
+  .teams { grid-template-columns: minmax(0, 1fr); }
+  h1 { font-size: 28px; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <a class="brand" href="/">The Merrittocracy</a>
+    <h1>What our NBA model expects this week, in ranges</h1>
+    <p class="toy">This is a toy model, built for writing, for fun and for learning how prediction markets work. It gives a range for each player and the chance of a few round marks. It is not betting advice and it makes no picks.</p>
+    <p class="small muted" id="status"></p>
+  </header>
+
+  <section id="view-week" style="display:flex;flex-direction:column;gap:16px">
+    <div class="controls">
+      <div><div class="label">Game day (tip times Eastern)</div><div class="chips" id="days"></div></div>
+      <div><div class="label">Game (one at a time)</div><div class="chips" id="gamesel"></div></div>
+      <div><div class="label">Stat</div><div class="chips" id="stats"></div></div>
+      <div class="key" aria-hidden="true">
+        <span class="demo track"><span class="outer" style="left:5%;width:90%"></span><span class="inner" style="left:30%;width:38%"></span><span class="mid" style="left:47%"></span></span>
+        <span>Thin bar: where he lands 8 times in 10. Thick bar: where he lands half the time. Upright line: the middle estimate.</span>
+      </div>
+      <div class="key" aria-hidden="true">
+        <span class="demo track" style="width:24px"><span class="mkt" style="left:50%"></span></span>
+        <span>Diamond: the sportsbooks' average line for that player, where books have posted one.</span>
+      </div>
+      <p class="small muted">"Model +1.5" means our middle estimate is 1.5 above that line. Shown for comparison; the model never sees the line. Tap a player to see the friendliest posted number on each side (the lowest line for an over, the highest for an under, with its price). No sportsbook is named.</p>
+      <p class="small muted">Made days ahead, before anyone knows who is starting or resting. Each range assumes the player plays his usual role. Pick a day, then a game, then a stat. Tap a player for every stat and the chances. A star marks a player with a note: he has missed games, or his role is unsettled. A player ESPN's injury report lists as out gets no range. A dimmed row is a player who has missed his team's last two games or more without being listed: his range only applies if he plays. When a regular is listed as out, his teammates' ranges are raised a little and the row says so. Every other range is lowered slightly (about a third of a point, half a minute), because the forecast averages over nights when a teammate is missing.</p>
+    </div>
+    <div><div class="controls"><div class="label" id="leadlabel"></div></div><div class="leaders" id="leaders" style="margin-top:6px"></div></div>
+    <div id="games" style="display:flex;flex-direction:column;gap:14px"></div>
+  </section>
+
+  <footer class="small muted">
+    <p><strong>How to read a range.</strong> If the model is honest, a player finishes inside his thin bar in about 8 games of every 10 and outside it in the other 2. A wide bar is the model saying it does not know, which is common for players whose minutes swing.</p>
+    <p><strong>What this is.</strong> A toy model from The Merrittocracy, trained on nine seasons of box scores and play-by-play. It does not see betting lines: where a line is shown, it is there so you can see what the market expects beside what the model expects. Nothing here is advice to bet on anything.</p>
+  </footer>
+</div>
+
+<script>
+var DATA = /*DATA*/null;
+var STATS = [
+  {k: "pts", label: "Points", unit: "points", step: 10},
+  {k: "reb", label: "Rebounds", unit: "rebounds", step: 5},
+  {k: "ast", label: "Assists", unit: "assists", step: 5},
+  {k: "fg3m", label: "Threes made", unit: "threes", step: 2},
+  {k: "pr", label: "Points + rebounds", unit: "combined", step: 10},
+  {k: "pra", label: "Points + rebounds + assists", unit: "combined", step: 20},
+  {k: "min", label: "Minutes", unit: "minutes", step: 10}
+];
+var CHANCES = [["c20", "20 or more points"], ["c30", "30 or more points"], ["r10", "10 or more rebounds"],
+  ["a10", "10 or more assists"], ["t3", "3 or more threes"], ["dd", "Double-double"], ["td", "Triple-double"]];
+var GROUP_WORDS = {form: "recent form", role: "role on the team", context: "game context", opponent: "the opponent", "game flow": "game flow", "on floor": "who he shares the floor with", team: "his team",
+  rates: "shooting rates", schedule: "schedule and rest", shots: "shot mix", lineup: "lineups", pace: "pace"};
+var WHY_KEY = {pts: "pts", reb: "reb", ast: "ast", fg3m: "fg3m", min: "minutes", pra: "pts", pr: "pts"};
+var DEFAULT_ROWS = 6;
+var state = {day: null, game: null, stat: "pts", open: {}, more: {}};
+var ET = {timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit"};
+function etText(ts) { return new Date(ts).toLocaleString("en-US", ET) + " ET"; }
+function nick(team) { var w = team.split(" "); return w[w.length - 1]; }
+function priceText(v) { return (v > 0 ? "+" : "\u2212") + Math.abs(v); }
+
+function el(tag, cls, text) {
+  var e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+function pct(p) {
+  if (p < 0.01) return "under 1%";
+  if (p > 0.99) return "over 99%";
+  return Math.round(p * 100) + "%";
+}
+function dayLabel(d) {
+  var dt = new Date(d + "T12:00:00");
+  return dt.toLocaleDateString("en-US", {weekday: "short", month: "short", day: "numeric"});
+}
+function tipLabel(tip) {
+  var hm = tip.split(" ")[2].split(":"), h = +hm[0];
+  return ((h + 11) % 12 + 1) + ":" + hm[1] + (h >= 12 ? " pm" : " am") + " ET";
+}
+function statDef(k) { return STATS.filter(function (s) { return s.k === k; })[0]; }
+function scaleMax(k) {
+  var m = 0, step = statDef(k).step;
+  DATA.players.forEach(function (p) { m = Math.max(m, p.s[k][4]); });
+  return Math.ceil(m / step) * step;
+}
+function lineText(v) { return v.toFixed(1); }
+function gapText(mid, line) { var g = mid - line; return (g > 0 ? "+" : g < 0 ? "\u2212" : "") + Math.abs(g).toFixed(1); }
+function shortDay(d) { return new Date(d + "T12:00:00").toLocaleDateString("en-US", {month: "short", day: "numeric"}); }
+function missText(p) { return "missed the last " + (p.miss === 1 ? "game" : p.miss + " games"); }
+function injText(i) {
+  var s = i.st === "Suspension" ? "Suspended" : (i.st === "Out" ? "Out" : "Day-to-day");
+  if (i.what && i.st !== "Suspension") s += " (" + i.what + ")";
+  if (i.season) return s + ", for the season";
+  return i.back ? s + ", expected back about " + shortDay(i.back) : s;
+}
+function track(q, max, step, mk) {
+  var t = el("span", "track"), g = el("span", "grid");
+  for (var v = step; v <= max; v += step) { var i = el("i"); i.style.left = (v / max * 100) + "%"; g.appendChild(i); }
+  t.appendChild(g);
+  var o = el("span", "outer"); o.style.left = (q[0] / max * 100) + "%"; o.style.width = Math.max((q[4] - q[0]) / max * 100, 1) + "%";
+  var n = el("span", "inner"); n.style.left = (q[1] / max * 100) + "%"; n.style.width = Math.max((q[3] - q[1]) / max * 100, 1) + "%";
+  var m = el("span", "mid"); m.style.left = (q[2] / max * 100) + "%";
+  o.title = "8 times in 10: " + q[0] + " to " + q[4];
+  n.title = "Half the time: " + q[1] + " to " + q[3];
+  m.title = "Middle estimate: " + q[2];
+  t.appendChild(o); t.appendChild(n); t.appendChild(m);
+  if (mk) { var d = el("span", "mkt"); d.title = "Books' average line: " + lineText(mk[0]); d.style.left = (Math.min(mk[0], max) / max * 100) + "%"; t.appendChild(d); }
+  return t;
+}
+function axis(max, step) {
+  var a = el("div", "axis"), ticks = el("span", "ticks num");
+  a.appendChild(el("span")); a.appendChild(ticks); a.appendChild(el("span", "vals", "8 in 10"));
+  for (var v = 0; v <= max; v += step) { var s = el("span", null, String(v)); s.style.left = (v / max * 100) + "%"; ticks.appendChild(s); }
+  return a;
+}
+function whyText(p) {
+  var raw = p.w && p.w[WHY_KEY[state.stat]];
+  if (!raw) return null;
+  var def = statDef(WHY_KEY[state.stat] === "pts" ? "pts" : state.stat);
+  var parts = raw.split(", ").map(function (bit) {
+    var i = bit.lastIndexOf(" "), name = bit.slice(0, i), v = parseFloat(bit.slice(i + 1));
+    return (GROUP_WORDS[name] || name) + " (" + (v >= 0 ? "up " : "down ") + Math.abs(v).toFixed(1) + ")";
+  });
+  return "Biggest pushes on his " + def.unit + " estimate, against a typical game for him: " + parts.join(", ") + ".";
+}
+function detail(p) {
+  var d = el("div", "detail");
+  if (p.inj) d.appendChild(el("p", "flagline", "ESPN injury report: " + injText(p.inj) + ". " + p.inj.note + (p.inj.out ? " The numbers below are what the model would give if he played." : "")));
+  var tbl = el("table", "num"), head = el("tr");
+  ["Stat", "8 in 10", "Middle half", "Middle estimate", "Books' average line", "Model minus line", "Friendliest posted number"].forEach(function (h) { head.appendChild(el("th", null, h)); });
+  tbl.appendChild(head);
+  STATS.forEach(function (s) {
+    var q = p.s[s.k], tr = el("tr");
+    [s.label, q[0] + " to " + q[4], q[1] + " to " + q[3], String(q[2])].forEach(function (c) { tr.appendChild(el("td", null, c)); });
+    var mk = p.m && p.m[s.k], cell = el("td", mk ? "mk" : "muted");
+    if (mk) cell.textContent = lineText(mk[0]) + " (" + mk[1] + (mk[1] === 1 ? " book" : " books") + (mk[2] === mk[3] ? ", all at " + mk[2] : ", " + mk[2] + " to " + mk[3]) + ")";
+    else cell.textContent = s.k === "min" ? "no market" : "not posted";
+    tr.appendChild(cell);
+    tr.appendChild(el("td", mk ? "mk" : "muted", mk ? gapText(q[2], mk[0]) : ""));
+    var bn = p.b && p.b[s.k];
+    tr.appendChild(el("td", bn ? "mk" : "muted", bn ? "Over " + lineText(bn[0]) + " at " + priceText(bn[1]) + " \u00b7 Under " + lineText(bn[2]) + " at " + priceText(bn[3]) : ""));
+    tbl.appendChild(tr);
+  });
+  var scroll = el("div", "scroll"); scroll.appendChild(tbl); d.appendChild(scroll);
+  if (p.b) d.appendChild(el("p", "muted small", "Friendliest posted number: the most favourable line any sportsbook has posted for each side, with its price (American odds; -110 means risk 110 to win 100). It is a shopping aid. It does not mean that book is wrong."));
+  if (p.e) d.appendChild(el("p", "muted small", "Our early number, made " + (p.e.d === 1 ? "the day" : p.e.d + " days") + " before the game: " + p.e.v + " points. Books opened at " + lineText(p.e.o) + " (" + p.e.n + (p.e.n === 1 ? " book" : " books") + ", " + etText(p.e.t) + ")."));
+  var ch = el("div", "chances num");
+  CHANCES.forEach(function (c) {
+    var line = el("div", "chance"); line.appendChild(el("span", null, c[1])); line.appendChild(el("strong", null, pct(p.c[c[0]])));
+    ch.appendChild(line);
+  });
+  d.appendChild(ch);
+  if (p.miss) d.appendChild(el("p", "flagline", "He has " + missText(p) + " his team played. The range is built from his usual games and only applies if he plays."));
+  if (p.rc) d.appendChild(el("p", "flagline", "His role has moved lately (" + p.rc.replace(/^(up|down): /, "") + ")."));
+  if (p.wo) {
+    var k = state.stat, was = p.u[k], now = p.s[k];
+    d.appendChild(el("p", null, "Redone with " + p.wo.join(" and ") + " out. " + statDef(k).label + ": " + now[0] + " to " + now[4] + " (middle " + now[2] + "), against " + was[0] + " to " + was[4] + " (middle " + was[2] + ") before the change. The chances below are not redone."));
+  }
+  if (p.ifs) d.appendChild(el("p", null, "His role is not settled. Points if he starts: " + p.ifs.starts[0] + " to " + p.ifs.starts[2] +
+    " (middle " + p.ifs.starts[1] + "). If he comes off the bench: " + p.ifs.sits[0] + " to " + p.ifs.sits[2] + " (middle " + p.ifs.sits[1] + ")."));
+  var why = whyText(p);
+  if (why) d.appendChild(el("p", "muted", why));
+  return d;
+}
+function teamBlock(game, team, max, step) {
+  var box = el("div", "team");
+  box.appendChild(el("h3", null, team + (team === game.home ? " (home)" : " (away)")));
+  var rows = DATA.players.filter(function (p) { return p.g === game.id && p.t === team; });
+  var hurt = rows.filter(function (p) { return p.inj; }).sort(function (a, b) { return (b.inj.out ? 1 : 0) - (a.inj.out ? 1 : 0); });
+  if (hurt.length) box.appendChild(el("div", "team-note", "Injury report: " + hurt.map(function (p) { return p.n + ", " + injText(p.inj).replace(/^./, function (c) { return c.toLowerCase(); }); }).join("; ") + "."));
+  var gone = rows.filter(function (p) { return p.miss && !p.inj; }).sort(function (a, b) { return b.miss - a.miss; });
+  if (gone.length) box.appendChild(el("div", "team-note", "Not on the injury report, but has not played lately: " + gone.map(function (p) { return p.n + " (" + missText(p) + ")"; }).join("; ") + ". Every range here assumes usual roles."));
+  box.appendChild(axis(max, step));
+  var showAll = state.more[game.id];
+  rows.slice(0, showAll ? rows.length : DEFAULT_ROWS).forEach(function (p) {
+    var key = game.id + "|" + p.n, q = p.s[state.stat];
+    var b = el("button", "row"); b.type = "button"; b.setAttribute("aria-expanded", state.open[key] ? "true" : "false");
+    var name = el("span", "name", p.n);
+    if (p.miss || p.ifs || p.rc || p.inj) { name.appendChild(el("span", "dot", " *")); }
+    if (p.inj && p.inj.out) {
+      b.className = "row out"; b.appendChild(name); b.appendChild(el("span", "why", injText(p.inj)));
+      b.addEventListener("click", function () { state.open[key] = !state.open[key]; render(); });
+      box.appendChild(b);
+      if (state.open[key]) box.appendChild(detail(p));
+      return;
+    }
+    var away = p.miss && p.miss >= 2;
+    if (p.inj) name.appendChild(el("span", "tag", injText(p.inj)));
+    else if (away) name.appendChild(el("span", "tag", missText(p)));
+    else if (p.wo) name.appendChild(el("span", "redo", "without " + p.wo.join(", ")));
+    if (away) b.className = "row away";
+    var mk = p.m && p.m[state.stat], vals = el("span", "vals num", q[0] + " to " + q[4]);
+    vals.appendChild(el("small", "midv", "middle " + q[2]));
+    if (mk) vals.appendChild(el("small", null, "line " + lineText(mk[0])));
+    if (mk && !away) vals.appendChild(el("small", null, "model " + gapText(q[2], mk[0])));
+    b.appendChild(name); b.appendChild(track(q, max, step, mk)); b.appendChild(vals);
+    b.addEventListener("click", function () { state.open[key] = !state.open[key]; render(); });
+    box.appendChild(b);
+    if (state.open[key]) box.appendChild(detail(p));
+  });
+  return box;
+}
+function leaders(games) {
+  var ids = {}; games.forEach(function (g) { ids[g.id] = g; });
+  var pool = DATA.players.filter(function (p) { return ids[p.g] && !(p.inj && p.inj.out); });
+  var box = document.getElementById("leaders"); box.textContent = "";
+  [["c30", "Most likely to score 30 or more"], ["dd", "Most likely double-double"], ["td", "Most likely triple-double"]].forEach(function (c) {
+    var best = pool.slice().sort(function (a, b) { return b.c[c[0]] - a.c[c[0]]; })[0];
+    if (!best) return;
+    var card = el("div", "leader");
+    card.appendChild(el("span", "small muted", c[1]));
+    card.appendChild(el("span", "big num", pct(best.c[c[0]])));
+    card.appendChild(el("span", null, best.n));
+    card.appendChild(el("span", "small muted", best.t));
+    box.appendChild(card);
+  });
+}
+function gameChips(games) {
+  var host = document.getElementById("gamesel"); host.textContent = "";
+  games.forEach(function (g) {
+    var b = el("button", "chip", nick(g.away) + " at " + nick(g.home) + " \u00b7 " + tipLabel(g.tip).replace(" ET", ""));
+    b.type = "button"; b.setAttribute("aria-pressed", g.id === state.game ? "true" : "false");
+    b.addEventListener("click", function () { state.game = g.id; render(); });
+    host.appendChild(b);
+  });
+}
+function render() {
+  var def = statDef(state.stat), max = scaleMax(state.stat);
+  var games = DATA.games.filter(function (g) { return g.date === state.day; });
+  if (!games.some(function (g) { return g.id === state.game; })) state.game = games.length ? games[0].id : null;
+  gameChips(games);
+  document.getElementById("leadlabel").textContent = games.length ? "Across " + (games.length === 1 ? "the one game" : "all " + games.length + " games") + " on " + dayLabel(state.day) : "";
+  leaders(games);
+  var host = document.getElementById("games"); host.textContent = "";
+  if (!DATA.games.length) host.appendChild(el("p", "muted", "No game is scheduled in the next week."));
+  games.filter(function (g) { return g.id === state.game; }).forEach(function (g) {
+    var card = el("article", "game"), head = el("div", "game-head");
+    head.appendChild(el("h2", null, g.away + " at " + g.home));
+    head.appendChild(el("span", "muted num", tipLabel(g.tip) + " \u00b7 " + def.label));
+    card.appendChild(head);
+    var ln = el("p", "lines-note");
+    if (state.stat === "min") ln.textContent = "Books do not post a line for minutes.";
+    else if (g.lines && g.lines.ts[state.stat]) {
+      ln.appendChild(el("strong", null, "Sportsbook lines"));
+      ln.appendChild(document.createTextNode(": the average across the sportsbooks that have posted one (" + g.lines.n + " for this game), as of " + etText(g.lines.ts[state.stat]) + "."));
+    } else if (g.lines) ln.textContent = "No sportsbook had posted this stat for this game when we last looked.";
+    else ln.textContent = "Lines not posted yet. Books usually post player lines the evening before a game or that morning. Until then the middle estimate is our early number, and this page sets it beside the books' opening line once they post.";
+    card.appendChild(ln);
+    var teams = el("div", "teams");
+    teams.appendChild(teamBlock(g, g.away, max, def.step)); teams.appendChild(teamBlock(g, g.home, max, def.step));
+    card.appendChild(teams);
+    var more = el("button", "more", state.more[g.id] ? "Show fewer players" : "Show more players"); more.type = "button";
+    more.addEventListener("click", function () { state.more[g.id] = !state.more[g.id]; render(); });
+    card.appendChild(more);
+    host.appendChild(card);
+  });
+  document.querySelectorAll("#days .chip").forEach(function (c) { c.setAttribute("aria-pressed", c.dataset.v === state.day ? "true" : "false"); });
+  document.querySelectorAll("#stats .chip").forEach(function (c) { c.setAttribute("aria-pressed", c.dataset.v === state.stat ? "true" : "false"); });
+}
+function chips(hostId, items, onPick) {
+  var host = document.getElementById(hostId);
+  items.forEach(function (it) {
+    var b = el("button", "chip", it[1]); b.type = "button"; b.dataset.v = it[0];
+    b.addEventListener("click", function () { onPick(it[0]); render(); });
+    host.appendChild(b);
+  });
+}
+(function init() {
+  var days = [], count = {};
+  DATA.games.forEach(function (g) { if (!count[g.date]) { count[g.date] = 0; days.push(g.date); } count[g.date]++; });
+  state.day = days[0];
+  var status = "Ranges made " + dayLabel(DATA.as_of) + " from games through " + shortDay(DATA.data_through) + ".";
+  status += DATA.inj_asof ? " Injury report: ESPN's, checked " + etText(DATA.inj_asof) + (DATA.inj_stale ? " (the newest we had when the ranges were made)." : ".") : " No injury report was read.";
+  status += DATA.lines_asof ? " Sportsbook lines last read " + etText(DATA.lines_asof) + "." : "";
+  status += " The page is rebuilt twice a day.";
+  document.getElementById("status").textContent = status;
+  var today = new Date().toLocaleDateString("en-CA", {timeZone: "America/New_York"});
+  chips("days", days.map(function (d) { return [d, (d === today ? "Today, " : "") + dayLabel(d) + " \u00b7 " + count[d] + (count[d] === 1 ? " game" : " games")]; }), function (v) { state.day = v; state.game = null; });
+  chips("stats", STATS.map(function (s) { return [s.k, s.label]; }), function (v) { state.stat = v; });
+  render();
+})();
+</script>
+</body>
+</html>

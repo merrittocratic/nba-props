@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The public pages, built twelve times a day on the Mac Mini: 06:00 local (after the daily
+  forecast, com.merritt.nba-props.daily at 04:30), 11:25 local (after the 11:00 Eastern morning
+  snapshot of the capture job has landed) and at 25 past each hour from 13:25 to 22:25, so the
+  same-day lines and injury changes the capture jobs store through the day reach the page. The
+  times assume the Mini's clock is Eastern.
+
+  One command: nbaprops.sitepage with data-dir first reads the sportsbook lines for games not
+  yet played from the raw snapshots the capture job already stored under data/raw (no request
+  to any service, no Odds API credit), then fills site/nba.template.html and
+  site/index.template.html from data/site_build/forecast.parquet and writes
+  data/site_build/public/index.html and data/site_build/public/nba/index.html.
+
+  It BUILDS only. Publishing (copying data/site_build/public into a clone of the site repo and
+  pushing with a deploy key from the Keychain) is a later step and is not part of this job yet.
+
+  Needs no secret; it goes through with-secrets.sh only because that is the repo's launcher (it
+  prints a warning when ODDS_API_KEY is not in the Keychain, which is fine). Base dependencies
+  only. __REPO__ and __HOME__ are substituted at install time; see README "Scheduling".
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.merritt.nba-props.site</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>__REPO__/scripts/with-secrets.sh</string>
+    <string>uv</string>
+    <string>run</string>
+    <string>python</string>
+    <string>-m</string>
+    <string>nbaprops.sitepage</string>
+    <string>--build-dir</string>
+    <string>data/site_build</string>
+    <string>--data-dir</string>
+    <string>data</string>
+    <string>--templates</string>
+    <string>site</string>
+  </array>
+
+  <key>WorkingDirectory</key>
+  <string>__REPO__</string>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:__HOME__/.local/bin</string>
+    <key>PYTHONUNBUFFERED</key>
+    <string>1</string>
+  </dict>
+
+  <key>StartCalendarInterval</key>
+  <array>
+    <dict>
+      <key>Hour</key>
+      <integer>6</integer>
+      <key>Minute</key>
+      <integer>0</integer>
+    </dict>
+    <dict>
+      <key>Hour</key>
+      <integer>11</integer>
+      <key>Minute</key>
+      <integer>25</integer>
+    </dict>
+    <dict>
+      <key>Hour</key>
+      <integer>13</integer>
+      <key>Minute</key>
+      <integer>25</integer>
+    </dict>
+    <dict>
+      <key>Hour</key>
+      <integer>14</integer>
+      <key>Minute</key>
+      <integer>25</integer>
+    </dict>
+    <dict>
+      <key>Hour</key>
+      <integer>15</integer>
+      <key>Minute</key>
+      <integer>25</integer>
+    </dict>
+    <dict>
+      <key>Hour</key>
+      <integer>16</integer>
+      <key>Minute</key>
+      <integer>25</integer>
+    </dict>
+    <dict>
+      <key>Hour</key>
+      <integer>17</integer>
+      <key>Minute</key>
+      <integer>25</integer>
+    </dict>
+    <dict>
+      <key>Hour</key>
+      <integer>18</integer>
+      <key>Minute</key>
+      <integer>25</integer>
+    </dict>
+    <dict>
+      <key>Hour</key>
+      <integer>19</integer>
+      <key>Minute</key>
+      <integer>25</integer>
+    </dict>
+    <dict>
+      <key>Hour</key>
+      <integer>20</integer>
+      <key>Minute</key>
+      <integer>25</integer>
+    </dict>
+    <dict>
+      <key>Hour</key>
+      <integer>21</integer>
+      <key>Minute</key>
+      <integer>25</integer>
+    </dict>
+    <dict>
+      <key>Hour</key>
+      <integer>22</integer>
+      <key>Minute</key>
+      <integer>25</integer>
+    </dict>
+  </array>
+
+  <key>StandardOutPath</key>
+  <string>__REPO__/data/logs/site.log</string>
+  <key>StandardErrorPath</key>
+  <string>__REPO__/data/logs/site.log</string>
+</dict>
+</plist>

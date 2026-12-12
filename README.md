@@ -372,6 +372,30 @@ Check it with `launchctl print gui/$(id -u)/com.merritt.nba-props.daily`, run it
 `launchctl bootout gui/$(id -u)/com.merritt.nba-props.daily`. Output goes to
 `data/logs/daily.log`; `data/site_build/last_run.json` says OK or FAIL with the reasons.
 
+**Public pages (launchd, not installed yet):** `deploy/launchd/com.merritt.nba-props.site.plist`
+runs `python -m nbaprops.sitepage --build-dir data/site_build --data-dir data` at 06:00, 11:25 and hourly from 13:25 to 22:25
+local time (the times assume the Mini's clock is Eastern: after the 04:30 daily forecast, and
+after the capture job's 11:00 Eastern morning snapshot). Each run:
+
+- reads the sportsbooks' prop lines for games not yet played (`nbaprops.sitelines`) from the raw
+  snapshots the capture job already stored under `data/raw/odds_api`, the last three days of them
+  only. No request is made and no Odds API credit is spent. Per game, player and stat: the
+  average line, the count of sportsbooks, the friendliest posted line and price on each side
+  (a price-shopping aid, catalog Part P), and the opening line. Fantasy apps are left out. It
+  writes `data/site_build/lines.parquet`, `lines.json` (no book names) and `lines_info.json`;
+- fills the two templates in `site/` from `data/site_build/forecast.parquet` and `lines.json` and
+  writes `data/site_build/public/index.html` (the brand landing page) and
+  `data/site_build/public/nba/index.html` (the ranges page: one game at a time, picked by day and
+  game), plus `data/site_build/site_info.json` (counts, page size, warnings).
+
+It builds only; nothing is published. Copying `data/site_build/public` into the site repo
+(`merrittocratic/merrittocratic.github.io`, served at merrittocracy.org; keep its `CNAME` file)
+and pushing from the Mini with a deploy key is the next step and is not built. Base dependencies
+only. By hand: `uv run python -m nbaprops.sitepage --build-dir data/site_build --data-dir data`
+(on the laptop `--data-dir data/mini`; `--now 2026-12-11T22:30:00+00:00` builds as if at that
+time). To look at the result: `python3 -m http.server --directory data/site_build/public 8765`
+and open `http://127.0.0.1:8765/nba/`.
+
 **GitHub Actions:** `.github/workflows/capture.yml` runs on manual dispatch only
 (dry run by default). It reads the key from the repository secret `ODDS_API_KEY`
 and uploads `data/` as a 90-day artifact. To schedule it, uncomment the `schedule`

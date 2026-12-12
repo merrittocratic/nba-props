@@ -423,6 +423,14 @@ tracking data. The possessions table and its sequence model are done
   its memory has not been checked against the 11 GB peak. The forecast step after it needs the
   `model` and `torch` groups (`simulate` imports `torchmodel`) and the kept lists, tuned settings
   and walk-forward files, which the refresh does not make.
+- **Public site** (2026-12-11): merrittocracy.org on GitHub Pages (repo
+  `merrittocratic/merrittocratic.github.io`), a brand landing page at the root and the NBA
+  ranges under `/nba`. `nbaprops.daily` (04:30) writes the forecast, `nbaprops.sitelines` reads
+  the lines for games not yet played from the stored snapshots, `nbaprops.sitepage` fills the
+  templates in `site/` (plist `com.merritt.nba-props.site.plist`, 06:00, 11:25 and hourly 13:25 to 22:25). None of the
+  three plists (refresh, daily, site) is installed and nothing is published yet;
+  `docs/handover_site.md` has the state. The page shows ranges, chances, the books' average
+  line and the friendliest posted number as a shopping aid: no picks, no sportsbook named.
 - **Early points trial** (2026-12-11 to 2026-12-27, `snapshots.early_kind`): points-only checks
   at US books every 2 hours from 48 to 30 hours before tip, free when no line exists, to learn
   how early any book posts. It ends by itself; read the result from the Mini's manifest after.
@@ -480,6 +488,8 @@ uv run --group model python eda/absence_adjust.py --known   # two-part absence c
 uv run --group model python -m nbaprops.pricecompare --tidy-dir data/tidy_long   # our chance against the book's fair chance, 2024-25 (about 7 minutes, 10.7 GB; --cache-dir DIR keeps the draws, a rescore is then about 40 s)
 uv run --group model python -m nbaprops.offmarket --tidy-dir data/tidy_long --cache-dir DIR   # off-market lines and the best posted line (30 s with pricecompare's cache; 7 minutes without)
 uv run python -m nbaprops.refresh --data-dir data --data-dir ~/nba-props-history   # nightly data refresh (Mini): new games from ESPN into data/tidy_long, features rebuilt; --dry-run, --check, --full
+uv run --group model python -m nbaprops.daily --tidy-dir data/tidy_long --injuries-dir data   # daily forecast for the public page (Mini, after the refresh): data/site_build/forecast.*
+uv run python -m nbaprops.sitepage --build-dir data/site_build --data-dir data   # public pages: reads the lines from stored snapshots (nbaprops.sitelines, no request), writes data/site_build/public; laptop: --data-dir data/mini
 uv run python -m nbaprops.injhist pull                # NBA archived injury report PDFs, 2020-21 to 2024-25 (about 60 minutes, one request a second; resumable)
 uv run --group pdf --group model python -m nbaprops.injhist parse   # PDFs to injhist_reports.parquet (2 minutes); then match, features, fit --fold main, score --fold main (seconds each; --fold dev looks at 2023-24)
 uv run --group model python -m nbaprops.boxbayes run --fold main --versions A S P BB --rosters earlier --avail-file data/tidy_long/injhist_avail_main.parquet --avail-col trees --tag trees   # box-score model with the report's chance (3.5 minutes); then boxbayes injavail --fold main
