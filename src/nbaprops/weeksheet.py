@@ -1123,26 +1123,68 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = parse_args(argv)
-    tidy = args.tidy_dir
-    as_of = args.as_of or upcoming.parse_args([]).as_of
+class Stopped(Exception):
+    """build_sheet refused to run (a closed test season); the message says why."""
+
+
+@dataclass
+class Built:
+    """What build_sheet made: the sheet, its info, and the parts a caller may reuse.
+
+    rows: the upcoming rows (upcoming.build), schedule: the scheduled games used, preds: the
+    ahead model's point predictions (forecast.make_forecast), params: the simulation's
+    parameters, fc: the long forecast table, finfo: make_forecast's info, tuned: whether tuned
+    settings were in use, walk_name: the walk-forward file the ranges came from, train_span:
+    first and last Eastern game day and seasons of the rows the ahead model was fitted on."""
+
+    sheet: pd.DataFrame
+    info: dict
+    rows: pd.DataFrame
+    schedule: pd.DataFrame
+    preds: pd.DataFrame
+    params: simulate.Params
+    fc: pd.DataFrame
+    finfo: dict
+    tuned: bool
+    walk_name: str
+    train_span: dict
+
+
+def build_sheet(
+    tidy: Path,
+    as_of: date,
+    days: int = 7,
+    draws: int = 2000,
+    jobs: int = 4,
+    tuned_arg: Path | None = None,
+    allow_after_2025: bool = False,
+    with_reasons: bool = True,
+    lap=None,
+) -> Built | None:
+    """Steps 2 to 6 of the week-ahead track in one process (what main runs), returned instead
+    of written. None when there is no scheduled game in the window. Raises Stopped for a
+    closed test season (as-of after LAST_DAY_2025 or a schedule after VALIDATION) unless
+    allow_after_2025. with_reasons=False skips the explained models (nbaprops.reasons): the
+    why_, groups_, explained_ and baseline_ columns are then not on the sheet. lap(name) is
+    called after each step (default: print the seconds since the start)."""
     t0 = time.time()
     marks: dict[str, float] = {}
 
-    def lap(name: str) -> None:
+    def mark(name: str) -> None:
         marks[name] = round(time.time() - t0, 1)
-        print(f"[{marks[name]:8.1f}s] {name}", flush=True)
+        if lap is None:
+            print(f"[{marks[name]:8.1f}s] {name}", flush=True)
+        else:
+            lap(name)
 
-    if as_of > forecast.LAST_DAY_2025 and not args.allow_after_2025:
-        print(
+    if as_of > forecast.LAST_DAY_2025 and not allow_after_2025:
+        raise Stopped(
             f"STOP: as-of {as_of} is after the last day of season {VALIDATION}"
             f" ({forecast.LAST_DAY_2025}); test seasons are closed. Pass --allow-after-2025 when"
             " the go-ahead is given."
         )
-        return 2
 
-    tuned_path = forecast.choose_tuned(tidy, args.tuned)
+    tuned_path = forecast.choose_tuned(tidy, tuned_arg)
     if tuned_path is None:
         print(f"settings: fixed (no --tuned and no {tidy / forecast.TUNED_DEFAULT})")
     else:
@@ -1150,15 +1192,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"settings: tuned, from {tuned_path}: {sorted(statmodel.TUNED)}")
     tuned = tuned_path is not None
 
-    rows, _left, schedule = upcoming.build(tidy, as_of, args.days)
+    rows, _left, schedule = upcoming.build(tidy, as_of, days)
     if rows.empty:
-        print(f"as of {as_of}: no scheduled games in the {args.days} days; nothing written")
-        return 0
-    if rows.season.max() > VALIDATION and not args.allow_after_2025:
-        print(f"STOP: the schedule is in season {rows.season.max()}, after {VALIDATION}.")
-        return 2
+        print(f"as of {as_of}: no scheduled games in the {days} days; nothing written")
+        return None
+    if rows.season.max() > VALIDATION and not allow_after_2025:
+        raise Stopped(f"STOP: the schedule is in season {rows.season.max()}, after {VALIDATION}.")
     rows = rows.reset_index(drop=True)
-    lap(f"upcoming: {len(rows):,} rows")
+    mark(f"upcoming: {len(rows):,} rows")
 
     dictionary = pd.read_parquet(tidy / "features_wide_dictionary.parquet")
     kept = statmodel.load_kept(tidy, dictionary, ahead=True)
@@ -1170,7 +1211,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     cut = pd.Timestamp(as_of + timedelta(days=1), tz="UTC")
     filters = [("tip_utc", "<", cut)]
-    if not args.allow_after_2025:
+    if not allow_after_2025:
         filters.append(("season", "<=", VALIDATION))
     ids = list(dict.fromkeys([*forecast.IDS, *reasons.KEYS, "player_key", "season", "starting"]))
     wide_rows = pd.read_parquet(
@@ -1178,27 +1219,38 @@ def main(argv: list[str] | None = None) -> int:
     )
     walk_name = forecast.choose_walk_name(tidy, tuned)
     walk = pd.read_parquet(tidy / walk_name, filters=[("season", "<=", VALIDATION)])
-    if not args.allow_after_2025:
+    if not allow_after_2025:
         walk = walk[walk.season <= VALIDATION]
-    lap(f"read features_wide ({len(wide_rows):,} rows to {as_of}) and {walk_name}")
+    mark(f"read features_wide ({len(wide_rows):,} rows to {as_of}) and {walk_name}")
 
     # steps 3: the ahead models are fitted here, once
-    fc, preds, finfo = forecast.make_forecast(wide_rows, rows, walk, kept, as_of, args.draws, tuned)
-    lap(f"forecast: fitted on {finfo['train_rows']:,} player-games (ahead model, once)")
+    fc, preds, finfo = forecast.make_forecast(wide_rows, rows, walk, kept, as_of, draws, tuned)
+    mark(f"forecast: fitted on {finfo['train_rows']:,} player-games (ahead model, once)")
     gap = (as_of - date.fromisoformat(finfo["train_last_game_day"])).days
     if gap > 2:
         print("WARNING: the training rows are more than 2 days old; rebuild features_wide first")
+    train = forecast.training_frame(wide_rows, as_of)
+    train_days = forecast.eastern_date(train.tip_utc).dt.date
+    train_span = {
+        "first_game_day": str(train_days.min()),
+        "last_game_day": str(train_days.max()),
+        "seasons": sorted(int(s) for s in train.season.unique()),
+        "rows_by_season": {
+            str(int(k)): int(v) for k, v in train.season.value_counts().sort_index().items()
+        },
+    }
+    del train, train_days
 
     # step 4 and 5 reuse the predictions; the simulation's parameters are refitted (seconds)
     season = int(rows.season.min())
     oos = forecast.oos_rows(walk, as_of, season)
     params = simulate.fit_params(oos.assign(fold="walk"))
-    chances = chance_columns(params, preds, args.draws)
-    lap("likelihoods")
+    chances = chance_columns(params, preds, draws)
+    mark("likelihoods")
 
     hist = history_table(wide_rows, as_of)
     flags = compute_flags(hist, rows, as_of)
-    lap(
+    mark(
         f"flags: starter out {int(flags.starter_out.sum())}, role change"
         f" {int(flags.role_change.sum())}, rest disadvantage {int(flags.rest_disadvantage.sum())},"
         f" role in question {int(flags.role_in_question.sum())} of {len(rows):,}"
@@ -1206,7 +1258,7 @@ def main(argv: list[str] | None = None) -> int:
 
     pm = preds.pred_minutes.to_numpy(float)
     rate = preds[[f"pred_rate36_{s}" for s in STATS]].to_numpy(float)
-    _, plain_minutes = scenarios.plain_run(params, pm, rate, args.draws)
+    _, plain_minutes = scenarios.plain_run(params, pm, rate, draws)
     flagged = oos.merge(
         wide_rows[["espn_game_id", "espn_player_id", "starting"]],
         on=["espn_game_id", "espn_player_id"],
@@ -1226,22 +1278,28 @@ def main(argv: list[str] | None = None) -> int:
         relation,
     )
     pick = np.flatnonzero(flags.role_in_question.to_numpy())
-    scen = scenario_columns(rows, pick, inp, as_of, args.draws)
-    lap(f"role scenarios for {len(pick):,} rows")
+    scen = scenario_columns(rows, pick, inp, as_of, draws)
+    del inp, plain_minutes
+    mark(f"role scenarios for {len(pick):,} rows")
 
-    # step 6: the explained models are fitted here (a different model from the forecast's)
-    groups, feats = reasons.forecast_reasons(
-        wide_rows, rows, as_of, lists, dictionary, None, REASON_TOP + 3, args.jobs
-    )
-    why = reason_columns(rows, groups, feats)
-    gap_text = reasons.gap_summary(reasons.attach_forecast(groups, fc))
-    print(gap_text)
-    lap("reasons")
+    if with_reasons:
+        # step 6: the explained models are fitted here (a different model from the forecast's)
+        groups, feats = reasons.forecast_reasons(
+            wide_rows, rows, as_of, lists, dictionary, None, REASON_TOP + 3, jobs
+        )
+        why = reason_columns(rows, groups, feats)
+        gap_text = reasons.gap_summary(reasons.attach_forecast(groups, fc))
+        print(gap_text)
+        mark("reasons")
+    else:
+        why = rows[["espn_game_id", "espn_player_id"]].copy()
+        gap_text = "reasons not run"
+    del wide_rows
 
     sheet = assemble(rows, fc, chances, why, scen, flags)
     info = {
         "as_of": str(as_of),
-        "days": args.days,
+        "days": days,
         "rows": len(sheet),
         "built_utc": pd.Timestamp.now("UTC").strftime("%Y-%m-%d %H:%M UTC"),
         "forecast": finfo,
@@ -1259,6 +1317,32 @@ def main(argv: list[str] | None = None) -> int:
             "role_in_question": [QUESTION_LOW, QUESTION_HIGH, QUESTION_MIN_GAMES],
         },
     }
+    return Built(
+        sheet, info, rows, schedule, preds, params, fc, finfo, tuned, walk_name, train_span
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    tidy = args.tidy_dir
+    as_of = args.as_of or upcoming.parse_args([]).as_of
+    t0 = time.time()
+    try:
+        built = build_sheet(
+            tidy,
+            as_of,
+            args.days,
+            args.draws,
+            args.jobs,
+            args.tuned,
+            args.allow_after_2025,
+        )
+    except Stopped as e:
+        print(e)
+        return 2
+    if built is None:
+        return 0
+    sheet, info = built.sheet, built.info
     pq_dir = args.out_dir or tidy
     html_dir = args.out_dir or Path("eda/figures")
     pq_dir.mkdir(parents=True, exist_ok=True)
@@ -1266,7 +1350,11 @@ def main(argv: list[str] | None = None) -> int:
     sheet.to_parquet(pq_dir / OUT_NAME, index=False)
     (pq_dir / "weeksheet_info.json").write_text(json.dumps(info, indent=2))
     (html_dir / HTML_NAME).write_text(render_html(sheet, info), encoding="ascii")
-    lap(f"wrote {pq_dir / OUT_NAME} ({len(sheet):,} rows) and {html_dir / HTML_NAME}")
+    print(
+        f"[{time.time() - t0:8.1f}s] wrote {pq_dir / OUT_NAME} ({len(sheet):,} rows) and"
+        f" {html_dir / HTML_NAME}",
+        flush=True,
+    )
     return 0
 
 

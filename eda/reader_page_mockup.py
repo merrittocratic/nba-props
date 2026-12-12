@@ -166,22 +166,10 @@ def injury_list() -> tuple[dict, str]:
     return {r.espn_player_id: r for r in t.itertuples()}, t.last_seen_ts.max().isoformat()
 
 
-def injury_note(e, game_date: str, tip_utc: pd.Timestamp) -> dict | None:
-    """What the page says about one listed player for one game, or None if the entry was
-    edited after that game's tip."""
-    if pd.notna(e.updated_at) and e.updated_at >= tip_utc:
-        return None
-    back = e.return_date.strftime("%Y-%m-%d") if pd.notna(e.return_date) else ""
-    hard = e.status in ("Out", "Suspension")
-    out = {
-        "st": e.status,
-        "what": (e.injury_type or "").lower(),
-        "back": back,
-        "note": e.short_comment,
-        "season": e.fantasy_status == "OFS",
-        "out": bool(hard and (not back or back > game_date)),
-    }
-    return out
+# injury_note, moved and the effect table now live in nbaprops.absent (shared with
+# nbaprops.daily, 2026-12-11); the rules are unchanged.
+injury_note = absent.injury_note
+moved = absent.moved
 
 
 SCENARIO_SERIES = {"min": "minutes", "pts": "pts", "reb": "reb", "ast": "ast", "fg3m": "fg3m",
@@ -194,23 +182,7 @@ def scenario_shifts(as_of: str) -> dict:
     path, info = TIDY / "injury_scenarios.parquet", TIDY / "injury_scenarios_info.json"
     if not path.exists() or json.loads(info.read_text()).get("as_of") != as_of:
         return {}
-    t = pd.read_parquet(path)
-    out = {}
-    for d in t.to_dict("records"):
-        shifts = {
-            part: d[f"{part}_out_mean"] - d[f"{part}_base_mean"]
-            for part in ("minutes", "pts", "reb", "ast", "fg3m")
-        }
-        out[(str(d["espn_game_id"]), str(d["espn_player_id"]))] = (d["out_names"], shifts)
-    return out
-
-
-def moved(usual: list[int], shift: list[float]) -> list[int]:
-    """The published five numbers moved by the scenario's change, kept in order and >= 0."""
-    new = [max(0, round(u + s)) for u, s in zip(usual, shift, strict=True)]
-    for i in range(1, len(new)):
-        new[i] = max(new[i], new[i - 1])
-    return new
+    return absent.effects(pd.read_parquet(path))
 
 
 def player_row(

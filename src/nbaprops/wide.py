@@ -735,7 +735,14 @@ def build(
 
     keys = ["espn_game_id", "espn_player_id", "player_name", "player_key", "team", "opponent",
             "tip_utc", "season", "season_type"]  # fmt: skip
-    features = pd.DataFrame(f, index=p.index).astype("float32")
+    # One feature at a time to float32, each float64 array let go as soon as it is converted
+    # (2026-12-11, memory on the 16 GB Mac Mini): the same values as building the whole float64
+    # frame and casting it, without holding both at once.
+    cast = {}
+    for name in list(f):
+        cast[name] = pd.Series(f.pop(name), index=p.index).astype("float32")
+    features = pd.DataFrame(cast, index=p.index)
+    del cast
     table = pd.concat([p[[*keys, *TARGETS]], features], axis=1)
     return table, doc.table()
 

@@ -79,8 +79,8 @@ Design notes
   has a fixed cap (TOP) so no validation result sizes anything.
 
 Scoring (validation season only). Per series: "miss" = mean |actual - 50% quantile|;
-"pinball" = mean pinball loss over the 19 quantiles 5%..95% (torchmodel.pinball_np); the
-other columns are torchmodel.quantile_report's randomised-position measures (share of
+"pinball" = mean pinball loss over the 19 quantiles 5%..95% (quantiles.pinball_np); the
+other columns are quantiles.quantile_report's randomised-position measures (share of
 results under the 10/50/90% points and inside the 10%-90% range, target 10/50/90/80%).
 Combined totals are also split by role tier of predicted minutes: bench (under 15),
 rotation (15 up to 28), starters (28 and over). The share columns rebuild a cdf from 19
@@ -143,8 +143,8 @@ import pandas as pd
 from scipy import optimize, special, stats
 
 from nbaprops import statmodel
+from nbaprops.quantiles import QUANTILES, quantile_report
 from nbaprops.statmodel import COMBOS, STATS, VALIDATION
-from nbaprops.torchmodel import QUANTILES, quantile_report
 
 SEED = 42
 MINUTE_BINS = 40

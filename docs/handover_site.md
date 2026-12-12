@@ -39,7 +39,17 @@ Mac Mini or change DNS without asking me first.
 1. Nightly data refresh: DONE, committed (f1f6a81), reviewed. `nbaprops.refresh`, plist at 03:15
    local, NOT installed. Peak memory 11.2 GB (14.1 GB for `--full`). One-time Mini setup is in
    README "Nightly data refresh" (2.6 GB of ESPN history exists only on the laptop).
-2. Daily forecast: BUILT BY AN AGENT, UNREVIEWED, UNCOMMITTED (see below). Meant to run 04:30.
+2. Daily forecast: REVIEWED 2026-12-11 (second session), UNCOMMITTED until Steve approves. Meant
+   to run 04:30. Review result: weekly sheet, injury scenarios, upcoming rows and the full
+   feature build are identical on the committed code and on the change; no torch, mlflow or
+   databricks needed; nothing scored against 2025-26 or 2026-27 outcomes; 13.3 minutes; peak
+   memory 10.74 GB (target was about 10; the peak is in the injury-scenario stage). Two small
+   fixes by the reviewer: upcoming.build_rows frees each day's table (upcoming stage 10.56 to
+   9.77 GB); absent.run_scenarios never takes range rows from a season after 2024-25.
+   Also on 2026-12-11: the site's DNS and certificate are live and "Enforce HTTPS" is
+   ticked (plain HTTP answers 301), and the live lineups test was judged (28 games: all ten right in 80.9% of
+   snapshots, 9.64 of ten on average, substitutions seen a median 82 s late); unloading the
+   livegame plist on the Mini is Steve's call.
 3. Lines for upcoming games: NOT STARTED. From the Mini's captured raw snapshots (no extra Odds
    API calls: every game already gets open, morning and close snapshots for all six markets,
    and points every 2 hours): per player and stat the average line, the count of books, and the
@@ -74,6 +84,32 @@ Review points: every changed module's outputs identical to before on a 2024-25 a
 databricks; full suite in a clean environment; ruff; ASCII; the laptop's `data/tidy_long` not
 overwritten.
 
+## The daily forecast builder's report (arrived after the section above was written; still unreviewed)
+
+Its own claims, none checked by the reviewer yet:
+- `python -m nbaprops.daily` runs end to end on the scratch copy for as-of 2026-12-11: 44 games,
+  1,154 rows, about 13 minutes, peak memory 10.8 GB (over the 10 GB target; it suggests running
+  the injury-scenario stage in a child process to get under). Two runs identical.
+- The existing path refits the frozen ahead configuration at every run on all player-games
+  before the as-of day (225,640 rows, 2018-19 to 2026-27 to date); ranges come from the
+  walk-forward file through 2024-25. Nothing re-tuned; nothing scored against outcomes.
+- No torch: `QUANTILES`, `MEDIAN`, `pinball_np`, `cdf_at`, `quantile_report` moved to a new
+  `quantiles.py`, re-exported by `torchmodel`. Ran under `uv run --isolated --group model`.
+- Refactors to check carefully: `weeksheet.main` split into `build_sheet()`; `absent.main` split
+  into `run_scenarios()` with helpers moved in from the mockup script; `upcoming.build` and
+  `wide.build` changed for memory (`wide.build` now converts to float32 one feature at a time;
+  it says a full features rebuild equals the old table on all columns). `wide.py` is also used
+  by the refresh and the stat model, so verify that claim independently, and re-measure the
+  refresh's peak memory.
+- Reasons are off by default (they add about 8 minutes and 3 GB).
+- Decisions it left for Steve: the plist runs once a day at 04:30 (the page wants two updates:
+  add a second time or let the page build handle the second); an injury list older than 6 hours
+  is applied and labelled stale, not dropped; the archive keeps the first run of each day.
+- Mini setup it lists: `uv sync --group model`; rsync of the kept lists, `tuned_settings_ahead.json`
+  and `walkforward_ahead_tuned.parquet` (25 MB) from the laptop; the injuries job running.
+- Its checks: base suite 517 passed, 3 skipped; ruff clean; 91 passed in an isolated dev+model
+  environment on the touched modules' tests.
+
 ## GitHub Pages: done on 2026-12-11, and what is left
 
 Done by Steve on 2026-12-11: the public repo `merrittocratic/merrittocratic.github.io` exists
@@ -100,8 +136,8 @@ on it). The original step list follows for reference.
 5. Wait for DNS, then tick "Enforce HTTPS" in the Pages settings.
 6. On the Mini: a deploy key with write access to the site repo only, stored in the Keychain,
    and a publish job that copies the built pages into a clone and pushes (launchd, never cron).
-Open question for Steve: whether the forecast page is the whole site or sits under a path such
-as `/nba` with a brand landing page at the root (the NFL and other models may want a home too).
+Decided by Steve on 2026-12-11: a brand landing page at the root and the forecast under `/nba`;
+later `/nfl`, college football and others each get their own path.
 
 ## Other things left open (not site work)
 

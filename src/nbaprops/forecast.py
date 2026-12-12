@@ -123,8 +123,8 @@ from scipy import special, stats
 from nbaprops import simulate, statmodel, upcoming
 from nbaprops.gamefeatures import eastern_date
 from nbaprops.importance import fit_model
+from nbaprops.quantiles import QUANTILES
 from nbaprops.statmodel import COMBOS, MIN_RATE_MINUTES, STATS, TARGETS, VALIDATION
-from nbaprops.torchmodel import QUANTILES
 
 RATE_MODELS = [f"rate_{stat}" for stat in STATS]
 SERIES = ["minutes", *STATS, *COMBOS]

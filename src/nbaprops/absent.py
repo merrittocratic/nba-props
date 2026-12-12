@@ -213,6 +213,133 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
+def run_scenarios(
+    tidy: Path,
+    as_of: date,
+    rows: pd.DataFrame,
+    schedule: pd.DataFrame,
+    listed: pd.DataFrame,
+    n_draws: int = 2000,
+    last_season: int = VALIDATION,
+    tuned: bool = False,
+    walk_name: str | None = None,
+    lap=print,
+    preds: pd.DataFrame | None = None,
+) -> tuple[pd.DataFrame | None, list[dict], int]:
+    """The injury scenarios of main, returned instead of written.
+
+    rows, schedule: upcoming.build's rows and schedule for as_of. listed: the injury list at one
+    moment (injuries.status_asof). Returns (result_table or None when no listed player is in an
+    expected rotation, one record per team-game with a listed player out, listed player-games
+    counted out). The history tables are let go before the models are fitted.
+
+    preds: the plain ahead model's predictions for `rows` when the caller has them already
+    (weeksheet.build_sheet fits the same model on the same player-games): the plain fit is then
+    skipped. Only the plain_ columns depend on it; base, out and their difference (the effect
+    adjust_shift takes) do not, since a row's draws depend on its position and its own inputs."""
+    walk_name = walk_name or forecast.choose_walk_name(tidy, tuned)
+    outs = out_for_games(listed, rows)
+    history = scenarios.load_history(tidy, as_of, last_season)
+    where, named, zero, records = team_inputs(history, rows, schedule, outs)
+    del history
+    n_counted = sum(len(r["counted"]) for r in records)
+    lap(f"{len(outs)} listed player-games out, {n_counted} in an expected rotation, "
+        f"{len(where)} teammate rows to redo")  # fmt: skip
+    if len(where) == 0:
+        return None, records, len(outs)
+
+    dictionary = pd.read_parquet(tidy / "features_wide_dictionary.parquet")
+    ahead, scn = scenarios.scenario_kept(tidy, dictionary)
+    need = sorted({c for lists in (ahead, scn) for n in lists for c in lists[n]})
+    ids = ["espn_game_id", "espn_player_id", "player_name", "team", "opponent", "tip_utc"]
+    cut = pd.Timestamp(as_of + timedelta(days=1), tz="UTC")
+    wide_rows = pd.read_parquet(
+        tidy / "features_wide.parquet",
+        columns=list(dict.fromkeys([*ids, "season", *TARGETS, "starting", *need])),
+        filters=[("tip_utc", "<", cut), ("season", "<=", last_season)],
+    )
+    train = forecast.training_frame(wide_rows, as_of)
+    del wide_rows
+    walk = pd.read_parquet(tidy / walk_name)
+    # the ranges' out-of-sample rows stop at VALIDATION even when last_season is later, as in
+    # weeksheet.build_sheet: a test season never sizes a range
+    walk = walk[walk.season <= min(last_season, VALIDATION)]
+    oos = forecast.oos_rows(walk, as_of, int(rows.season.min()))
+    params = simulate.fit_params(oos.assign(fold="walk"))
+    if preds is None:
+        preds = forecast.fit_and_predict(train, rows, ahead, tuned)
+        lap(f"plain forecast fitted on {len(train):,} player-games")
+    else:
+        lap("plain forecast: the caller's predictions (no refit)")
+    sub = rows.iloc[where].reset_index(drop=True)
+    stack = pd.concat(
+        [sub.assign(**{c: zero[c].to_numpy() for c in zero}),
+         sub.assign(**{c: named[c].to_numpy() for c in named})],
+        ignore_index=True,
+    )  # fmt: skip
+    both = forecast.fit_and_predict(train, stack, scn, tuned)
+    del train
+    lap("scenario model fitted")
+    m = len(sub)
+    a, b = both.iloc[:m], both.iloc[m:]
+    pm = preds.pred_minutes.to_numpy(float)
+    rcols = [f"pred_rate36_{s}" for s in STATS]
+    rate = preds[rcols].to_numpy(float)
+    n = n_draws
+    plain, plain_minutes = scenarios.plain_run(params, pm, rate, n)
+    base = scenarios.scenario_run(params, plain_minutes, pm, rate, n, where,
+                                  new_pred_minutes=a.pred_minutes.to_numpy(float),
+                                  new_rate36=a[rcols].to_numpy(float))  # fmt: skip
+    res = scenarios.scenario_run(params, plain_minutes, pm, rate, n, where,
+                                 new_pred_minutes=b.pred_minutes.to_numpy(float),
+                                 new_rate36=b[rcols].to_numpy(float))  # fmt: skip
+    names = {(r["espn_game_id"], r["team"]): r["counted"] for r in records}
+    return result_table(rows, where, plain, base, res, names), records, len(outs)
+
+
+def effects(table: pd.DataFrame | None) -> dict:
+    """{(espn_game_id, espn_player_id): (names counted out, {stat: out mean - base mean})} from
+    run_scenarios' (or injury_scenarios.parquet's) table: the `effect` adjust_shift takes."""
+    out = {}
+    if table is None:
+        return out
+    for d in table.to_dict("records"):
+        shifts = {
+            part: d[f"{part}_out_mean"] - d[f"{part}_base_mean"]
+            for part in ("minutes", "pts", "reb", "ast", "fg3m")
+        }
+        out[(str(d["espn_game_id"]), str(d["espn_player_id"]))] = (d["out_names"], shifts)
+    return out
+
+
+def moved(usual: list[int], shift: list[float]) -> list[int]:
+    """The published five numbers moved by the scenario's change, kept in order and >= 0
+    (the reader page's rule)."""
+    new = [max(0, round(u + s)) for u, s in zip(usual, shift, strict=True)]
+    for i in range(1, len(new)):
+        new[i] = max(new[i], new[i - 1])
+    return new
+
+
+def injury_note(e, game_date: str, tip_utc: pd.Timestamp) -> dict | None:
+    """What the reader page says about one listed player for one game (e: a row of the injury
+    list), or None if the entry was edited after that game's tip. "out" is True for Out or
+    Suspension with no expected return or one after the game day."""
+    if pd.notna(e.updated_at) and e.updated_at >= tip_utc:
+        return None
+    back = e.return_date.strftime("%Y-%m-%d") if pd.notna(e.return_date) else ""
+    hard = e.status in OUT_STATUSES
+    out = {
+        "st": e.status,
+        "what": (e.injury_type or "").lower(),
+        "back": back,
+        "note": e.short_comment,
+        "season": e.fantasy_status == "OFS",
+        "out": bool(hard and (not back or back > game_date)),
+    }
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     tidy, as_of = args.tidy_dir, args.as_of
@@ -249,60 +376,17 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     lap(f"upcoming: {len(rows):,} rows; injury list of {list_time}: {len(listed)} players")
 
-    outs = out_for_games(listed, rows)
-    history = scenarios.load_history(tidy, as_of, last_season)
-    where, named, zero, records = team_inputs(history, rows, schedule, outs)
-    n_counted = sum(len(r["counted"]) for r in records)
-    lap(f"{len(outs)} listed player-games out, {n_counted} in an expected rotation, "
-        f"{len(where)} teammate rows to redo")  # fmt: skip
+    out, records, _ = run_scenarios(
+        tidy, as_of, rows, schedule, listed, args.draws, last_season, tuned, walk_name, lap
+    )
     info = {"as_of": str(as_of), "days": args.days, "injury_list_utc": str(list_time),
             "tuned": tuned, "walkforward_file": walk_name, "draws": args.draws,
             "team_games": records}  # fmt: skip
     out_dir.mkdir(parents=True, exist_ok=True)
-    if len(where) == 0:
+    if out is None:
         (out_dir / "injury_scenarios_info.json").write_text(json.dumps(info, indent=1))
         print("no listed player is in an expected rotation: nothing to redo")
         return 0
-
-    dictionary = pd.read_parquet(tidy / "features_wide_dictionary.parquet")
-    ahead, scn = scenarios.scenario_kept(tidy, dictionary)
-    need = sorted({c for lists in (ahead, scn) for n in lists for c in lists[n]})
-    ids = ["espn_game_id", "espn_player_id", "player_name", "team", "opponent", "tip_utc"]
-    cut = pd.Timestamp(as_of + timedelta(days=1), tz="UTC")
-    wide_rows = pd.read_parquet(
-        tidy / "features_wide.parquet",
-        columns=list(dict.fromkeys([*ids, "season", *TARGETS, "starting", *need])),
-        filters=[("tip_utc", "<", cut), ("season", "<=", last_season)],
-    )
-    train = forecast.training_frame(wide_rows, as_of)
-    walk = pd.read_parquet(tidy / walk_name)
-    oos = forecast.oos_rows(walk[walk.season <= last_season], as_of, int(rows.season.min()))
-    params = simulate.fit_params(oos.assign(fold="walk"))
-    preds = forecast.fit_and_predict(train, rows, ahead, tuned)
-    lap(f"plain forecast fitted on {len(train):,} player-games")
-    sub = rows.iloc[where].reset_index(drop=True)
-    stack = pd.concat(
-        [sub.assign(**{c: zero[c].to_numpy() for c in zero}),
-         sub.assign(**{c: named[c].to_numpy() for c in named})],
-        ignore_index=True,
-    )  # fmt: skip
-    both = forecast.fit_and_predict(train, stack, scn, tuned)
-    lap("scenario model fitted")
-    m = len(sub)
-    a, b = both.iloc[:m], both.iloc[m:]
-    pm = preds.pred_minutes.to_numpy(float)
-    rcols = [f"pred_rate36_{s}" for s in STATS]
-    rate = preds[rcols].to_numpy(float)
-    n = args.draws
-    plain, plain_minutes = scenarios.plain_run(params, pm, rate, n)
-    base = scenarios.scenario_run(params, plain_minutes, pm, rate, n, where,
-                                  new_pred_minutes=a.pred_minutes.to_numpy(float),
-                                  new_rate36=a[rcols].to_numpy(float))  # fmt: skip
-    res = scenarios.scenario_run(params, plain_minutes, pm, rate, n, where,
-                                 new_pred_minutes=b.pred_minutes.to_numpy(float),
-                                 new_rate36=b[rcols].to_numpy(float))  # fmt: skip
-    names = {(r["espn_game_id"], r["team"]): r["counted"] for r in records}
-    out = result_table(rows, where, plain, base, res, names)
     out.to_parquet(out_dir / "injury_scenarios.parquet", index=False)
     (out_dir / "injury_scenarios_info.json").write_text(json.dumps(info, indent=1))
     lap(f"wrote {out_dir / 'injury_scenarios.parquet'}: {len(out):,} rows")

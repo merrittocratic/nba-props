@@ -180,7 +180,9 @@ Output goes to `data/logs/live.log`. Check, test-fire and unload it with `launch
 Prefer the Mac Mini over the laptop: Keychain needs no unlocked 1Password session, and
 `data/manifest.csv` accumulates there, which the daily credit cap reads.
 
-**Week-ahead sheet (launchd, not installed):** `deploy/launchd/com.merritt.nba-props.weeksheet.plist`
+**Week-ahead sheet (launchd, not installed, superseded):** the daily forecast below
+(`com.merritt.nba-props.daily.plist`, 2026-12-11) replaces this job in purpose; do not install
+both. The file is kept for reference. `deploy/launchd/com.merritt.nba-props.weeksheet.plist`
 would run `python -m nbaprops.weeksheet` nightly at 04:30 (`StartCalendarInterval`), writing
 `data/tidy_long/weeksheet.parquet` and `eda/figures/weeksheet.html`. It is **not installed**, and as
 committed it stops on purpose: it passes no as-of option, so the as-of day is today (inside the
@@ -294,6 +296,81 @@ Check it with `launchctl print gui/$(id -u)/com.merritt.nba-props.refresh`, run 
 ~/nba-props-history` reads the state at any time. Note that `pull-from-mini.sh` mirrors the
 Mini's `data/`, so after this job runs it also pulls the Mini's `data/tidy_long` (about 0.7 GB,
 most of it rewritten nightly) into the laptop's `data/mini/tidy_long`.
+
+**Daily forecast (launchd, not installed yet):** `deploy/launchd/com.merritt.nba-props.daily.plist`
+runs `python -m nbaprops.daily` at 04:30 local time (`StartCalendarInterval`), after the 03:15
+refresh. It replaces the week-ahead sheet's plist above in purpose. Each run:
+
+- checks that `data/tidy_long` is current: the newest game day in `games.parquet` and
+  `features_wide.parquet` against the ESPN scoreboards the refresh stored under `data/` (and
+  `refresh_info.json`). If a finished game day is missing, or a day before today cannot be
+  confirmed, it prints `FAIL` lines, writes only `data/site_build/last_run.json` and exits 1
+  (`--allow-stale` runs anyway and labels the output). It exits 3 while the refresh holds the
+  tidy dir's lock;
+- builds the ahead model's forecast for every rotation player in the scheduled games of the next
+  seven days (`nbaprops.weeksheet.build_sheet`: the schedule from ESPN's public scoreboard, 7 free
+  requests; the frozen ahead configuration refitted on every game before today, including
+  2025-26 and 2026-27 to date; ranges, chances, flags, role scenarios; `--reasons` adds the
+  reasons, five more fits). It passes the test-season guard on purpose (2026-12-11 decision);
+- applies the ESPN injury list as the reader page mockup does (built read only from
+  `data/raw/espn_injuries`, so it is the 30-minute job's latest list): each player's own entry,
+  the teammate-out scenario for teammates of a listed-out player (one more model fit), and the
+  two-part shift of `nbaprops.absent.adjust_shift` on every published range. A list last
+  confirmed more than 6 hours before the run is still applied and labelled stale;
+- writes, each file atomically, `data/site_build/forecast.parquet`, `forecast.json` (one row per
+  player and game; every column is listed in the module docstring) and `forecast_info.json`
+  (data-through day, the freshness check, what the model was fitted on, counts by day, the
+  injury list's time and age, timings and peak memory per stage, warnings), and keeps the first
+  forecast of each as-of day in `data/site_build/archive/` (never replaced or deleted).
+
+By hand from the repo root: `uv run --group model python -m nbaprops.daily --tidy-dir
+data/tidy_long --injuries-dir data` (add `--as-of DATE`, `--days N`, `--reasons`,
+`--allow-stale`). Only the `model` dependency group is needed (no `torch`, no `databricks`).
+
+One-time setup on the Mini, beyond the refresh's (nothing here has been done):
+
+1. The dependency group: `uv sync --group model` (scikit-learn, shap, scipy) in the repo.
+2. The frozen model files, which exist only on the laptop's `data/tidy_long` and are not made by
+   any job on the Mini (25 MB in all): the ahead model's kept lists
+   `kept_features_ahead_{minutes,rate_pts,rate_reb,rate_ast,rate_fg3m}.txt` (24 KB), the tip-off
+   kept lists `kept_features_{minutes,rate_pts,rate_reb,rate_ast,rate_fg3m}.txt` (24 KB; the
+   teammate-out scenario reads them), `tuned_settings_ahead.json` (12 KB),
+   `walkforward_ahead_tuned.parquet` (13 MB; the ranges' out-of-sample rows) and
+   `walkforward_ahead.parquet` (13 MB; used only if the tuned file is missing). From the laptop's
+   repo root:
+
+   ```sh
+   cd data/tidy_long && rsync -a \
+       kept_features_ahead_minutes.txt kept_features_ahead_rate_pts.txt \
+       kept_features_ahead_rate_reb.txt kept_features_ahead_rate_ast.txt \
+       kept_features_ahead_rate_fg3m.txt kept_features_minutes.txt kept_features_rate_pts.txt \
+       kept_features_rate_reb.txt kept_features_rate_ast.txt kept_features_rate_fg3m.txt \
+       tuned_settings_ahead.json walkforward_ahead_tuned.parquet walkforward_ahead.parquet \
+       merrittocracyclaw@Stephens-mac-mini.local:nba-props/data/tidy_long/ && cd ../..
+   ```
+
+3. The injuries job (`com.merritt.nba-props.injuries.plist`) running, so `data/raw/espn_injuries`
+   holds a current list; without it the forecast says "no injury list applied" and shifts
+   nothing.
+
+Memory and time: on the laptop, as-of 2026-12-11 (44 games, 1,154 rows), about 13 minutes and
+a peak of 10.7 GB resident (module docstring, "Observed" and "Review"). With 16 GB on the Mini that fits
+beside capture and live, but not beside the refresh (11.2 GB): the 03:15 refresh is long done by
+04:30, and the two share a lock so they never overlap. Install from the repo root on the Mini,
+the same way as the others:
+
+```sh
+mkdir -p data/logs
+sed -e "s|__REPO__|$PWD|g" -e "s|__HOME__|$HOME|g" \
+    deploy/launchd/com.merritt.nba-props.daily.plist \
+    > ~/Library/LaunchAgents/com.merritt.nba-props.daily.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.merritt.nba-props.daily.plist
+```
+
+Check it with `launchctl print gui/$(id -u)/com.merritt.nba-props.daily`, run it now with
+`launchctl kickstart gui/$(id -u)/com.merritt.nba-props.daily`, and unload it with
+`launchctl bootout gui/$(id -u)/com.merritt.nba-props.daily`. Output goes to
+`data/logs/daily.log`; `data/site_build/last_run.json` says OK or FAIL with the reasons.
 
 **GitHub Actions:** `.github/workflows/capture.yml` runs on manual dispatch only
 (dry run by default). It reads the key from the repository secret `ODDS_API_KEY`

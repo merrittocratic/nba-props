@@ -88,6 +88,7 @@ from nbaprops.gamefeatures import eastern_date
 from nbaprops.http import Http, UrllibHttp
 from nbaprops.outcomes import BASE
 from nbaprops.recorder import utcnow
+from nbaprops.refresh import UNUSED_PLAY_COLUMNS
 from nbaprops.snapshots import ET
 from nbaprops.statmodel import LATE_GROUPS
 from nbaprops.tidy import team_name
@@ -278,6 +279,7 @@ def build_rows(
             tidy, inputs=history, future=(today.drop(columns="day"), fut_players)
         )
         parts.append(table[table.espn_game_id.isin(today.espn_game_id)])
+        del table  # memory: do not hold one day's full table while the next day's is built
     rows = pd.concat(parts, ignore_index=True)
     features = [c for c in dictionary.name if c in rows]
     late = set(dictionary[dictionary.group.isin(LATE_GROUPS)].name)
@@ -342,6 +344,13 @@ def build(
             else fetch_schedule(as_of, days)
         )
     history = cut_history(full, as_of)
+    # Memory (2026-12-11, for the 16 GB Mac Mini): let go of the uncut tables (a caller that
+    # passed `inputs` still holds its own copy) and drop the plays columns no feature reads
+    # (refresh.UNUSED_PLAY_COLUMNS; a column that were read would raise, not change a number).
+    del full
+    if history[2] is not None:
+        unused = [c for c in UNUSED_PLAY_COLUMNS if c in history[2]]
+        history = (history[0], history[1], history[2].drop(columns=unused), *history[3:])
     newest = eastern_date(history[0].tip_utc).dt.date.max()
     print(
         f"history: games before {as_of}, the latest on {newest} ({(as_of - newest).days} days back)"

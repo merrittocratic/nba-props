@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Daily forecast on the Mac Mini at 04:30 local time, after the nightly data refresh (03:15,
+  com.merritt.nba-props.refresh): the ahead model's ranges and chances for every player in the
+  scheduled games of the next seven days, with the ESPN injury list applied, written to
+  data/site_build/ (forecast.parquet, forecast.json, forecast_info.json, last_run.json, and the
+  first forecast of each day under data/site_build/archive/). A later page generator reads them.
+  It replaces com.merritt.nba-props.weeksheet.plist in purpose (that one was never installed).
+
+  It refits the frozen ahead model on every game before today (nothing re-tuned or re-pruned)
+  and passes the test-season guard on purpose (Steve, 2026-12-11: live forecasts). It refuses to
+  run (exit 1, FAIL lines, only last_run.json written) when data/tidy_long is behind the last
+  finished game day, and exits 3 when the refresh still holds data/tidy_long/.refresh.lock.
+  The injury list is built read only from data/raw/espn_injuries (the 30-minute injuries job);
+  a list older than six hours is applied and labelled stale.
+
+  Needs no secret and no Odds API credit; ESPN's public scoreboard is read once per day of the
+  window for the schedule (7 free requests). It goes through with-secrets.sh only because that
+  is the repo's launcher (it prints a warning when ODDS_API_KEY is not in the Keychain, which is
+  fine). Needs the `model` dependency group and the files in README "Daily forecast" (one-time
+  setup). __REPO__ and __HOME__ are substituted at install time; see README "Scheduling".
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.merritt.nba-props.daily</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>__REPO__/scripts/with-secrets.sh</string>
+    <string>uv</string>
+    <string>run</string>
+    <string>--group</string>
+    <string>model</string>
+    <string>python</string>
+    <string>-m</string>
+    <string>nbaprops.daily</string>
+    <string>--tidy-dir</string>
+    <string>data/tidy_long</string>
+    <string>--out-dir</string>
+    <string>data/site_build</string>
+    <string>--data-dir</string>
+    <string>data</string>
+    <string>--injuries-dir</string>
+    <string>data</string>
+  </array>
+
+  <key>WorkingDirectory</key>
+  <string>__REPO__</string>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:__HOME__/.local/bin</string>
+    <key>PYTHONUNBUFFERED</key>
+    <string>1</string>
+  </dict>
+
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>4</integer>
+    <key>Minute</key>
+    <integer>30</integer>
+  </dict>
+
+  <key>StandardOutPath</key>
+  <string>__REPO__/data/logs/daily.log</string>
+  <key>StandardErrorPath</key>
+  <string>__REPO__/data/logs/daily.log</string>
+</dict>
+</plist>
