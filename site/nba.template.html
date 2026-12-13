@@ -57,6 +57,8 @@ button:focus-visible, summary:focus-visible { outline: 2px solid var(--range); o
 .chip { background: var(--card); border: 1px solid var(--rule); border-radius: 999px; padding: 5px 12px; font-size: 14px; }
 .chip[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 .controls { display: flex; flex-direction: column; gap: 18px; }
+.howto summary { font-size: 13.5px; font-weight: 500; color: var(--range); cursor: pointer; width: fit-content; padding: 2px 0; }
+.howto p { margin-top: 10px; max-width: 80ch; }
 .controls .explain { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--rule); padding-top: 16px; margin-top: 4px; }
 .controls .label { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin-bottom: 7px; }
 .key { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; font-size: 13px; color: var(--muted); }
@@ -67,7 +69,7 @@ button:focus-visible, summary:focus-visible { outline: 2px solid var(--range); o
 .game { background: var(--card); border: 1px solid var(--rule); border-radius: 6px; padding: 16px 14px 12px; display: flex; flex-direction: column; gap: 14px; }
 .game-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; align-items: baseline; }
 .teams { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 18px; }
-.team { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.team { display: flex; flex-direction: column; gap: 2px; min-width: 0; container-type: inline-size; }
 .team-note { font-size: 12.5px; color: var(--flag); background: var(--flag-soft); border-radius: 4px; padding: 3px 8px; margin: 2px 0 4px; }
 .axis, .row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(110px, 1.1fr) 81px; gap: 8px; align-items: center; }
 /* The last column is in px, not em: the axis and the rows have different font sizes, and an em
@@ -100,8 +102,9 @@ button:focus-visible, summary:focus-visible { outline: 2px solid var(--range); o
 .name .tag { display: block; font-size: 12px; font-weight: 500; color: var(--flag); }
 .detail { border-top: 1px dashed var(--rule); padding: 8px 0 12px; display: flex; flex-direction: column; gap: 10px; font-size: 13.5px; }
 .detail .scroll { overflow-x: auto; }
+.detail .swipe { display: none; }
 .detail table { border-collapse: collapse; width: 100%; }
-.detail th, .detail td { text-align: right; padding: 2px 6px; border-bottom: 1px solid var(--rule); }
+.detail th, .detail td { text-align: right; padding: 3px 6px; border-bottom: 1px solid var(--rule); }
 .detail th:first-child, .detail td:first-child { text-align: left; padding-left: 0; }
 .detail th { font-weight: 500; color: var(--muted); font-size: 12px; }
 .chances { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 4px 14px; }
@@ -111,6 +114,18 @@ button:focus-visible, summary:focus-visible { outline: 2px solid var(--range); o
 footer { border-top: 1px solid var(--rule); padding-top: 18px; display: flex; flex-direction: column; gap: 12px; }
 footer p { max-width: 70ch; }
 [hidden] { display: none !important; }
+/* A narrow team column (a phone, or two teams side by side on a small window): the name, then
+   the bar across the full width, then the numbers on one line. The scale spans the same width. */
+@container (max-width: 430px) {
+  .axis { grid-template-columns: minmax(0, 1fr); }
+  .axis > span:first-child, .axis .vals { display: none; }
+  .row { grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 10px 0; }
+  .row .vals { text-align: left; white-space: normal; }
+  .row .vals small { display: inline; margin-left: 12px; }
+  .row.out .why { grid-column: auto; }
+  .detail .swipe { display: block; }
+  .detail th, .detail td { white-space: nowrap; padding: 4px 8px; }
+}
 @media (max-width: 640px) {
   .teams { grid-template-columns: minmax(0, 1fr); }
   h1 { font-size: 28px; }
@@ -140,8 +155,11 @@ footer p { max-width: 70ch; }
         <span class="demo track" style="width:24px"><span class="mkt" style="left:50%"></span></span>
         <span>Diamond: the sportsbooks' average line for that player, where books have posted one.</span>
       </div>
+      <details class="howto" id="howto">
+      <summary>How to read this page</summary>
       <p class="small muted">"Model +1.5" means our middle estimate is 1.5 above that line. Shown for comparison; the model never sees the line. Tap a player to see the friendliest posted number on each side (the lowest line for an over, the highest for an under, with its price). No sportsbook is named.</p>
       <p class="small muted">Made days ahead, before anyone knows who is starting or resting. Each range assumes the player plays his usual role. Pick a day, then a game, then a stat. Tap a player for every stat and the chances. A star marks a player with a note: he has missed games, or his role is unsettled. A player ESPN's injury report lists as out gets no range. A dimmed row is a player who has missed his team's last two games or more without being listed: his range only applies if he plays. When a regular is listed as out, his teammates' ranges are raised a little and the row says so. Every other range is lowered slightly (about a third of a point, half a minute), because the forecast averages over nights when a teammate is missing.</p>
+      </details>
       </div>
     </div>
     <div><div class="controls"><div class="label" id="leadlabel"></div></div><div class="leaders" id="leaders" style="margin-top:4px"></div></div>
@@ -261,6 +279,7 @@ function detail(p) {
     tbl.appendChild(tr);
   });
   var scroll = el("div", "scroll"); scroll.appendChild(tbl); d.appendChild(scroll);
+  d.appendChild(el("p", "muted small swipe", "Swipe the table sideways for the middle estimate and the sportsbooks' lines."));
   if (p.b) d.appendChild(el("p", "muted small", "Friendliest posted number: the most favourable line any sportsbook has posted for each side, with its price (American odds; -110 means risk 110 to win 100). It is a shopping aid. It does not mean that book is wrong."));
   if (p.e) d.appendChild(el("p", "muted small", "Our early number, made " + (p.e.d === 1 ? "the day" : p.e.d + " days") + " before the game: " + p.e.v + " points. Books opened at " + lineText(p.e.o) + " (" + p.e.n + (p.e.n === 1 ? " book" : " books") + ", " + etText(p.e.t) + ")."));
   var ch = el("div", "chances num");
@@ -393,6 +412,8 @@ function chips(hostId, items, onPick) {
   status += DATA.lines_asof ? " Sportsbook lines last read " + etText(DATA.lines_asof) + "." : "";
   status += " The page is rebuilt each morning and every hour from early afternoon to late evening, Eastern time.";
   document.getElementById("status").textContent = status;
+  // The notes start open where there is room and folded on a phone.
+  if (typeof matchMedia === "function" && matchMedia("(min-width: 641px)").matches) document.getElementById("howto").open = true;
   var today = new Date().toLocaleDateString("en-CA", {timeZone: "America/New_York"});
   chips("days", days.map(function (d) { return [d, (d === today ? "Today, " : "") + dayLabel(d) + " \u00b7 " + count[d] + (count[d] === 1 ? " game" : " games")]; }), function (v) { state.day = v; state.game = null; });
   chips("stats", STATS.map(function (s) { return [s.k, s.label]; }), function (v) { state.stat = v; });
