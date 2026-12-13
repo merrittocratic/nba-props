@@ -217,15 +217,35 @@ def plan_six(days: pd.DataFrame, season: int) -> list[tuple[str, date, list[str]
     return out
 
 
+EVE_HOURS = (23, 22, 21, 20, 19, 18)  # the latest stamp of the day before, 11 PM first
+
+
+def plan_eve(days: pd.DataFrame, season: int) -> list[tuple[str, date, list[str]]]:
+    """(kind, report day, candidate stamps): for each game day of `season`, the latest stamp
+    of the day before (11 PM, printed 11:30 PM ET, else the next earlier one down to 6 PM;
+    2020-21: the 8 PM stamp). Added 2026-12-13 so the evening-before cut reads the last report
+    of that day; pull() does not ask for these unless told to."""
+    out, seen = [], set()
+    for s, day in zip(days.season, days.day, strict=True):
+        guard(day)
+        prev = day - timedelta(days=1)
+        if s != season or prev in seen:
+            continue
+        seen.add(prev)
+        hours = HOURS_2021[:1] if season <= 2021 else EVE_HOURS
+        out.append(("eve", prev, [stamp(prev, h) for h in hours]))
+    return out
+
+
 class Fetcher:
     """One request at a time, PAUSE seconds apart, a generic User-Agent; missing files come
     back from this CDN as 403 (or 404) and are recorded so they are not asked again. Repeated
     403s are checked against KNOWN_GOOD; a 429, repeated server errors or a failing known-good
     check stop the pull."""
 
-    def __init__(self, raw: Path, also: Path | None = None):
+    def __init__(self, raw: Path, also: list[Path] | None = None):
         self.raw = raw
-        self.also = also  # a second folder whose files count as already fetched
+        self.also = also or []  # other folders whose files count as already fetched
         raw.mkdir(parents=True, exist_ok=True)
         self.index_path = raw / "index.csv"
         self.index = (
@@ -271,7 +291,7 @@ class Fetcher:
         guard(parse_stamp(s).date())
         if self.path(s).exists():
             return "have"
-        if self.also is not None and (self.also / self.path(s).name).exists():
+        if any((d / self.path(s).name).exists() for d in self.also):
             return "have"
         if s in self.missing:
             return "missing"
@@ -297,12 +317,24 @@ class Fetcher:
         raise RuntimeError(f"{s}: no answer after 4 tries: stopping")
 
 
-def pull(tidy: Path, raw: Path, limit: int | None = None, six_season: int | None = None,
-         also: Path | None = None) -> dict:
+def pull(
+    tidy: Path,
+    raw: Path,
+    limit: int | None = None,
+    six_season: int | None = None,
+    also: list[Path] | None = None,
+    eve_season: int | None = None,
+) -> dict:
     """six_season: fetch only the six-hour reports of that season (plan_six), into `raw`;
-    files already in `also` are not fetched again."""
+    eve_season: only the latest report of the day before each game day (plan_eve). Files
+    already in the `also` folders are not fetched again."""
     days = game_dates(tidy)
-    jobs = plan(days) if six_season is None else plan_six(days, six_season)
+    if six_season is not None:
+        jobs = plan_six(days, six_season)
+    elif eve_season is not None:
+        jobs = plan_eve(days, eve_season)
+    else:
+        jobs = plan(days)
     f = Fetcher(raw, also)
     t0, counts = time.time(), {"have": 0, "got": 0, "missing": 0, "none for the slot": 0}
     for i, (_kind, _day, cands) in enumerate(jobs):
@@ -1390,10 +1422,25 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--raw-dir", type=Path, default=RAW_DIR)
     p.add_argument("--limit", type=int, default=None, help="pull: stop after this many requests")
     p.add_argument("--fold", choices=["dev", "main"], default="dev")
-    p.add_argument("--six-season", type=int, default=None,
-                   help="pull: only the reports 6+ hours before each tip of this season")
-    p.add_argument("--also-dir", type=Path, default=None,
-                   help="pull: a folder whose reports count as already fetched")
+    p.add_argument(
+        "--six-season",
+        type=int,
+        default=None,
+        help="pull: only the reports 6+ hours before each tip of this season",
+    )
+    p.add_argument(
+        "--eve-season",
+        type=int,
+        default=None,
+        help="pull: only the latest report of the day before, for this season",
+    )
+    p.add_argument(
+        "--also-dir",
+        type=Path,
+        nargs="*",
+        default=None,
+        help="pull: folders whose reports count as already fetched",
+    )
     return p.parse_args(argv)
 
 
@@ -1401,7 +1448,7 @@ def main(argv: list[str] | None = None) -> int:
     a = parse_args(argv)
     try:
         if a.command == "pull":
-            pull(a.tidy_dir, a.raw_dir, a.limit, a.six_season, a.also_dir)
+            pull(a.tidy_dir, a.raw_dir, a.limit, a.six_season, a.also_dir, a.eve_season)
         elif a.command == "parse":
             parse(a.tidy_dir, a.raw_dir)
         elif a.command == "match":

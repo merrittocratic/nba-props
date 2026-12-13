@@ -353,3 +353,15 @@ def test_six_hour_plan_reads_the_latest_stamp_six_hours_before_tip():
         for s in cands:  # never a report printed inside 6 hours of the tip
             assert ih.parse_stamp(s) + ih.PRINT_LAG <= seven_thirty - ih.SIX_GAP
             assert ih.parse_stamp(s).date() == day
+
+
+def test_eve_plan_asks_for_the_latest_stamp_of_the_day_before_once_per_day():
+    tip = pd.Timestamp("2024-12-25 19:30").tz_localize(ih.ET)
+    days = pd.DataFrame({"season": [2025, 2025, 2021], "day": [date(2024, 12, 25)] * 2
+                         + [date(2020, 12, 25)], "tip_et": [tip, tip, tip]})  # fmt: skip
+    jobs = ih.plan_eve(days, 2025)
+    assert len(jobs) == 1 and jobs[0][1] == date(2024, 12, 24)
+    assert jobs[0][2][0] == "2024-12-24_11PM" and jobs[0][2][-1] == "2024-12-24_06PM"
+    for s in jobs[0][2]:  # printed on the day before, never on the game's day
+        assert (ih.parse_stamp(s) + ih.PRINT_LAG).date() == date(2024, 12, 24)
+    assert ih.plan_eve(days, 2021) == [("eve", date(2020, 12, 24), ["2020-12-24_08PM"])]
