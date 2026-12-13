@@ -405,8 +405,11 @@ tracking data. The possessions table and its sequence model are done
 - **Injury report** (`nbaprops.injuries`, 2026-12-05): ESPN's public injuries page, one free
   request every 30 minutes, stored only when the list changed. Its plist
   (`deploy/launchd/com.merritt.nba-props.injuries.plist`) was installed on the Mini on
-  2026-12-05, with the live lineups test (`livegame` plist, meant to run about three game
-  nights, then be judged with `--check` and thinned or unloaded).
+  2026-12-05, with the live lineups test (`livegame` plist). That test was judged on
+  2026-12-11 (28 games: all ten on the floor right in 80.9% of snapshots, 9.64 of ten on
+  average, substitutions seen a median 82 seconds late, against 99.95% in the replay of past
+  games) and Steve unloaded its plist on 2026-12-13; `docs/plan_ingame_live.md` has what
+  follows from it.
   `nbaprops.absent` (2026-12-05) joins it to the teammate-out scenario: listed-out players
   are marked out and their teammates' ranges redone (about +0.6 points on average against
   everyone playing; the change against the plain forecast is negative on average, see its

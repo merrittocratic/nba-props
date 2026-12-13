@@ -72,7 +72,12 @@ the whole log, so an error both share does not show (nbaprops.lineups.check comp
 rebuild with box-score minutes); and it assumes every play is in the feed the moment it
 happens, which is the part only --check on live games can measure.
 Observed, capture: a dry run on 2026-12-05 reached the scoreboard (no game in progress).
-No live game has been captured yet, so --check has not been run.
+Observed, --check (2026-12-11, 28 captured games; headline figures as recorded in
+docs/handover_site.md, the full tables were not kept): all ten right in 80.9% of snapshots,
+9.64 of ten on average, substitutions seen a median 82 seconds late. Against expectation: I
+expected 20 to 60 seconds. The rebuild is right when the plays are there (the replay above);
+the live feed is late. The plist was unloaded on the Mini on 2026-12-13; what follows is in
+docs/plan_ingame_live.md.
 """
 
 from __future__ import annotations

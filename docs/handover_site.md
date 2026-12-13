@@ -78,8 +78,9 @@ Mac Mini or change DNS without asking me first.
    `security unlock-keychain` first. The site plist now passes `--publish-repo`. Still to do,
    needing Steve: pull on the Mini and install the refresh, daily and site plists, then read
    `data/logs/site.log` after the first scheduled publish. DNS is done.
-6. Later: game-day and in-game views (need live lineups; the `livegame` test on the Mini has not
-   been judged yet).
+6. Later: game-day and in-game views (need live lineups; the `livegame` test on the Mini was
+   judged on 2026-12-11, see item 2, and its plist was unloaded by Steve on 2026-12-13; plans:
+   `docs/plan_tipoff_gameday.md` and `docs/plan_ingame_live.md`).
 
 ## Uncommitted and unreviewed (the daily forecast builder's work)
 

@@ -129,7 +129,8 @@ list and listed player, with `status_asof` in the module for the list as it stoo
 uv run python -m nbaprops.injuries --data-dir data/mini --tidy data/tidy_long
 ```
 
-**Live lineups test (launchd):** `deploy/launchd/com.merritt.nba-props.livegame.plist` starts
+**Live lineups test (launchd; judged 2026-12-11 and unloaded on the Mini 2026-12-13, see
+`docs/plan_ingame_live.md`):** `deploy/launchd/com.merritt.nba-props.livegame.plist` starts
 `python -m nbaprops.livegame --for 285` at :00, :05, ... :55 (`StartCalendarInterval`). Each
 start reads ESPN's scoreboard once (free, no key) and, while a game is in progress, reads each
 game's summary about once a minute, storing it under `data/raw/espn_live/` only when it has
