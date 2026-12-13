@@ -431,6 +431,11 @@ tracking data. The possessions table and its sequence model are done
   three plists (refresh, daily, site) was installed as of 2026-12-12; the site was first published by hand from the Mini that day;
   `docs/handover_site.md` has the state. The page shows ranges, chances, the books' average
   line and the friendliest posted number as a shopping aid: no picks, no sportsbook named.
+  The landing page (`site/index.template.html`) belongs to this repo, whichever repo builds a
+  section: when another repo's page goes live (NFL from `boxscore-prophet` at `/nfl`, live
+  2026-12-13; golf and college football later), turn its card here into a link in the same
+  change, and never link a card before its page answers. The other publishers write only their
+  own page and share this publisher's lock (`nbaprops.sitepublish`).
 - **Early points trial** (2026-12-11 to 2026-12-27, `snapshots.early_kind`): points-only checks
   at US books every 2 hours from 48 to 30 hours before tip, free when no line exists, to learn
   how early any book posts. It ends by itself; read the result from the Mini's manifest after.
