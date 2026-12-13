@@ -187,14 +187,45 @@ def plan(days: pd.DataFrame) -> list[tuple[str, date, list[str]]]:
     return out
 
 
+SIX_GAP = pd.Timedelta(hours=6)  # the six-hour report: printed at least 6 hours before tip
+SIX_TRIES = 3  # the latest allowed stamp, else the two before it; then the day-before report
+
+
+def six_hours(tip_et: pd.Timestamp) -> list[int]:
+    """Stamp hours on the game's day whose report (printed at stamp + 30 min) is at least 6
+    hours before the tip, latest first, SIX_TRIES of them at most: a 7:30 PM tip reads the
+    1 PM stamp (1:30). Empty when the cut falls on the day before (tips before 6:30 AM)."""
+    last = tip_et - SIX_GAP - PRINT_LAG
+    if last.date() != tip_et.date():
+        return []
+    return list(range(last.hour, max(last.hour - SIX_TRIES, -1), -1))
+
+
+def plan_six(days: pd.DataFrame, season: int) -> list[tuple[str, date, list[str]]]:
+    """(kind, report day, candidate stamps): for each distinct tip time of a game day of
+    `season`, the latest stamp printed at least 6 hours before that tip (six_hours). Added
+    2026-12-13 for nbaprops.sameday; pull() does not ask for these unless told to."""
+    out, seen = [], set()
+    for s, day, tip in zip(days.season, days.day, days.tip_et, strict=True):
+        guard(day)
+        if s != season or pd.isna(tip):
+            continue
+        hours = six_hours(pd.Timestamp(tip))
+        if hours and (day, hours[0]) not in seen:
+            seen.add((day, hours[0]))
+            out.append(("six", day, [stamp(day, h) for h in hours]))
+    return out
+
+
 class Fetcher:
     """One request at a time, PAUSE seconds apart, a generic User-Agent; missing files come
     back from this CDN as 403 (or 404) and are recorded so they are not asked again. Repeated
     403s are checked against KNOWN_GOOD; a 429, repeated server errors or a failing known-good
     check stop the pull."""
 
-    def __init__(self, raw: Path):
+    def __init__(self, raw: Path, also: Path | None = None):
         self.raw = raw
+        self.also = also  # a second folder whose files count as already fetched
         raw.mkdir(parents=True, exist_ok=True)
         self.index_path = raw / "index.csv"
         self.index = (
@@ -240,6 +271,8 @@ class Fetcher:
         guard(parse_stamp(s).date())
         if self.path(s).exists():
             return "have"
+        if self.also is not None and (self.also / self.path(s).name).exists():
+            return "have"
         if s in self.missing:
             return "missing"
         for attempt in range(4):
@@ -264,9 +297,13 @@ class Fetcher:
         raise RuntimeError(f"{s}: no answer after 4 tries: stopping")
 
 
-def pull(tidy: Path, raw: Path, limit: int | None = None) -> dict:
-    jobs = plan(game_dates(tidy))
-    f = Fetcher(raw)
+def pull(tidy: Path, raw: Path, limit: int | None = None, six_season: int | None = None,
+         also: Path | None = None) -> dict:
+    """six_season: fetch only the six-hour reports of that season (plan_six), into `raw`;
+    files already in `also` are not fetched again."""
+    days = game_dates(tidy)
+    jobs = plan(days) if six_season is None else plan_six(days, six_season)
+    f = Fetcher(raw, also)
     t0, counts = time.time(), {"have": 0, "got": 0, "missing": 0, "none for the slot": 0}
     for i, (_kind, _day, cands) in enumerate(jobs):
         found = False
@@ -1353,6 +1390,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--raw-dir", type=Path, default=RAW_DIR)
     p.add_argument("--limit", type=int, default=None, help="pull: stop after this many requests")
     p.add_argument("--fold", choices=["dev", "main"], default="dev")
+    p.add_argument("--six-season", type=int, default=None,
+                   help="pull: only the reports 6+ hours before each tip of this season")
+    p.add_argument("--also-dir", type=Path, default=None,
+                   help="pull: a folder whose reports count as already fetched")
     return p.parse_args(argv)
 
 
@@ -1360,7 +1401,7 @@ def main(argv: list[str] | None = None) -> int:
     a = parse_args(argv)
     try:
         if a.command == "pull":
-            pull(a.tidy_dir, a.raw_dir, a.limit)
+            pull(a.tidy_dir, a.raw_dir, a.limit, a.six_season, a.also_dir)
         elif a.command == "parse":
             parse(a.tidy_dir, a.raw_dir)
         elif a.command == "match":

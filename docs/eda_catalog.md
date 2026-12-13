@@ -6503,3 +6503,89 @@ under the three-book rule, and a stale line cannot be told from a fresh one in t
 Reviewed 2026-12-11: rerun repeats exactly; shares, log losses and the consensus-side return
 recomputed from the row table. Decision: an off-market line is not an edge by itself; a
 best-line column is a price-shopping aid, not a model result.
+
+## Part Q: the tip-off model on game-day inputs (2026-12-13, draft)
+
+- **Expected (written 2026-12-13 before the run).** Share of the gap between the ahead model and
+  the tip-off model recovered on 2024-25: report the evening before 15% to 30% on points and 20%
+  to 35% on minutes; 6+ hours before tip 30% to 45% and 35% to 50%; last report before tip 50% to
+  65% and 55% to 70% (revised to 35% to 50% on minutes once the check showed the starter flag is
+  a late feature); the morning line adds 5 points of recovery or less; the ahead model with the
+  absence correction 5% to 10%; ranges a little narrow. Points landed inside these. Minutes did
+  not: see below.
+- **Observed, review and decision.**
+
+`nbaprops.sameday` (step 1 of `docs/handover_sameday.md`; no refit beyond the frozen tip-off
+fit, kept lists and tuned settings as they are; one fit per stat model, then the 86 late
+features of the 2024-25 rows are swapped). The late groups are rebuilt through `wide`'s own
+builders from stand-ins: who is out from the NBA's archived injury report (Out and Doubtful are
+out) at three cuts, the game market from the game-day morning snapshot (about 10:55 AM ET) or
+left blank. Cuts: "eve" is the last report printed the day before (on disk these are printed
+5:30 PM to 9:30 PM ET; median 22.5 hours before tip), "six" the last report printed 6+ hours
+before tip (580 more 2024-25 PDFs were pulled for it on 2026-12-13, `injhist pull --six-season
+2025`, kept in `data/injury_reports_nba_six` and parsed into `data/sameday/tidy_view`), "last"
+the last report 30+ minutes before tip (near tip, not a morning input). A team that has not
+submitted at the cut (24% of team-games at eve, 11% at six, none at last) falls back to "not
+dressed for the team's previous game is out".
+
+What the handover missed: the availability group holds `starting`, tonight's starter flag from
+the box score, the top feature of the tip-off minutes model (permutation importance 32.8 of the
+group's 35.2; teammates out 5.4, game market 0.33), and `team_five_same_as_last`. Neither comes
+from an injury report. Stand-in: he started his team's last game that he played in and is not
+listed out (agrees with the real flag on 91% of rows; the five-same flag on 66% to 84%). Every
+variant was also run with the true five for those two features, as a bound.
+
+Rows: the 26,331 regular-season player-games of 2024-25 (the archive has no play-in or playoff
+reports), the same for every variant and yardstick. 2024-25 is the season the kept lists were
+chosen on; the test seasons were not read into a score. Mean miss, tip-off model unless said:
+
+| inputs | minutes | points | rebounds | assists | threes | P+R | P+R+A |
+|---|---|---|---|---|---|---|---|
+| Ahead model | 4.733 | 4.497 | 1.877 | 1.312 | 0.884 | 5.425 | 5.895 |
+| Ahead model + absence correction (the page today) | 4.711 | 4.477 | 1.878 | 1.312 | 0.880 | 5.405 | 5.871 |
+| Report the evening before, no market | 4.769 | 4.469 | 1.867 | 1.304 | 0.877 | 5.398 | 5.867 |
+| Report 6+ hours before tip, no market | 4.706 | 4.455 | 1.859 | 1.299 | 0.876 | 5.369 | 5.831 |
+| Report 6+ hours before tip, morning line | 4.708 | 4.453 | 1.859 | 1.300 | 0.875 | 5.369 | 5.832 |
+| Last report before tip, no market | 4.588 | 4.433 | 1.853 | 1.298 | 0.877 | 5.332 | 5.780 |
+| Bound: evening report, true five | 4.471 | 4.409 | 1.836 | 1.293 | 0.871 | 5.290 | 5.734 |
+| Bound: 6-hour report, true five | 4.423 | 4.397 | 1.830 | 1.288 | 0.871 | 5.267 | 5.705 |
+| Bound: last report, true five | 4.326 | 4.383 | 1.828 | 1.288 | 0.872 | 5.241 | 5.667 |
+| Tip-off model, after-the-fact inputs | 4.313 | 4.379 | 1.832 | 1.293 | 0.873 | 5.238 | 5.664 |
+
+Share of the gap recovered (ahead minus tip-off: 0.118 points, 0.421 minutes; 95% interval by
+bootstrap over the 164 game dates): points, evening 24% (12 to 35), six hours 35% (25 to 45),
+last 54% (45 to 63); minutes, evening -9% (-18 to 0), six hours 7% (-3 to 15), last 35% (26 to
+42). The absence correction alone: 16% and 5%. With the true five: points 75%, 84%, 96%; minutes
+62%, 74%, 97%. The morning line moves mean miss by 0.007 points or less and 0.004 minutes or
+less at every cut. Share inside 10-90 (the score table's measure): tip-off 81.7% minutes and
+78.5% points, ahead 81.2% and 78.6%, six-hour variant 78.1% and 77.4%, last 79.2% and 78.1%;
+the ranges were fitted on after-the-fact inputs and are a little narrow on stand-ins.
+
+Read with care. The evening and six-hour variants forecast low (points -0.26 to -0.45, minutes
+-0.46 to -0.62 on average; tip-off -0.03 and +0.14): with absences missed, the model spreads
+minutes over players who do not appear, and mean miss on a skewed count favours a lower point.
+On squared error the six-hour variant recovers 7% of the points gap, not 35%, and is behind the
+ahead model on minutes; the last report recovers 48% and 32%. The six-hour variant's gain sits
+on the 21% of rows where no rotation player was out (points -0.102 against the ahead model,
+minutes -0.190); where one was out it is -0.025 points and level on minutes, and on fallback
+team-games it is level with or behind the ahead model. The report misses many absences: at six
+hours 1,938 of 4,540 rotation absences are still listed as playing (952 at the last report),
+688 of the never-listed being traded, waived or away players who stay "expected" for five games.
+
+Reviewed 2026-12-13, twice. Code review before any run: no leak found (a poison check that
+scrambled 15 games' box scores and closing lines moved 0 of 58 stand-in features and 57 of 58
+on the true path; the 28 on-floor features by reading only); the late groups rebuilt from the
+true inputs equal the stored columns (largest difference 3.8e-06); the tip-off model reproduces
+its published 2024-25 figures on all 28,265 rows (minutes 4.3301 against 4.330, points 4.3785
+against 4.379); fixed: variant labels, row-count checks on the yardstick joins, a zero floor on
+the corrected ahead forecasts. Results review: every mean miss recomputed from the row files
+(no difference), the six-hour no-market variant rerun alone and identical. Open: the absence
+correction yardstick's "known" list is read from the box score (out tonight and missed the
+previous game), so it is kinder than a real list; "no market" is a blank the trees mostly saw
+in seasons before lines existed, and it lifts points forecasts by 0.15; the range share cannot
+be recomputed from the row files (only the 10 and 90 ends are kept).
+
+Decision: Steve's, not made. What the numbers say: a morning read of the injury report gives
+the tip-off model a third of the points gap on mean miss and nothing reliable on minutes; the
+starting five is worth more than the report (about 0.29 minutes and 0.06 points at every cut);
+the game line is not worth an Odds API pull.

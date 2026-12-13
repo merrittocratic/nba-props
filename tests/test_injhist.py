@@ -335,3 +335,21 @@ def test_rows_from_words_layout_without_spaces():
     assert df.reason.iloc[3] == "Injury/Illness-Left Ankle;Sprain"
     assert n["continued (top of page)"] == 1
     assert list(df.reason_cat[:2]) == ["injury or illness", "rest"]
+
+
+def test_six_hour_plan_reads_the_latest_stamp_six_hours_before_tip():
+    seven_thirty = pd.Timestamp("2024-12-25 19:30").tz_localize(ih.ET)
+    assert ih.six_hours(seven_thirty) == [13, 12, 11]  # the 1 PM stamp, printed 1:30
+    noon = pd.Timestamp("2024-12-25 12:00").tz_localize(ih.ET)
+    assert ih.six_hours(noon) == [5, 4, 3]
+    assert ih.six_hours(pd.Timestamp("2024-12-25 06:00").tz_localize(ih.ET)) == []
+    days = pd.DataFrame({"season": [2025, 2025, 2024], "day": [date(2024, 12, 25)] * 2
+                         + [date(2023, 12, 25)], "tip_et": [seven_thirty, seven_thirty,
+                         pd.Timestamp("2023-12-25 19:30").tz_localize(ih.ET)]})  # fmt: skip
+    jobs = ih.plan_six(days, 2025)
+    assert jobs == [("six", date(2024, 12, 25),
+                     ["2024-12-25_01PM", "2024-12-25_12PM", "2024-12-25_11AM"])]  # fmt: skip
+    for _kind, day, cands in jobs:
+        for s in cands:  # never a report printed inside 6 hours of the tip
+            assert ih.parse_stamp(s) + ih.PRINT_LAG <= seven_thirty - ih.SIX_GAP
+            assert ih.parse_stamp(s).date() == day
