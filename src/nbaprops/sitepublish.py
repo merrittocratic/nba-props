@@ -19,6 +19,15 @@ What it does, in order:
 5. Otherwise commits those pages ("Site build <UTC time>") and pushes the current branch.
    With --no-push the commit is made and not pushed (for a first look on the Mini).
 
+Two publishers share the one clone on the Mini: this one, and boxscore-prophet's
+scripts/site_publish.sh for nfl/index.html. Both hold the same lock while they work, a folder
+named <clone>.publish.lock beside the clone (made with mkdir, removed on exit; three tries five
+seconds apart; a lock older than 15 minutes is taken as left by a crashed run and removed), so
+the two never copy or commit at the same moment. If the copy or the commit fails, this
+publisher's pages are put back as committed, so a failed run cannot leave the clone with
+uncommitted changes that would stop every later run of both publishers. A commit whose push
+failed is pushed by the next run, even when the pages have not changed since.
+
 Git never asks for a password here (GIT_TERMINAL_PROMPT=0): without working access the push
 fails with exit 1 and the reason in the log, it does not hang a launchd job.
 
@@ -28,6 +37,12 @@ publish of the same pages with a later "built" stamp makes no commit; a changed 
 second commit; a dirty clone or a missing page stops with exit 1 before anything is copied.
 Observed (2026-12-12, tests/test_sitepublish.py and a scratch run with the real pages): as
 expected; the two pages are 2 KB and 346 KB, and a publish takes under a second locally.
+
+Lock, restore and late push added 2026-12-13 after reading the NFL publisher. Expectation: a
+held lock stops this publisher with exit 1 before anything is copied and is left in place; a
+lock older than 15 minutes is removed and the publish goes ahead; a commit that fails after the
+copy leaves `git status` clean; an unpushed commit goes out on the next run with unchanged
+pages. Observed (tests/test_sitepublish.py): as expected.
 """
 
 from __future__ import annotations
@@ -38,6 +53,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -45,6 +61,9 @@ PAGES = ("index.html", "nba/index.html")
 EMPTY_DATA = "/*DATA*/null"
 BUILT_STAMP = re.compile(r'"built":"[^"]*"')
 GIT_TIMEOUT = 180
+LOCK_TRIES = 3
+LOCK_WAIT = 5.0  # seconds between tries
+LOCK_STALE = 15 * 60  # a lock older than this was left by a crashed run
 
 
 class PublishError(Exception):
@@ -82,11 +101,74 @@ def check_pages(public: Path) -> None:
             raise PublishError(f"{path} still holds the empty data marker")
 
 
-def publish(public: Path, repo: Path, push: bool = True, now: datetime | None = None) -> str:
+def lock_path(repo: Path) -> Path:
+    """The lock folder beside the clone, the same one boxscore-prophet's site_publish.sh takes."""
+    return Path(str(repo).rstrip("/") + ".publish.lock")
+
+
+def take_lock(repo: Path, tries: int = LOCK_TRIES, wait: float = LOCK_WAIT) -> Path:
+    lock = lock_path(repo)
+    try:
+        if time.time() - lock.stat().st_mtime > LOCK_STALE:
+            print(f"removing a lock older than {LOCK_STALE // 60} minutes", file=sys.stderr)
+            lock.rmdir()
+    except OSError:
+        pass  # no lock there, or it went away meanwhile
+    for attempt in range(tries):
+        try:
+            lock.mkdir()
+            return lock
+        except FileExistsError:
+            if attempt + 1 < tries:
+                time.sleep(wait)
+    raise PublishError(f"another publisher holds {lock}")
+
+
+def unpushed(repo: Path) -> bool:
+    try:
+        return bool(git(repo, "rev-list", "@{u}..HEAD").strip())
+    except PublishError:
+        return False  # no upstream branch set: nothing to compare with
+
+
+def restore(repo: Path) -> None:
+    """Put this publisher's pages back as committed, so a failed run leaves the clone clean."""
+    for page in PAGES:
+        try:
+            git(repo, "reset", "-q", "--", page)
+            try:
+                git(repo, "cat-file", "-e", f"HEAD:{page}")
+            except PublishError:
+                (repo / page).unlink(missing_ok=True)  # never committed: remove the copy
+            else:
+                git(repo, "checkout", "--", page)
+        except (PublishError, OSError) as exc:
+            print(f"could not restore {page}: {exc}", file=sys.stderr)
+
+
+def publish(
+    public: Path,
+    repo: Path,
+    push: bool = True,
+    now: datetime | None = None,
+    lock_tries: int = LOCK_TRIES,
+    lock_wait: float = LOCK_WAIT,
+) -> str:
     """Copy, commit and push. Returns one line saying what happened."""
     check_pages(public)
     if not (repo / ".git").exists():
         raise PublishError(f"{repo} is not a git clone of the site repo")
+    lock = take_lock(repo, lock_tries, lock_wait)
+    try:
+        return _publish(public, repo, push, now)
+    finally:
+        try:
+            lock.rmdir()
+        except OSError:
+            pass
+
+
+def _publish(public: Path, repo: Path, push: bool, now: datetime | None) -> str:
     if git(repo, "status", "--porcelain").strip():
         raise PublishError(f"{repo} has uncommitted changes; not touching it")
     has_remote = bool(git(repo, "remote").strip())
@@ -100,14 +182,21 @@ def publish(public: Path, repo: Path, push: bool = True, now: datetime | None = 
         if old is None or not same_but_stamp(old, new):
             changed = True
     if not changed:
+        if push and has_remote and unpushed(repo):
+            git(repo, "push", "origin", "HEAD")
+            return "pages unchanged; pushed an earlier commit that had not reached the remote"
         return "no change apart from the build time; nothing published"
-    for page in PAGES:
-        target = repo / page
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(public / page, target)
-    git(repo, "add", "--", *PAGES)
     stamp = (now or datetime.now(UTC)).strftime("%Y-%m-%d %H:%M UTC")
-    git(repo, "commit", "-m", f"Site build {stamp}", "--", *PAGES)
+    try:
+        for page in PAGES:
+            target = repo / page
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(public / page, target)
+        git(repo, "add", "--", *PAGES)
+        git(repo, "commit", "-m", f"Site build {stamp}", "--", *PAGES)
+    except (PublishError, OSError):
+        restore(repo)
+        raise
     if not push:
         return f"committed 'Site build {stamp}', not pushed (--no-push)"
     if not has_remote:

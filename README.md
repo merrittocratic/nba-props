@@ -393,7 +393,10 @@ After each good build the plist publishes. Publishing is `nbaprops.sitepublish`
 `index.html` and `nba/index.html` into a clone of the site repo
 (`merrittocratic/merrittocratic.github.io`, served at merrittocracy.org), commits and pushes with
 the git access the Mini already has. It touches no other file there (`CNAME` stays), stops when
-the clone has uncommitted changes, and makes no commit when only the build time changed. One-time
+the clone has uncommitted changes, and makes no commit when only the build time changed. It shares
+the clone with boxscore-prophet's NFL publisher (`scripts/site_publish.sh` there, `nfl/index.html`);
+both hold the lock folder `~/merrittocratic.github.io.publish.lock` while they work, and a failed
+copy or commit puts this publisher's pages back so the clone is never left dirty. One-time
 setup on the Mini: clone the site repo (for example to `~/merrittocratic.github.io`) the same way
 the other repos are cloned (the plist expects that path), and make sure the Mini's GitHub token
 can write to the site repo. First published by hand from the Mini on 2026-12-12. Base dependencies only. By hand: `uv run python -m nbaprops.sitepage --build-dir data/site_build --data-dir data`
