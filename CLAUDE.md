@@ -374,13 +374,51 @@ Reviewed 2026-12-11: rerun repeats exactly; shares, log losses and the consensus
 recomputed from the row table. Decision: an off-market line is not an edge by itself; a
 best-line column is a price-shopping aid, not a model result.
 
+The tip-off model on game-day inputs (2026-12-13, catalog Part Q): `nbaprops.sameday` scores the
+frozen tip-off model on 2024-25 with its three late groups rebuilt from what was known on game
+day, no refit. Terms: there are two models, the ahead model and the tip-off model; say "the
+tip-off model on game-day inputs" or "on after-the-fact inputs", never "same-day model". Who is
+out comes from the NBA's archived injury report (Out and Doubtful are out) at three cuts: the
+evening before, 6+ hours before tip, and the last report before tip (near tip). The game market
+comes from the morning line or is left blank. The availability group also holds `starting`
+(tonight's starter flag from the box score), the top feature of the tip-off minutes model, and
+`team_five_same_as_last`; no injury report gives those, so the stand-in is "started his team's
+last game that he played in and is not listed out" (right for 91% of rows), with a run on the
+true five beside it as a bound. On the 26,331 regular-season rows (the archive has no play-in or
+playoff reports), mean miss, minutes and points: ahead model 4.733 and 4.497; evening report
+4.769 and 4.469; six-hour report 4.706 and 4.455; last report 4.588 and 4.433; six-hour report
+with the true five 4.423 and 4.397; last report with the true five 4.326 and 4.383; tip-off
+model on after-the-fact inputs 4.313 and 4.379. So a morning read recovers about a third of the
+points gap (35%, interval 25 to 45) and nothing reliable on minutes (7%, -3 to 15); the true
+five is worth about 0.29 minutes and 0.06 points at every cut; the morning line moves mean miss
+by 0.007 points or less. Read with care: the frozen model on stand-ins forecasts 0.26 to 0.45
+points low at the evening and six-hour cuts and its ranges are narrow (77% to 78% inside 10-90);
+on squared error the six-hour cut recovers 7% of the points gap; the gain sits on the 21% of
+rows with no rotation player out; at six hours the report still lists 1,938 of 4,540 rotation
+absences as playing. Reviewed 2026-12-13 (no leak found; the late groups rebuilt from true
+inputs equal the stored columns; the published 2024-25 tip-off figures reproduced; every mean
+miss recomputed from rows; one variant rerun identical). Decisions (Steve, 2026-12-13): the game
+market group is dropped from this work and no spread or total pull is added for it; the goal is
+the best forecast for whenever someone looks at the page, so the next step is a tip-off model
+refitted on game-day inputs with a starters model (`docs/plan_tipoff_gameday.md`), then the
+confirmed five 30 minutes before tip, then in-game (`docs/plan_ingame_live.md`). The extra
+report PDFs (`injhist pull --six-season N` and `--eve-season N`) are in
+`data/injury_reports_nba_six` and `data/injury_reports_nba_eve`, parsed into the scratch view
+`data/sameday/tidy_view`; the injhist files in `data/tidy_long` are the original archive.
+
 The absence correction (2026-12-05, catalog F8): `nbaprops.absent.adjust_shift` lowers every
 forecast a little (points 0.35, minutes 0.45) and adds a share of the teammate-out effect
 (points 0.65) where a listed player is out. Fitted on 2020-21 to 2023-24 with absences known
 the day before only; the reader page mockup applies it. The weekly sheet's absence flag now
 covers 1 to 20 missed team games.
 
-Not done yet: the injury work's open items (catalog Part O: how minutes are handed out when a regular is out, the chance in gamenet and the chain, the live ESPN list mapped to the report states, a schedule of report reads), the learned game simulator's open items (catalog Part N: the unplayed seconds of a
+Not done yet: the tip-off model refitted on game-day inputs (`docs/plan_tipoff_gameday.md`:
+starters model, game-day features, the ladder against the line at each time of day; then the
+live side: ESPN statuses mapped to report states, a confirmed-five source before tip, a game-day
+job), the in-game plan (`docs/plan_ingame_live.md`: the full `livegame --check` tables in the
+catalog, the models scored on late lineups, a second season, in-play prices), a small daily
+spread and total pull for yardsticks and the market study (agreed in principle 2026-12-13, cost
+not confirmed with a dry call, not built; `game_lines.parquet` stops at 2026-10-31), the injury work's open items (catalog Part O: how minutes are handed out when a regular is out, the chance in gamenet and the chain, the live ESPN list mapped to the report states, a schedule of report reads), the learned game simulator's open items (catalog Part N: the unplayed seconds of a
 period in the step data and a refit, in-game runs on a second season, fouls, live lineups), the points and threes lean of our chances for players with a line (catalog Part M), a real forecast for the coming week (the table was refreshed through
 2026-12-03 on 2026-12-04; it needs `--allow-after-2025`), the rest of `docs/workplan_montecarlo.md`,
 comparing the in-game and possession models with in-play prices, the Markov chain's open items
@@ -498,6 +536,8 @@ uv run --group model python -m nbaprops.offmarket --tidy-dir data/tidy_long --ca
 uv run python -m nbaprops.refresh --data-dir data --data-dir ~/nba-props-history   # nightly data refresh (Mini): new games from ESPN into data/tidy_long, features rebuilt; --dry-run, --check, --full
 uv run --group model python -m nbaprops.daily --tidy-dir data/tidy_long --injuries-dir data   # daily forecast for the public page (Mini, after the refresh): data/site_build/forecast.*
 uv run python -m nbaprops.sitepage --build-dir data/site_build --data-dir data   # public pages: reads the lines from stored snapshots (nbaprops.sitelines, no request), writes data/site_build/public; laptop: --data-dir data/mini
+uv run --group model python -m nbaprops.sameday --tidy-dir data/tidy_long --out-dir data/sameday --variant six_nomarket   # tip-off model on game-day inputs, 2024-25 (about 9 minutes for one variant, 10 GB; several names share one fit; --variant all about 100 minutes)
+uv run python -m nbaprops.injhist pull --six-season 2025 --raw-dir data/injury_reports_nba_six --also-dir data/injury_reports_nba   # reports 6+ hours before each tip of one season; --eve-season N for the latest report of the day before
 uv run python -m nbaprops.injhist pull                # NBA archived injury report PDFs, 2020-21 to 2024-25 (about 60 minutes, one request a second; resumable)
 uv run --group pdf --group model python -m nbaprops.injhist parse   # PDFs to injhist_reports.parquet (2 minutes); then match, features, fit --fold main, score --fold main (seconds each; --fold dev looks at 2023-24)
 uv run --group model python -m nbaprops.boxbayes run --fold main --versions A S P BB --rosters earlier --avail-file data/tidy_long/injhist_avail_main.parquet --avail-col trees --tag trees   # box-score model with the report's chance (3.5 minutes); then boxbayes injavail --fold main
