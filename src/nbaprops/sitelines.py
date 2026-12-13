@@ -7,7 +7,7 @@ the over and for the under. Step 2 work (it only reads lines; the model never se
 
 No request is made to any service. It reads the raw snapshots the capture job already stored
 (source odds_api under <data-dir>/raw, found through <data-dir>/manifest.csv) and parses only
-the files fetched in the last --lookback-days days, so it is light enough to run twice a day
+the files fetched in the last --lookback-days days, so it is light enough to run every hour
 (the full nbaprops.tidy rebuild is not). On the Mini --data-dir is data; on the laptop the
 pulled copy is data/mini.
 

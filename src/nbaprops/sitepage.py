@@ -21,7 +21,7 @@ Also <build-dir>/site_info.json (counts, sizes, warnings). Needs pandas only.
 
 With --data-dir the lines are read first (nbaprops.sitelines on that capture directory, written
 to --build-dir, same --now), so the scheduled job is one command
-(deploy/launchd/com.merritt.nba-props.site.plist, twice a day). Without it the lines.json
+(deploy/launchd/com.merritt.nba-props.site.plist, twelve times a day). Without it the lines.json
 already in --build-dir is used as it is.
 
 What the NBA page shows (Steve's review of the mockup, 2026-12-11): one game at a time, picked

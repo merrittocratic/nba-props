@@ -39,7 +39,7 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; }
 body { background: var(--paper); color: var(--ink); font: 400 15px/1.45 var(--body); }
-.wrap { max-width: 980px; margin: 0 auto; padding: 20px 16px 48px; display: flex; flex-direction: column; gap: 18px; }
+.wrap { max-width: 980px; margin: 0 auto; padding: 24px 16px 56px; display: flex; flex-direction: column; gap: 30px; }
 h1, h2, h3 { font-family: var(--display); margin: 0; text-wrap: balance; letter-spacing: .01em; }
 h1 { font-size: 34px; font-weight: 700; line-height: 1.05; }
 h2 { font-size: 24px; font-weight: 600; }
@@ -48,27 +48,30 @@ p { margin: 0; }
 .muted { color: var(--muted); }
 .small { font-size: 13px; }
 .num { font-variant-numeric: tabular-nums; }
-header.top { display: flex; flex-direction: column; gap: 8px; }
+header.top { display: flex; flex-direction: column; gap: 12px; }
 .brand { text-decoration: none; font-family: var(--display); font-weight: 600; text-transform: uppercase; letter-spacing: .12em; color: var(--range); font-size: 15px; }
 .toy { max-width: 66ch; }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
 button { font: inherit; color: inherit; cursor: pointer; }
 button:focus-visible, summary:focus-visible { outline: 2px solid var(--range); outline-offset: 2px; }
 .chip { background: var(--card); border: 1px solid var(--rule); border-radius: 999px; padding: 5px 12px; font-size: 14px; }
 .chip[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
-.controls { display: flex; flex-direction: column; gap: 10px; }
-.controls .label { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.controls { display: flex; flex-direction: column; gap: 18px; }
+.controls .explain { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--rule); padding-top: 16px; margin-top: 4px; }
+.controls .label { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin-bottom: 7px; }
 .key { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; font-size: 13px; color: var(--muted); }
 .key .demo { position: relative; width: 120px; height: 14px; }
 .leaders { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
 .leader { background: var(--card); border: 1px solid var(--rule); border-radius: 6px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
 .leader .big { font-family: var(--display); font-size: 30px; font-weight: 700; line-height: 1; }
-.game { background: var(--card); border: 1px solid var(--rule); border-radius: 6px; padding: 14px 14px 10px; display: flex; flex-direction: column; gap: 10px; }
+.game { background: var(--card); border: 1px solid var(--rule); border-radius: 6px; padding: 16px 14px 12px; display: flex; flex-direction: column; gap: 14px; }
 .game-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; align-items: baseline; }
-.teams { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.teams { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 18px; }
 .team { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .team-note { font-size: 12.5px; color: var(--flag); background: var(--flag-soft); border-radius: 4px; padding: 3px 8px; margin: 2px 0 4px; }
-.axis, .row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(110px, 1.1fr) 5.4em; gap: 8px; align-items: center; }
+.axis, .row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(110px, 1.1fr) 81px; gap: 8px; align-items: center; }
+/* The last column is in px, not em: the axis and the rows have different font sizes, and an em
+   width made the scale wider than the bars under it. */
 .axis { font-size: 11px; color: var(--muted); height: 16px; }
 .axis .ticks { position: relative; height: 100%; }
 .axis .ticks span { position: absolute; transform: translateX(-50%); }
@@ -105,7 +108,7 @@ button:focus-visible, summary:focus-visible { outline: 2px solid var(--range); o
 .chance { display: flex; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--rule); }
 .flagline { color: var(--flag); }
 .more { align-self: flex-start; background: none; border: 0; padding: 4px 0; color: var(--range); font-size: 13.5px; text-decoration: underline; }
-footer { border-top: 1px solid var(--rule); padding-top: 14px; display: flex; flex-direction: column; gap: 8px; }
+footer { border-top: 1px solid var(--rule); padding-top: 18px; display: flex; flex-direction: column; gap: 12px; }
 footer p { max-width: 70ch; }
 [hidden] { display: none !important; }
 @media (max-width: 640px) {
@@ -123,11 +126,12 @@ footer p { max-width: 70ch; }
     <p class="small muted" id="status"></p>
   </header>
 
-  <section id="view-week" style="display:flex;flex-direction:column;gap:16px">
+  <section id="view-week" style="display:flex;flex-direction:column;gap:30px">
     <div class="controls">
       <div><div class="label">Game day (tip times Eastern)</div><div class="chips" id="days"></div></div>
       <div><div class="label">Game (one at a time)</div><div class="chips" id="gamesel"></div></div>
       <div><div class="label">Stat</div><div class="chips" id="stats"></div></div>
+      <div class="explain">
       <div class="key" aria-hidden="true">
         <span class="demo track"><span class="outer" style="left:5%;width:90%"></span><span class="inner" style="left:30%;width:38%"></span><span class="mid" style="left:47%"></span></span>
         <span>Thin bar: where he lands 8 times in 10. Thick bar: where he lands half the time. Upright line: the middle estimate.</span>
@@ -138,8 +142,9 @@ footer p { max-width: 70ch; }
       </div>
       <p class="small muted">"Model +1.5" means our middle estimate is 1.5 above that line. Shown for comparison; the model never sees the line. Tap a player to see the friendliest posted number on each side (the lowest line for an over, the highest for an under, with its price). No sportsbook is named.</p>
       <p class="small muted">Made days ahead, before anyone knows who is starting or resting. Each range assumes the player plays his usual role. Pick a day, then a game, then a stat. Tap a player for every stat and the chances. A star marks a player with a note: he has missed games, or his role is unsettled. A player ESPN's injury report lists as out gets no range. A dimmed row is a player who has missed his team's last two games or more without being listed: his range only applies if he plays. When a regular is listed as out, his teammates' ranges are raised a little and the row says so. Every other range is lowered slightly (about a third of a point, half a minute), because the forecast averages over nights when a teammate is missing.</p>
+      </div>
     </div>
-    <div><div class="controls"><div class="label" id="leadlabel"></div></div><div class="leaders" id="leaders" style="margin-top:6px"></div></div>
+    <div><div class="controls"><div class="label" id="leadlabel"></div></div><div class="leaders" id="leaders" style="margin-top:4px"></div></div>
     <div id="games" style="display:flex;flex-direction:column;gap:14px"></div>
   </section>
 
@@ -386,7 +391,7 @@ function chips(hostId, items, onPick) {
   var status = "Ranges made " + dayLabel(DATA.as_of) + " from games through " + shortDay(DATA.data_through) + ".";
   status += DATA.inj_asof ? " Injury report: ESPN's, checked " + etText(DATA.inj_asof) + (DATA.inj_stale ? " (the newest we had when the ranges were made)." : ".") : " No injury report was read.";
   status += DATA.lines_asof ? " Sportsbook lines last read " + etText(DATA.lines_asof) + "." : "";
-  status += " The page is rebuilt twice a day.";
+  status += " The page is rebuilt each morning and every hour from early afternoon to late evening, Eastern time.";
   document.getElementById("status").textContent = status;
   var today = new Date().toLocaleDateString("en-CA", {timeZone: "America/New_York"});
   chips("days", days.map(function (d) { return [d, (d === today ? "Today, " : "") + dayLabel(d) + " \u00b7 " + count[d] + (count[d] === 1 ? " game" : " games")]; }), function (v) { state.day = v; state.game = null; });
