@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The game-day forecast's 15-minute watch on the Mac Mini: nbaprops.gamedaylive watch, at 3, 18,
+  33 and 48 minutes past every hour (the NBA prints a report on the quarter hour). Each run
+  asks the NBA site for the latest injury report (a few requests at most; a file already on disk
+  costs none), works out for each of today's games which fit serves it now (eve, six or last, by
+  the report's print time and the minutes to tip), and re-makes the forecast only when the report
+  stamp or a game's fit changed since the last run. Otherwise it exits 0 and prints nothing. It
+  also exits 0 without touching any file when prepare (com.merritt.nba-props.gameday, 05:00) has
+  not run today, and when the refresh or the daily forecast holds data/tidy_long/.refresh.lock (the
+  next run, 15 minutes later, tries again). It predicts only: it never fits.
+
+  Writes data/gameday_live/gameday_forecast.parquet and .json, gameday_info.json and
+  gameday_last_run.json (atomically). Needs no secret and no Odds API credit; it goes through
+  with-secrets.sh only because that is the repo's launcher. Needs the `model` and `pdf` dependency groups
+  (the report is a PDF, read with pdfplumber; without `pdf` every run would stop at the import
+  and no forecast would ever be made).
+  Not installed by this repo; see README "Scheduling". __REPO__ and __HOME__ are substituted at
+  install time.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.merritt.nba-props.gamedaywatch</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>__REPO__/scripts/with-secrets.sh</string>
+    <string>uv</string>
+    <string>run</string>
+    <string>--group</string>
+    <string>model</string>
+    <string>--group</string>
+    <string>pdf</string>
+    <string>python</string>
+    <string>-m</string>
+    <string>nbaprops.gamedaylive</string>
+    <string>watch</string>
+    <string>--tidy-dir</string>
+    <string>data/tidy_long</string>
+    <string>--gameday-dir</string>
+    <string>data/gameday</string>
+    <string>--reports-dir</string>
+    <string>data/gameday/reports_view</string>
+    <string>--data-dir</string>
+    <string>data</string>
+    <string>--out-dir</string>
+    <string>data/gameday_live</string>
+  </array>
+
+  <key>WorkingDirectory</key>
+  <string>__REPO__</string>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:__HOME__/.local/bin</string>
+    <key>PYTHONUNBUFFERED</key>
+    <string>1</string>
+  </dict>
+
+  <key>StartCalendarInterval</key>
+  <array>
+    <dict><key>Minute</key><integer>3</integer></dict>
+    <dict><key>Minute</key><integer>18</integer></dict>
+    <dict><key>Minute</key><integer>33</integer></dict>
+    <dict><key>Minute</key><integer>48</integer></dict>
+  </array>
+
+  <key>StandardOutPath</key>
+  <string>__REPO__/data/logs/gamedaywatch.log</string>
+  <key>StandardErrorPath</key>
+  <string>__REPO__/data/logs/gamedaywatch.log</string>
+</dict>
+</plist>

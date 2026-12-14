@@ -1,6 +1,6 @@
 """Entry point: python -m nbaprops.sitepage [--build-dir data/site_build] [--templates site]
     [--out-dir data/site_build/public] [--data-dir DIR] [--now ISO] [--per-team 10]
-    [--publish-repo DIR]
+    [--gameday-dir data/gameday_live] [--publish-repo DIR]
 
 With --publish-repo the built pages are then copied into that clone of the site repo, committed
 and pushed (nbaprops.sitepublish); without it nothing leaves the machine.
@@ -33,6 +33,20 @@ is named and lines.json carries no book name) and, when an archived forecast fro
 day has the game, our early number beside the books' opening line. No picks and no
 betting-advice wording; the model never sees a line. The mockup's "Game day" and "In game"
 tabs held made-up numbers and are left off the public page.
+
+Game-day rows (--gameday-dir, off by default; without it nothing below applies and the page data
+is the same as before). The directory holds gameday_forecast.parquet and gameday_info.json
+(nbaprops.gamedaylive: the tip-off model refitted on game-day inputs, one fit per report time).
+They are used only when the file's as_of equals the ahead forecast's, the clock it was made for
+(info now_utc, else the newest made_utc) is not after this build's --now and falls on the same
+Eastern day, and the info file is not marked stale; otherwise a warning is written and the ahead
+forecast is shown alone. Each game-day row replaces the ahead row for the same game and player
+(chances and ranges; the ahead model's teammate-out redo, "why" text and role notes are dropped
+because they belong to the ahead forecast); a player or game absent from the file keeps its ahead
+rows. Where the file's team has submitted a report, the NBA report's state (Out, Doubtful,
+Questionable) replaces the ESPN entry for that game; a player listed Out or Doubtful has no range
+on the page. Each game carries "fc" (kind, cut, report time, teams not submitted) and the page
+prints one line from it. Games the file does not cover are marked "ahead".
 
 Rules.
 - Games: those in the forecast whose scheduled tip is after the run (--now, default the clock),
@@ -78,6 +92,7 @@ PAGE_STATS = {"pts": "pts", "reb": "reb", "ast": "ast", "fg3m": "fg3m", "pr": "p
               "pra": "ptsrebast", "min": "minutes"}  # fmt: skip
 LINE_STATS = {"pts": "pts", "reb": "reb", "ast": "ast", "fg3m": "fg3m", "ptsreb": "pr",
               "ptsrebast": "pra"}  # fmt: skip
+SERIES = list(PAGE_STATS.values())
 LEVELS = ["q10", "q25", "q50", "q75", "q90"]
 CHANCES = {
     "c20": "chance_pts_20plus",
@@ -90,6 +105,9 @@ CHANCES = {
 }
 WHY = ["minutes", "pts", "reb", "ast", "fg3m"]
 DATA_MARK, NOTE_MARK = "/*DATA*/null", "/*NBA_NOTE*/"
+GAMEDAY_KINDS = {"gameday", "confirmed"}
+REPORT_SHOWN = {"Out", "Doubtful", "Questionable"}  # states that put a note on the player
+REPORT_OUT = {"Out", "Doubtful"}  # the model's rule: no range
 
 
 def line_maps(lines: dict | None) -> tuple[dict, dict]:
@@ -131,6 +149,127 @@ def early_numbers(archive: Path, as_of: str) -> dict:
     return out
 
 
+def _text(v) -> str:
+    return v if isinstance(v, str) else ""
+
+
+def _submitted(r: dict) -> bool:
+    """Whether the player's team had turned in a report for the game (a missing column: when a
+    state is carried)."""
+    v = r.get("team_submitted")
+    return bool(v) if v is not None and not pd.isna(v) else bool(_text(r.get("report_state")))
+
+
+def gameday_rows(path: Path, info_path: Path, as_of: str, now: datetime) -> tuple:
+    """(rows or None, per-game info, warnings). None when the files do not apply to this build."""
+    if not path.exists() or not info_path.exists():
+        return None, {}, [f"no game-day forecast in {path.parent}: the ahead forecast is shown"]
+    info = json.loads(info_path.read_text())
+    g = pd.read_parquet(path)
+    why = []
+    if info.get("as_of", as_of) != as_of or (len(g) and set(g.as_of.astype(str)) != {as_of}):
+        why.append("its as-of day is not the ahead forecast's")
+    made = info.get("now_utc") or (g.made_utc.max() if "made_utc" in g.columns and len(g) else "")
+    if made:
+        made = pd.Timestamp(made)
+        made = made.tz_localize("UTC") if made.tzinfo is None else made
+        if made > pd.Timestamp(now) + pd.Timedelta(minutes=5):
+            why.append("it was made after this build's clock")
+        elif made.tz_convert(ET).date() != now.astimezone(ET).date():
+            why.append("it was not made today (Eastern)")
+    else:
+        why.append("it has no made time")
+    if info.get("stale"):
+        why.append("it is marked stale")
+    if why:
+        return None, {}, ["game-day forecast not used: " + "; ".join(why)]
+    g = g[g.forecast_kind.isin(GAMEDAY_KINDS)]
+    return g, info, []
+
+
+def overlay(f: pd.DataFrame, g: pd.DataFrame, info: dict, now: datetime) -> tuple:
+    """(ahead rows with the game-day rows laid over them, {game id: fc}, warnings)."""
+    warnings: list[str] = []
+    games_f = set(f.espn_game_id.astype(str))
+    g = g[g.espn_game_id.astype(str).isin(games_f)]
+    g = g[pd.to_datetime(g.tip_utc, utc=True) > pd.Timestamp(now)]  # never a game past its tip
+    cur = {f"{s}_{q}": f"{s}_cur_{q}" for s in SERIES for q in LEVELS}
+    num = list(cur) + list(CHANCES.values())
+    recs = f.to_dict("records")
+    index = {(str(r["espn_game_id"]), str(r["espn_player_id"])): i for i, r in enumerate(recs)}
+    base = f.iloc[0].to_dict() if len(f) else {}
+    fc: dict = {}
+    for gid, rows in g.groupby(g.espn_game_id.astype(str), sort=False):
+        first = rows.iloc[0]
+        ns = {r["team"] for r in rows.to_dict("records") if not _submitted(r)}
+        ginfo = info.get("games", {}).get(gid) or {}  # gamedaylive writes teams_not_submitted
+        ns |= set(ginfo.get("teams_not_submitted") or ginfo.get("not_submitted") or [])
+        ru = first.report_utc
+        fc[gid] = {"k": first.forecast_kind, "c": _text(first.cut),
+                   "ru": "" if pd.isna(ru) else pd.Timestamp(ru).isoformat(),
+                   "ns": sorted(ns)}  # fmt: skip
+        for r in rows.to_dict("records"):
+            key = (gid, str(r["espn_player_id"]))
+            if key in index:
+                rec = recs[index[key]]
+            else:  # a player the ahead forecast did not list: start from a blank row
+                rec = {c: base.get(c) for c in f.columns}
+                for c in (
+                    "espn_game_id",
+                    "espn_player_id",
+                    "player_name",
+                    "team",
+                    "opponent",
+                    "venue",
+                    "game_date",
+                    "tip_utc",
+                    "tip_et",
+                ):
+                    rec[c] = r.get(c, rec.get(c))
+                rec |= {
+                    "injury_listed": False,
+                    "injury_out": False,
+                    "injury_season_out": False,
+                    "missed_last": float("nan"),
+                    "minutes_cur_q50": float("nan"),
+                }
+                rec |= {c: float("nan") for c in f.columns if c.startswith("if_")}
+                recs.append(rec)
+                index[key] = len(recs) - 1
+            out = _text(r.get("report_state"))
+            listed_out = bool(r.get("listed_out")) or out in REPORT_OUT
+            for c in num:
+                v = r.get(c)
+                if not (listed_out or pd.isna(v)):
+                    rec[c] = v
+                    if c in cur:
+                        rec[cur[c]] = v
+            for s in SERIES:  # a listed-out player has no range: fill, so the data stays numeric
+                for q in LEVELS:
+                    for c in (f"{s}_{q}", f"{s}_cur_{q}"):
+                        if pd.isna(rec.get(c)):
+                            rec[c] = 0.0
+            for c in CHANCES.values():
+                if pd.isna(rec.get(c)):
+                    rec[c] = 0.0
+            if pd.isna(rec.get("minutes_cur_q50")):
+                rec["minutes_cur_q50"] = rec.get("minutes_q50", 0.0)
+            rec["teammates_out"] = ""
+            rec["role_change"], rec["role_in_question"] = False, False
+            rec["role_change_text"] = ""
+            for c in f.columns:
+                if c.startswith(("groups_", "if_")):
+                    rec[c] = "" if c.startswith("groups_") else float("nan")
+            if _submitted(r):  # the NBA report replaces ESPN's entry
+                rec["injury_listed"] = rec["injury_out"] = False
+                rec["injury_season_out"] = False
+            rec["report_state"] = out
+    extra = sorted(set(g.espn_game_id.astype(str)) - games_f)
+    if extra:
+        warnings.append(f"game-day rows for {len(extra)} games not in the forecast were ignored")
+    return pd.DataFrame(recs), fc, warnings
+
+
 def player_row(r, lines: dict, early: dict, has_why: bool) -> dict:
     key = (str(r.espn_game_id), str(r.espn_player_id))
     out = {
@@ -149,7 +288,11 @@ def player_row(r, lines: dict, early: dict, has_why: bool) -> dict:
         }
         names = r.teammates_out.split("; ")
         out["wo"] = [n.split()[-1] if len(n.split()) > 1 else n for n in names]
-    if r.injury_listed:
+    rstate = _text(getattr(r, "report_state", ""))
+    if rstate in REPORT_SHOWN:
+        out["inj"] = {"st": rstate, "rs": rstate, "what": "", "back": "", "note": "",
+                      "season": False, "out": rstate in REPORT_OUT}  # fmt: skip
+    elif r.injury_listed:
         out["inj"] = {"st": r.injury_status, "what": r.injury_type, "back": r.injury_return,
                       "note": r.injury_comment, "season": bool(r.injury_season_out),
                       "out": bool(r.injury_out)}  # fmt: skip
@@ -171,8 +314,11 @@ def player_row(r, lines: dict, early: dict, has_why: bool) -> dict:
     return out
 
 
-def build(build_dir: Path, now: datetime, per_team: int) -> tuple[dict, list[str]]:
-    """(the page's data, warnings)."""
+def build(
+    build_dir: Path, now: datetime, per_team: int, gameday_dir: Path | None = None
+) -> tuple[dict, list[str]]:
+    """(the page's data, warnings). With gameday_dir the game-day rows are laid over the ahead rows
+    (see the module docstring); without it the data is what it was before that option."""
     f = pd.read_parquet(build_dir / "forecast.parquet")
     info = json.loads((build_dir / "forecast_info.json").read_text())
     lines_path = build_dir / "lines.json"
@@ -191,6 +337,16 @@ def build(build_dir: Path, now: datetime, per_team: int) -> tuple[dict, list[str
     per_player, per_game = line_maps(lines)
     early = early_numbers(build_dir / "archive", as_of)
     f = f[pd.to_datetime(f.tip_utc, utc=True) > pd.Timestamp(now)]
+    fcs: dict | None = None
+    if gameday_dir is not None:
+        g, ginfo, gwarn = gameday_rows(
+            gameday_dir / "gameday_forecast.parquet", gameday_dir / "gameday_info.json", as_of, now
+        )
+        warnings += gwarn
+        fcs = {}
+        if g is not None and len(f):
+            f, fcs, gwarn = overlay(f, g, ginfo, now)
+            warnings += gwarn
     has_why = all(f"groups_{g}" in f.columns for g in WHY)
     games, players = [], []
     for gid, g in f.groupby("espn_game_id", sort=False):
@@ -207,6 +363,8 @@ def build(build_dir: Path, now: datetime, per_team: int) -> tuple[dict, list[str
         games.append({"id": str(gid), "date": first.game_date, "tip": first.tip_et,
                       "home": home.team.iloc[0], "away": away.team.iloc[0],
                       "lines": per_game.get(str(gid))})  # fmt: skip
+        if fcs is not None:
+            games[-1]["fc"] = fcs.get(str(gid), {"k": "ahead"})
     games.sort(key=lambda x: (x["date"], x["tip"], x["id"]))
     data = {
         "as_of": as_of,
@@ -236,6 +394,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--data-dir", type=Path, help="capture directory: read the lines first")
     ap.add_argument("--now", help="build as if at this UTC time (ISO 8601)")
     ap.add_argument("--per-team", type=int, default=10)
+    ap.add_argument("--gameday-dir", type=Path, help="lay the game-day rows over the ahead rows")
     ap.add_argument("--publish-repo", type=Path, help="clone of the site repo: publish after")
     args = ap.parse_args(argv)
     out_dir = args.out_dir or args.build_dir / "public"
@@ -265,7 +424,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         if code:
             return code
-    data, warnings = build(args.build_dir, now, args.per_team)
+    data, warnings = build(args.build_dir, now, args.per_team, args.gameday_dir)
     nba = (args.templates / "nba.template.html").read_text()
     home = (args.templates / "index.template.html").read_text()
     if DATA_MARK not in nba or NOTE_MARK not in home:
@@ -297,6 +456,10 @@ def main(argv: list[str] | None = None) -> int:
         "out_dir": str(out_dir),
         "warnings": warnings,
     }
+    if args.gameday_dir is not None:
+        site_info["games_with_gameday_rows"] = sum(
+            1 for g in data["games"] if g["fc"]["k"] != "ahead"
+        )
     _write(args.build_dir / "site_info.json", json.dumps(site_info, indent=1))
     print(f"{site_info['games']} games on {len(days)} days, {len(data['players'])} player rows, "
           f"{site_info['games_with_lines']} games with lines ({with_line} player rows), "

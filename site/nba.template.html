@@ -158,7 +158,7 @@ footer p { max-width: 70ch; }
       <details class="howto" id="howto">
       <summary>How to read this page</summary>
       <p class="small muted">"Model +1.5" means our middle estimate is 1.5 above that line. Shown for comparison; the model never sees the line. Tap a player to see the friendliest posted number on each side (the lowest line for an over, the highest for an under, with its price). No sportsbook is named.</p>
-      <p class="small muted">Made days ahead, before anyone knows who is starting or resting. Each range assumes the player plays his usual role. Pick a day, then a game, then a stat. Tap a player for every stat and the chances. A star marks a player with a note: he has missed games, or his role is unsettled. A player ESPN's injury report lists as out gets no range. A dimmed row is a player who has missed his team's last two games or more without being listed: his range only applies if he plays. When a regular is listed as out, his teammates' ranges are raised a little and the row says so. Every other range is lowered slightly (about a third of a point, half a minute), because the forecast averages over nights when a teammate is missing.</p>
+      <p class="small muted" id="legend"></p>
       </details>
       </div>
     </div>
@@ -193,6 +193,32 @@ var state = {day: null, game: null, stat: "pts", open: {}, more: {}};
 var ET = {timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit"};
 function etText(ts) { return new Date(ts).toLocaleString("en-US", ET) + " ET"; }
 function nick(team) { var w = team.split(" "); return w[w.length - 1]; }
+function timeOnly(ts) { return new Date(ts).toLocaleTimeString("en-US", {timeZone: "America/New_York", hour: "numeric", minute: "2-digit"}) + " ET"; }
+function listText(a) { return a.length < 3 ? a.join(" and ") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1]; }
+function fcOf(g) { return g.fc || {k: "ahead"}; }
+function hasKind(ahead) { return DATA.games.some(function (g) { return (fcOf(g).k === "ahead") === ahead; }); }
+function anyAhead() { return hasKind(true) || !hasKind(false); }
+function fcLine(g) {
+  var fc = fcOf(g);
+  if (fc.k === "ahead") return "Made days ahead from earlier games.";
+  var t = fc.ru ? (fc.c === "eve" ? etText(fc.ru) : timeOnly(fc.ru)) : "";
+  var s = fc.k === "confirmed" ? "Updated with the confirmed starting five and the NBA injury report" : "Updated from the NBA injury report";
+  s += t ? " printed " + t + "." : ".";
+  if (fc.c === "eve") s += " That was the evening before, so late news is not in it.";
+  if (fc.ns && fc.ns.length) s += " " + (fc.ns.length === 1 ? "This team had not turned in a report yet: " : "These teams had not turned in a report yet: ") + listText(fc.ns) + ".";
+  return s;
+}
+function legendText() {
+  var out = [];
+  if (anyAhead()) out.push("Made days ahead, before anyone knows who is starting or resting. Each range assumes the player plays his usual role.");
+  else out.push("Each range was made again from the latest NBA injury report. Each game says which report it read.");
+  out.push("Pick a day, then a game, then a stat. Tap a player for every stat and the chances. A star marks a player with a note: he has missed games, or his role is unsettled.");
+  if (anyAhead()) out.push((hasKind(false) ? "In a game made days ahead, a" : "A") + " player ESPN's injury report lists as out gets no range.");
+  if (hasKind(false)) out.push("In a game marked \"Updated\", a player the NBA injury report lists as out or doubtful gets no range, and the report's word (out, doubtful, questionable) replaces ESPN's note. Where a team had not turned in a report, ESPN's note stays.");
+  out.push("A dimmed row is a player who has missed his team's last two games or more without being listed: his range only applies if he plays.");
+  if (anyAhead()) out.push((hasKind(false) ? "In a game made days ahead, when" : "When") + " a regular is listed as out, his teammates' ranges are raised a little and the row says so. Every other range is lowered slightly (about a third of a point, half a minute), because the forecast averages over nights when a teammate is missing.");
+  return out.join(" ");
+}
 function priceText(v) { return (v > 0 ? "+" : "\u2212") + Math.abs(v); }
 
 function el(tag, cls, text) {
@@ -225,6 +251,7 @@ function gapText(mid, line) { var g = mid - line; return (g > 0 ? "+" : g < 0 ? 
 function shortDay(d) { return new Date(d + "T12:00:00").toLocaleDateString("en-US", {month: "short", day: "numeric"}); }
 function missText(p) { return "missed the last " + (p.miss === 1 ? "game" : p.miss + " games"); }
 function injText(i) {
+  if (i.rs) return i.rs;
   var s = i.st === "Suspension" ? "Suspended" : (i.st === "Out" ? "Out" : "Day-to-day");
   if (i.what && i.st !== "Suspension") s += " (" + i.what + ")";
   if (i.season) return s + ", for the season";
@@ -262,7 +289,10 @@ function whyText(p) {
 }
 function detail(p) {
   var d = el("div", "detail");
-  if (p.inj) d.appendChild(el("p", "flagline", "ESPN injury report: " + injText(p.inj) + ". " + p.inj.note + (p.inj.out ? " The numbers below are what the model would give if he played." : "")));
+  if (p.inj && p.inj.rs) {
+    d.appendChild(el("p", "flagline", "NBA injury report: " + injText(p.inj) + "." + (p.inj.out ? " No range is shown for a player listed as out or doubtful." : "")));
+    if (p.inj.out) return d;
+  } else if (p.inj) d.appendChild(el("p", "flagline", "ESPN injury report: " + injText(p.inj) + ". " + p.inj.note + (p.inj.out ? " The numbers below are what the model would give if he played." : "")));
   var tbl = el("table", "num"), head = el("tr");
   ["Stat", "8 in 10", "Middle half", "Middle estimate", "Books' average line", "Model minus line", "Friendliest posted number"].forEach(function (h) { head.appendChild(el("th", null, h)); });
   tbl.appendChild(head);
@@ -305,7 +335,7 @@ function teamBlock(game, team, max, step) {
   box.appendChild(el("h3", null, team + (team === game.home ? " (home)" : " (away)")));
   var rows = DATA.players.filter(function (p) { return p.g === game.id && p.t === team; });
   var hurt = rows.filter(function (p) { return p.inj; }).sort(function (a, b) { return (b.inj.out ? 1 : 0) - (a.inj.out ? 1 : 0); });
-  if (hurt.length) box.appendChild(el("div", "team-note", "Injury report: " + hurt.map(function (p) { return p.n + ", " + injText(p.inj).replace(/^./, function (c) { return c.toLowerCase(); }); }).join("; ") + "."));
+  if (hurt.length) box.appendChild(el("div", "team-note", (hurt.every(function (p) { return p.inj.rs; }) ? "NBA injury report: " : "Injury report: ") + hurt.map(function (p) { return p.n + ", " + injText(p.inj).replace(/^./, function (c) { return c.toLowerCase(); }); }).join("; ") + "."));
   var gone = rows.filter(function (p) { return p.miss && !p.inj; }).sort(function (a, b) { return b.miss - a.miss; });
   if (gone.length) box.appendChild(el("div", "team-note", "Not on the injury report, but has not played lately: " + gone.map(function (p) { return p.n + " (" + missText(p) + ")"; }).join("; ") + ". Every range here assumes usual roles."));
   box.appendChild(axis(max, step));
@@ -376,6 +406,7 @@ function render() {
     head.appendChild(el("h2", null, g.away + " at " + g.home));
     head.appendChild(el("span", "muted num", tipLabel(g.tip) + " \u00b7 " + def.label));
     card.appendChild(head);
+    card.appendChild(el("p", "lines-note", fcLine(g)));
     var ln = el("p", "lines-note");
     if (state.stat === "min") ln.textContent = "Books do not post a line for minutes.";
     else if (g.lines && g.lines.ts[state.stat]) {
@@ -408,10 +439,12 @@ function chips(hostId, items, onPick) {
   DATA.games.forEach(function (g) { if (!count[g.date]) { count[g.date] = 0; days.push(g.date); } count[g.date]++; });
   state.day = days[0];
   var status = "Ranges made " + dayLabel(DATA.as_of) + " from games through " + shortDay(DATA.data_through) + ".";
-  status += DATA.inj_asof ? " Injury report: ESPN's, checked " + etText(DATA.inj_asof) + (DATA.inj_stale ? " (the newest we had when the ranges were made)." : ".") : " No injury report was read.";
+  if (anyAhead()) status += DATA.inj_asof ? " Injury report: ESPN's, checked " + etText(DATA.inj_asof) + (DATA.inj_stale ? " (the newest we had when the ranges were made)." : ".") : " No injury report was read.";
+  if (hasKind(false)) status += " Games marked \"Updated\" were made again from the NBA's injury report; each game says which one.";
   status += DATA.lines_asof ? " Sportsbook lines last read " + etText(DATA.lines_asof) + "." : "";
   status += " The page is rebuilt each morning and every hour from early afternoon to late evening, Eastern time.";
   document.getElementById("status").textContent = status;
+  document.getElementById("legend").textContent = legendText();
   // The notes start open where there is room and folded on a phone.
   if (typeof matchMedia === "function" && matchMedia("(min-width: 641px)").matches) document.getElementById("howto").open = true;
   var today = new Date().toLocaleDateString("en-CA", {timeZone: "America/New_York"});

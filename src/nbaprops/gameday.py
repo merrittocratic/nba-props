@@ -508,9 +508,14 @@ def make_appear_model():
     return HistGradientBoostingClassifier(**APPEAR_SETTINGS)
 
 
-def appear_chance(rows: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
-    """(chance, source) for every rotation row. Held seasons 2022 to 2025 are scored by a fit on
-    the report seasons before them (usable reports only); everything else gets a fixed prior."""
+def appear_chance(
+    rows: pd.DataFrame,
+    held: tuple[int, ...] = APPEAR_HELD,
+    report_seasons: tuple[int, ...] = REPORT_SEASONS,
+) -> tuple[np.ndarray, np.ndarray]:
+    """(chance, source) for every rotation row. Held seasons (default 2022 to 2025) are scored by
+    a fit on the report seasons before them (usable reports only); everything else gets a fixed
+    prior. `held` and `report_seasons` default to the values of the 2019-2025 build."""
     chance = np.full(len(rows), np.nan)
     source = np.full(len(rows), "", dtype=object)
     usable = (rows.team_submitted == 1.0).to_numpy()
@@ -521,8 +526,8 @@ def appear_chance(rows: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
     state = rows.state_code.map(PRIOR_STATE).to_numpy(float)
     chance[usable] = state[usable]
     source[usable] = "prior_state"
-    for s in APPEAR_HELD:
-        train = rows[(rows.season < s) & (rows.season.isin(REPORT_SEASONS)) & usable]
+    for s in held:
+        train = rows[(rows.season < s) & (rows.season.isin(report_seasons)) & usable]
         sel = (rows.season == s).to_numpy() & usable
         if not sel.any() or train.target_playing.nunique() < 2:
             continue
@@ -647,21 +652,20 @@ def confirm_five(b: Builder, tab: pd.DataFrame | None) -> pd.DataFrame | None:
     return tab
 
 
-def feature_piece(
-    b: Builder, season: int, cut: str, out_dir: Path, required: bool = False
+def assemble(
+    b: Builder,
+    season: int,
+    cut: str,
+    start: pd.DataFrame | None,
+    appear: pd.DataFrame | None,
 ) -> pd.DataFrame:
-    """One season's feature table at a cut. required (the command line): the starters and
-    appearance tables must exist and hold the season, so a build run out of order stops instead
-    of writing blank starters and weighted-absence columns."""
+    """One season's feature table at a cut from the builder and the two chance tables. Pure: it
+    reads no file and checks no season guard (the wrappers do), so the live forecast can call it
+    for rows of the current season. `appear` at cut conf is the last report's table; the
+    confirmed five is applied here."""
     p_s, _ = b.season_rows(season)
     rcut = "last" if cut == "conf" else cut
     late = b.late(season, rcut, true_five=cut == "conf")
-    appear = read_appear(out_dir, cut, required)
-    start = read_starters(out_dir, cut, required)
-    if required:
-        for name, tab in (("starters", start), ("appear", appear)):
-            if tab is not None and not (tab.season == season).any():
-                raise ValueError(f"{name} table of cut {cut} has no row of season {season}")
     if cut == "conf":
         appear = confirm_five(b, appear)
     keep = np.ones(len(p_s), dtype=bool)
@@ -673,6 +677,22 @@ def feature_piece(
     frame = pd.concat([keys, late[keep].reset_index(drop=True), new], axis=1)
     if len(frame) != len(p_f) or frame.duplicated(["espn_game_id", "espn_player_id"]).any():
         raise AssertionError(f"features {cut} {season}: rows lost or repeated")
+    return frame
+
+
+def feature_piece(
+    b: Builder, season: int, cut: str, out_dir: Path, required: bool = False
+) -> pd.DataFrame:
+    """One season's feature table at a cut. required (the command line): the starters and
+    appearance tables must exist and hold the season, so a build run out of order stops instead
+    of writing blank starters and weighted-absence columns."""
+    appear = read_appear(out_dir, cut, required)
+    start = read_starters(out_dir, cut, required)
+    if required:
+        for name, tab in (("starters", start), ("appear", appear)):
+            if tab is not None and not (tab.season == season).any():
+                raise ValueError(f"{name} table of cut {cut} has no row of season {season}")
+    frame = assemble(b, season, cut, start, appear)
     check_rows(frame, f"features {cut} {season}")
     return frame
 

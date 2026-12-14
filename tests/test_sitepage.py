@@ -2,10 +2,13 @@
 
 import json
 import re
+import shutil
+import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from nbaprops import sitepage
 
@@ -128,3 +131,191 @@ def test_templates_are_ascii_and_name_no_sportsbook():
         text = (TEMPLATES / name).read_text(encoding="ascii").lower()
         for book in ("fanduel", "draftkings", "betmgm", "caesars", "bovada", "betrivers"):
             assert book not in text
+
+
+# ---- game-day rows (--gameday-dir) ----
+
+GD_NOW = "2026-12-11T17:30:00+00:00"
+REPORT = "2026-12-11T17:15:00+00:00"
+
+
+def gd_row(base, *, state="", listed_out=False, submitted=True, kind="gameday", cut="six", shift=2):
+    row = {"as_of": "2026-12-11", "espn_game_id": base["espn_game_id"],
+           "espn_player_id": base["espn_player_id"], "player_name": base["player_name"],
+           "team": base["team"], "opponent": base["opponent"], "venue": base["venue"],
+           "game_date": base["game_date"], "tip_utc": base["tip_utc"], "tip_et": base["tip_et"],
+           "forecast_kind": kind, "cut": cut, "report_stamp": "2026-12-11_01_15PM",
+           "report_utc": REPORT, "team_submitted": submitted, "report_state": state,
+           "listed_out": listed_out, "starters_chance": 0.5, "appear_chance": 0.9,
+           "made_utc": GD_NOW}  # fmt: skip
+    for s in SERIES:
+        for q in sitepage.LEVELS:
+            row[f"{s}_{q}"] = float("nan") if listed_out else base[f"{s}_{q}"] + shift
+    row |= {c: (float("nan") if listed_out else 0.6) for c in sitepage.CHANCES.values()}
+    return row
+
+
+def make_gameday(tmp_path, rows, as_of="2026-12-11", now_utc=GD_NOW, stale=False):
+    d = tmp_path / "gd"
+    d.mkdir(exist_ok=True)
+    pd.DataFrame(rows).to_parquet(d / "gameday_forecast.parquet")
+    info = {"as_of": as_of, "now_utc": now_utc, "stale": stale, "games": {}}
+    (d / "gameday_info.json").write_text(json.dumps(info))
+    return d
+
+
+def gd_build(tmp_path, ahead, gd, now=datetime(2026, 12, 11, 17, 40, tzinfo=UTC)):
+    make_build(tmp_path, ahead)
+    d = make_gameday(tmp_path, gd)
+    return sitepage.build(tmp_path, now, per_team=10, gameday_dir=d)
+
+
+def test_without_the_option_nothing_changes(tmp_path):
+    make_build(tmp_path, two_teams())
+    plain, w0 = sitepage.build(tmp_path, NOW, per_team=10)
+    none, w1 = sitepage.build(tmp_path, NOW, per_team=10, gameday_dir=None)
+    assert plain == none and w0 == w1
+    assert all("fc" not in g for g in plain["games"])
+    assert all("rs" not in p.get("inj", {}) for p in plain["players"])
+    args = ["--build-dir", str(tmp_path), "--templates", str(TEMPLATES), "--now", NOW.isoformat()]
+    assert sitepage.main(args) == 0
+    assert "games_with_gameday_rows" not in json.loads((tmp_path / "site_info.json").read_text())
+
+
+def test_gameday_rows_replace_ahead_rows_and_the_rest_stay(tmp_path):
+    ahead = two_teams()
+    ahead[1] |= {"injury_listed": True, "injury_status": "Out", "injury_out": True}  # ESPN: Out
+    ahead[2] |= {"teammates_out": "Devin Vassell"}
+    gd = [gd_row(ahead[0]), gd_row(ahead[1], state="Available"),
+          gd_row(ahead[2], state="Doubtful", listed_out=True)]  # fmt: skip
+    data, warnings = gd_build(tmp_path, ahead, gd)
+    assert warnings == ["no lines.json: the page is built without sportsbook lines"]
+    by = {p["n"]: p for p in data["players"]}
+    assert by["Jayson Tatum"]["s"]["pts"] == [38, 39, 40, 41, 42]  # 36 + 2 shift, then + i
+    assert by["Jayson Tatum"]["c"]["c20"] == 0.6
+    assert "inj" not in by["Sam Hauser"]  # the NBA report says Available: ESPN's entry is replaced
+    wemby = by["Victor Wembanyama"]
+    assert wemby["inj"]["rs"] == "Doubtful" and wemby["inj"]["out"] is True
+    assert "wo" not in wemby and "u" not in wemby  # the ahead redo belongs to the ahead forecast
+    assert data["games"][0]["fc"] == {"k": "gameday", "c": "six", "ru": REPORT, "ns": []}
+    # a player absent from the file keeps the ahead row; so does a game absent from the file
+    other = [
+        forecast_row("9", "Z Z", "Utah Jazz", "Miami Heat", "home", 30, "g2"),
+        forecast_row("8", "Y Y", "Miami Heat", "Utah Jazz", "away", 30, "g2"),
+    ]
+    data, _ = gd_build(tmp_path, ahead + other, gd[:2])
+    by = {p["n"]: p for p in data["players"]}
+    assert by["Victor Wembanyama"]["s"]["pts"] == [33, 34, 35, 36, 37]
+    assert by["Z Z"]["s"]["pts"] == [30, 31, 32, 33, 34]
+    fcs = {g["id"]: g["fc"]["k"] for g in data["games"]}
+    assert fcs == {"g1": "gameday", "g2": "ahead"}
+
+
+def test_not_submitted_team_keeps_espn_entry_and_is_named(tmp_path):
+    ahead = two_teams()
+    ahead[0] |= {"injury_listed": True, "injury_status": "Day-To-Day", "injury_out": False}
+    gd = [gd_row(ahead[0], submitted=False), gd_row(ahead[2], state="Questionable")]
+    data, _ = gd_build(tmp_path, ahead, gd)
+    by = {p["n"]: p for p in data["players"]}
+    assert by["Jayson Tatum"]["inj"]["st"] == "Day-To-Day" and "rs" not in by["Jayson Tatum"]["inj"]
+    assert by["Victor Wembanyama"]["inj"] == {"st": "Questionable", "rs": "Questionable",
+                                              "what": "", "back": "", "note": "",
+                                              "season": False, "out": False}  # fmt: skip
+    assert data["games"][0]["fc"]["ns"] == ["Boston Celtics"]
+
+
+def test_teams_not_submitted_is_read_from_the_info_gamedaylive_writes(tmp_path):
+    ahead = two_teams()
+    make_build(tmp_path, ahead)
+    d = make_gameday(tmp_path, [gd_row(ahead[0])])
+    info = json.loads((d / "gameday_info.json").read_text())
+    info["games"] = {"g1": {"kind": "gameday", "cut": "six",
+                            "teams_not_submitted": ["San Antonio Spurs"]}}  # fmt: skip
+    (d / "gameday_info.json").write_text(json.dumps(info))
+    now = datetime(2026, 12, 11, 17, 40, tzinfo=UTC)
+    data, _ = sitepage.build(tmp_path, now, per_team=10, gameday_dir=d)
+    assert data["games"][0]["fc"]["ns"] == ["San Antonio Spurs"]
+
+
+def test_gameday_file_not_used_when_stale_or_other_day(tmp_path):
+    ahead = two_teams()
+    make_build(tmp_path, ahead)
+    gd = [gd_row(ahead[0])]
+    now = datetime(2026, 12, 11, 17, 40, tzinfo=UTC)
+    for kwargs, text in (
+        ({"as_of": "2026-12-10"}, "as-of day"),
+        ({"now_utc": "2026-12-10T17:30:00+00:00"}, "not made today"),
+        ({"now_utc": "2026-12-11T18:30:00+00:00"}, "after this build"),
+        ({"stale": True}, "stale"),
+    ):
+        d = make_gameday(tmp_path, gd, **kwargs)
+        data, warnings = sitepage.build(tmp_path, now, per_team=10, gameday_dir=d)
+        assert any(text in w for w in warnings), (kwargs, warnings)
+        assert data["games"][0]["fc"] == {"k": "ahead"}
+        assert data["players"][1]["s"]["pts"] == [36, 37, 38, 39, 40]
+    data, warnings = sitepage.build(tmp_path, now, per_team=10, gameday_dir=tmp_path / "none")
+    assert any("no game-day forecast" in w for w in warnings)
+
+
+def test_game_past_its_tip_gets_no_game_day_row(tmp_path):
+    ahead = two_teams()
+    ahead[0]["tip_utc"] = ahead[1]["tip_utc"] = ahead[2]["tip_utc"] = "2026-12-11T17:50:00+00:00"
+    gd = [gd_row(r) for r in ahead]
+    for g in gd:
+        g["tip_utc"] = "2026-12-11T17:20:00+00:00"  # the file says tipped; the page must not use it
+    data, _ = gd_build(tmp_path, ahead, gd)
+    assert data["games"][0]["fc"] == {"k": "ahead"}
+
+
+def run_dom(page: Path) -> dict:
+    out = subprocess.run(["node", str(Path(__file__).parent / "sitepage_dom.js"), str(page)],
+                         capture_output=True, text=True, check=True).stdout  # fmt: skip
+    return json.loads(out.strip().splitlines()[-1])
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_page_script_runs_for_ahead_gameday_and_mixed_days(tmp_path):
+    ahead = two_teams() + [
+        forecast_row("9", "Z Z", "Utah Jazz", "Miami Heat", "home", 30, "g2"),
+        forecast_row("8", "Y Y", "Miami Heat", "Utah Jazz", "away", 30, "g2"),
+    ]
+    ahead[2] |= {"teammates_out": "Devin Vassell", "missed_last": 3.0}
+    ahead[3] |= {"injury_listed": True, "injury_status": "Out", "injury_out": True}
+    gd = [gd_row(ahead[0], state="Questionable"), gd_row(ahead[1], state="Out", listed_out=True),
+          gd_row(ahead[2], state="Doubtful", listed_out=True, submitted=True)]  # fmt: skip
+    gd[0]["cut"] = "eve"
+    runs = {}
+    for name, rows in (("ahead", None), ("gameday", ahead[:3]), ("mixed", ahead)):
+        out = tmp_path / name
+        out.mkdir()
+        make_build(out, rows if rows is not None and name == "mixed" else ahead[:3])
+        if name != "ahead":
+            d = make_gameday(out, gd)
+        args = ["--build-dir", str(out), "--templates", str(TEMPLATES),
+                "--now", "2026-12-11T17:40:00+00:00"]  # fmt: skip
+        if name != "ahead":
+            args += ["--gameday-dir", str(d)]
+        assert sitepage.main(args) == 0
+        page = out / "public" / "nba" / "index.html"
+        res = run_dom(page)
+        assert res["errors"] == [], res["errors"]
+        assert res["cards"] > 0 and res["details"] > 0
+        runs[name] = res
+    # a player the NBA report lists Out or Doubtful: his row is the name and the word, no range,
+    # and his opened detail holds no table
+    listed = ["Sam Hauser *Out", "Victor Wembanyama *Doubtful"]
+    for name, more in (("gameday", []), ("mixed", ["Z Z *Out"])):  # Z Z: ESPN's, an ahead game
+        assert runs[name]["out_with_range"] == 0
+        assert sorted(runs[name]["out_rows"]) == sorted(listed + more)
+    words = " ".join(" ".join([r["legend"], r["status"], *r["lines"]]) for r in runs.values())
+    for banned in ("DraftKings", "FanDuel", "BetMGM", "Caesars", "bet365", "ESPN BET", "Fanatics",
+                   "our pick", "best bet", "wager", "bet on", "take the over", "take the under",
+                   "lean over", "lean under"):  # fmt: skip
+        assert banned.lower() not in words.lower(), banned
+    assert runs["ahead"]["lines"][0] == "Made days ahead from earlier games."
+    assert "lowered slightly" in runs["ahead"]["legend"]
+    assert runs["gameday"]["lines"][0].startswith("Updated from the NBA injury report")
+    assert "lowered slightly" not in runs["gameday"]["legend"]
+    assert "made again from the latest NBA injury report" in runs["gameday"]["legend"]
+    assert "lowered slightly" in runs["mixed"]["legend"]
+    assert "Updated" in runs["mixed"]["legend"]

@@ -487,12 +487,15 @@ def report_time(text: str, fallback: pd.Timestamp) -> pd.Timestamp:
     return pd.Timestamp(t).tz_localize(ET)
 
 
-def parse_pdf(path: Path) -> tuple[pd.DataFrame, dict]:
+def parse_pdf(path: Path, check: bool = True) -> tuple[pd.DataFrame, dict]:
+    """check=False skips the after-2025-06-30 guard; only nbaprops.gamedayreports passes it
+    (its own guard covers 2025-26 and 2026-27 inputs, which are never scored)."""
     import pdfplumber
 
     s = path.stem.removeprefix("Injury-Report_")
     stamp_ts = parse_stamp(s)
-    guard(stamp_ts.date())
+    if check:
+        guard(stamp_ts.date())
     pages, title, layout, head = [], "", "table", None
     with pdfplumber.open(path) as pdf:
         for p in pdf.pages:
