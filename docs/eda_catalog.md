@@ -6589,3 +6589,233 @@ Decision: Steve's, not made. What the numbers say: a morning read of the injury 
 the tip-off model a third of the points gap on mean miss and nothing reliable on minutes; the
 starting five is worth more than the report (about 0.29 minutes and 0.06 points at every cut);
 the game line is not worth an Odds API pull.
+
+## Part R: the tip-off model refitted on game-day inputs (2026-12-14, draft)
+
+- **Expected (written 2026-12-13 before the run, `docs/plan_tipoff_gameday.md` section 7).** Six-hour
+  cut: minutes 4.45 to 4.60 (4.71 in step 1; 4.42 with the true five), points 4.40 to 4.44 (4.455
+  in step 1), the low lean gone, ranges back near 80%. Evening cut: minutes level with or a little
+  better than the ahead model (4.73), points 4.44 to 4.47. Confirmed five: no change from the frozen
+  model (4.33 and 4.38). The single any-time model level with the per-cut fits. Against the
+  closing line the gap narrows step by step through the day; against the line posted at the same
+  time it stays roughly level. Starters model: agreement 93% to 95% against 91%. Landed: six-hour
+  minutes 4.575 (inside); six-hour points 4.450 (just outside, 0.01 high); lean gone (+0.10 minutes,
+  +0.004 points against -0.456 and -0.264); ranges 81.5% minutes (inside) and 78.8% points (not
+  moved from the ahead model's 78.6%, so not "near 80%"); evening minutes 4.619, 0.114 better than
+  the ahead model (more than expected), evening points 4.462 (inside); confirmed five 4.341 and
+  4.392, 0.015 minutes and 0.009 points behind the frozen model (not "no change"); any-time level
+  with per-cut except late (below); the line gap narrows against the close but not against the same-time
+  line (below); starters 93% to 95% only on the wider row set (below).
+- **Observed, review and decision.**
+
+Three new modules (uncommitted, with tests): `nbaprops.starters` (a starters model: chance a player
+starts, from the report state and his role), `nbaprops.gameday` (game-day features for 2018-19 to
+2024-25 at four cuts) and `nbaprops.gamedayfit` (fits, prune, walk-forward, ranges, ladder). The cuts
+are "eve" (last report printed the evening before), "six" (last report 6+ hours before tip), "last"
+(last report 30+ minutes before tip) and "conf" (the confirmed five, so the true starting five is
+known). There is no "morning" report cut; the plan's morning, open and closing lines are line
+snapshots, paired with the cuts only approximately. The game market group is dropped (Steve,
+2026-12-13). 112 game-day features in five groups: availability 22, teammates out 58, and three new
+groups, starters 5, weighted absence 17 (absences weighted by what the absent player supplies) and
+report detail 10 (report state, reason, days listed, hours from report to tip), 32 new in all; the
+rest of the 922 wide features are unchanged. Rebuilt on true inputs they equal the stored
+`features_wide` columns exactly (largest difference 0.0; 22,252 rows, 80 features, a sample of games
+of every season). The tip-off model's minutes and four rate models are refitted (boosted trees,
+frozen kept lists plus the new groups, tuned settings as frozen).
+
+Data. The pulls of step 1 were finished: 3,164 + 2,457 + 670 = 6,291 report PDFs, parsed and matched
+into `data/sameday/tidy_view` (step 1's six files backed up in `tidy_view_step1_backup`). Rows matched
+100% for 2020-21 to 2023-24 and 99.88% for 2024-25 (two G League names, 201 rows). Regular-season
+team-games whose team had not submitted at the cut, 2020-21 to 2024-25: eve 23.2%, 16.9%, 16.1%,
+17.0%, 18.4%; six 11.8%, 7.2%, 8.1%, 8.3%, 11.1%; last 0.6%, 0.0%, 0.0%, 0.0%, 0.2%. 176 of 521
+six-hour slots of 2020-21 have no report at the slot (only 1, 5 and 8 PM stamps existed); those games
+use the latest earlier report. Plan mismatches settled before the build: "all nine seasons" is six
+training seasons (2018-19 to 2023-24), four with reports; Part O's chance of appearing had no
+six-hour cut, so `gameday` fits its own walk-forward chance (fixed chances by state for 2018-19 to
+2020-21; a fallback rule in 2019 and 2020).
+
+The starters model, 2024-25 (`starters_scores.csv`). Top-five agreement per team-game, eve / six /
+last, model against the stand-in ("started his last game and not listed out"):
+
+| row set | model | stand-in |
+|---|---|---|
+| every roster row (43,478 to 44,477 rows) | 93.1% / 93.7% / 95.4% | 91.2% / 91.7% / 93.4% |
+| players who appeared (26,354 rows) | 91.5% / 91.8% / 92.6% | 91.0% / 91.2% / 91.4% |
+
+Log loss on every roster row 0.188 / 0.171 / 0.129 against the clipped stand-in's 0.363 / 0.344 /
+0.278. The 93% to 95% in the expectation is met only on every roster row, where many rows are players
+who do not appear and are easy non-starters. Like for like with step 1's 91% (players who appeared)
+the gain is +0.6 / +0.7 / +1.2 points (95% over game dates +0.3 to +0.9, +0.4 to +1.0, +0.8 to +1.5).
+The 26,354 is not 26,331: 23 player-games have two roster rows (a player who changed teams and meets
+his old team inside its 10-game roster window), counted twice; joined on team as well the figures
+are 91.5% / 91.9% / 92.6% against 91.0% / 91.2% / 91.4%. The features join on game, team and player
+and are not affected.
+
+The chance of appearing (`appear_scores.csv`, 2024-25, log loss, rotation players with a usable
+report): eve 0.184 against 0.663 for fixed chances by state on the same 23,331 rows; six 0.158
+against 0.572 (25,415); last 0.089 against 0.439 (28,535). With fallback rows included and clipped to
+[0.02, 0.98]: 0.246, 0.197, 0.094 on 28,535 rows. (Part O's figures, 0.322 and 0.296 at two evening
+cuts, are a different row set and fit.)
+
+Designs and the winner. Four designs were fitted, each at four cuts: `percut_six6` (a separate fit per
+cut, training 2018-19 to 2023-24), `percut_four` (per cut, the four seasons with reports), `anytime_six6`
+(one fit over all cuts, six seasons) and `anytime_four` (one fit, four seasons). Average of mean miss
+over the four cuts as a ratio to the ahead model (lower is better): 0.9679, 0.9689, 0.9695, 0.9702,
+so `percut_six6` is the winner and is the "refit" below. The differences are small. By bootstrap
+over game dates, `percut_six6` has the lowest ratio in 98.3% of draws against `percut_four` (-0.0010,
+interval -0.0020 to -0.0001) and in 100% against the two any-time fits (-0.0016 and -0.0023). Per-cut
+against any-time is distinguishable only at the last report (minutes -0.021, points -0.013) and the
+confirmed five (-0.013, -0.007); at eve and six they are level. Six seasons against four is at the edge
+of noise (clear only on minutes at eve and conf, about 0.010). Every fit is one seed, so fit-to-fit
+noise is not measured. The any-time fits peaked at 14.9 GB and 12.1 GB (per-cut 6.4 GB).
+
+The ladder, 2024-25, 26,331 regular-season player-games, the same rows for every line. Lean is
+prediction minus actual (positive = forecast high). Inside 10-90 uses the walk-forward range settings
+(fitted on the refit's own walk-forward predictions of 2020-21 to 2023-24); for the ahead model and
+the tip-off model on after-the-fact inputs it is copied from step 1's `scores.csv`. "Step 1" is the
+frozen tip-off model on stand-in inputs, no market; "after-the-fact" is the frozen model on box-score
+inputs.
+
+| minutes | mean miss | RMSE | pinball 10-90 | inside 10-90 | lean |
+|---|---|---|---|---|---|
+| Ahead model | 4.733 | 6.216 | 1.077 | 81.2% | +0.035 |
+| Step 1, evening / six-hour / last report | 4.769 / 4.706 / 4.588 | 6.358 / 6.244 / 6.018 | 1.120 / 1.096 / 1.050 | 77.6% / 78.1% / 79.2% | -0.532 / -0.456 / -0.041 |
+| Refit, evening report | 4.619 | 6.044 | 1.050 | 81.4% | +0.097 |
+| Refit, six-hour report | 4.575 | 5.987 | 1.040 | 81.5% | +0.101 |
+| Refit, last report | 4.463 | 5.816 | 1.011 | 81.7% | +0.161 |
+| Refit, confirmed five | 4.341 | 5.634 | 0.977 | 81.6% | +0.186 |
+| Tip-off model, after-the-fact inputs | 4.313 | 5.604 | 0.974 | 81.6% | +0.138 |
+
+| points | mean miss | RMSE | pinball 10-90 | inside 10-90 | lean |
+|---|---|---|---|---|---|
+| Ahead model | 4.497 | 5.887 | 0.983 | 78.6% | -0.041 |
+| Step 1, evening / six-hour / last report | 4.469 / 4.455 / 4.433 | 5.906 / 5.877 / 5.819 | 0.990 / 0.983 / 0.971 | 77.3% / 77.4% / 78.1% | -0.303 / -0.264 / -0.020 |
+| Refit, evening report | 4.462 | 5.840 | 0.974 | 78.7% | +0.009 |
+| Refit, six-hour report | 4.450 | 5.825 | 0.971 | 78.8% | +0.004 |
+| Refit, last report | 4.415 | 5.782 | 0.963 | 78.8% | +0.033 |
+| Refit, confirmed five | 4.392 | 5.754 | 0.957 | 78.6% | +0.055 |
+| Tip-off model, after-the-fact inputs | 4.379 | 5.746 | 0.955 | 78.5% | -0.033 |
+
+Mean miss for all seven series (ahead model; refit at eve / six / last / conf; after-the-fact):
+
+| series | ahead | eve | six | last | conf | after-the-fact |
+|---|---|---|---|---|---|---|
+| minutes | 4.733 | 4.619 | 4.575 | 4.463 | 4.341 | 4.313 |
+| points | 4.497 | 4.462 | 4.450 | 4.415 | 4.392 | 4.379 |
+| rebounds | 1.877 | 1.865 | 1.861 | 1.847 | 1.833 | 1.832 |
+| assists | 1.312 | 1.308 | 1.305 | 1.298 | 1.293 | 1.293 |
+| threes | 0.884 | 0.881 | 0.881 | 0.878 | 0.875 | 0.873 |
+| points + rebounds | 5.425 | 5.373 | 5.352 | 5.301 | 5.253 | 5.238 |
+| points + rebounds + assists | 5.895 | 5.832 | 5.805 | 5.742 | 5.680 | 5.664 |
+
+With the old range settings (from the after-the-fact model's own walk file) the refit's minutes
+ranges were 79.2%, 79.5%, 80.3%, 81.4% inside 10-90 and points 78.0%, 78.1%, 78.5%, 78.5%. Share of
+the ahead-to-after-the-fact gap recovered, refit, mean miss (95% over game dates): minutes eve 27%
+(21 to 32), six 38% (32 to 43), last 64% (58 to 69), conf 93% (91 to 96); points eve 29% (21 to 36),
+six 39% (31 to 46), last 69% (60 to 77), conf 89% (83 to 94). Step 1's six-hour stand-in recovered
+7% of minutes (-3 to 15) and 35% of points. Each step through the day is outside noise (eve to six
+-0.044 minutes, -0.012 points; six to last -0.113 and -0.035; last to conf -0.122 and -0.023).
+
+Against the line (headline line: consensus, main, modal; the line is a yardstick, never an input).
+Mean miss of our point and of the line on rows with that line, percent behind (+) the line. Points:
+
+| version | paired with | rows | ours | line | behind | closing line, 16,789 rows: ours | behind |
+|---|---|---|---|---|---|---|---|
+| Ahead model | open | 9,630 | 5.400 | 5.372 | +0.53% | 5.081 | +2.23% |
+| Refit eve | open | 9,630 | 5.381 | 5.372 | +0.17% | 5.049 | +1.58% |
+| Refit six | morning | 12,948 | 5.191 | 5.158 | +0.64% | 5.041 | +1.43% |
+| Refit last | close | 16,789 | 5.020 | 4.970 | +1.01% | 5.020 | +1.01% |
+| Refit conf | close | 16,789 | 5.007 | 4.970 | +0.74% | 5.007 | +0.74% |
+| After-the-fact | close | 16,789 | 4.995 | 4.970 | +0.49% | 4.995 | +0.49% |
+
+Points + rebounds + assists, closing line (16,227 rows): ahead +3.29%, eve +2.30%, six +1.96%, last
++1.45%, conf +0.78%, after-the-fact +0.59%; against the open (7,445 rows) ahead +0.79%, eve +0.33%;
+against the morning line (12,729) six +0.89%. Against the closing line the gap narrows step by step
+(rebounds, assists and threes show the same order). The same-time gap is not level: on the 9,499
+points rows that have a line at all three timings, eve against the open is +0.18%, six against the
+morning line +0.50%, last against the close +0.89%, conf against the close +0.82%. It widens because
+the line improves more between open and close than our forecast does. Line rows are the players with a
+prop, not all 26,331. The paired_n differs by timing, so the percents cannot be compared down the
+column. Our report is usually printed after the line it is paired with (evening report after the open
+snapshot on 75% of rows, median 1.8 hours later; six-hour after the morning line on 92%, 2.7 hours;
+last after the close on 99%), so the same-time comparisons flatter us a little, most at six hours.
+
+Where the six-hour gain sits (refit against step 1's six-hour stand-in version; negative = refit
+better). Minutes -0.131 (-0.164 to -0.101), points -0.005 (-0.016 to +0.006): on points the mean-miss
+gain is inside noise; what the refit fixes is the lean and the squared error (33.93 against 34.54,
+diff -0.62, -0.79 to -0.45). The minutes gain is on rows with a rotation player truly out (-0.170,
+and -0.348 where three or more are out, 27% of rows), on teams with a report (-0.140), in the starters
+chance band 0.05 to 0.50 (-0.371), and on the 8.8% of rows where the stand-in five was wrong for the
+player (-1.7 to -1.8 minutes each). Where the stand-in was right (91.2%) the refit is slightly worse
+than the frozen model (+0.027 minutes, +0.032 points): it hedges on the starter flag. On fallback
+team-games (no report at six hours, 10.8%) it is no better than the ahead model. Against the ahead model
+the six-hour refit is -0.158 minutes (-0.200 to -0.120) and -0.046 points (-0.061 to -0.033); part sits on
+rows with nobody out, where the ahead model leans +1.39 minutes high and the refit +0.73. Among
+players the stand-in has starting, the six-hour refit predicts 17.0, 23.7, 26.9, 31.2 minutes in
+starters-chance bands under 0.2, 0.2 to 0.5, 0.5 to 0.8, 0.8 and over (actual 16.4, 23.1, 26.8, 31.0;
+the frozen model 21.8, 26.2, 28.4, 31.3): the chance carries the starter signal and the flag adds
+little beside it.
+
+Confirmed five. The refit at conf (4.341 and 4.392) is 0.028 minutes (0.016 to 0.040) and 0.013
+points behind the after-the-fact score, and 0.015 minutes (0.004 to 0.026) and 0.009 points
+behind step 1's last report with the true five (4.326 and 4.383, the frozen model on the same inputs),
+so about half the minutes gap to after-the-fact is inputs and half the refit itself. On squared error
+it is level with that bound (31.742 against 31.730 minutes; 33.108 against 33.139 points). The last
+report's out list equals the true list on 80.1% of rows (1.43 rotation players out per team on the
+report, 1.81 true); the frozen model's loss from the difference is all on the other 19.9% (+0.063
+minutes). The refit trained on report-based absences, so it trusts the list a little less: +0.025
+minutes behind the frozen model where the lists agree, 0.027 ahead where they differ. The dropped game
+market costs about 0.008 points and nothing on minutes (frozen model, last report, true five, against
+the morning line).
+
+Pruning (`prune.Pruner`'s method, per cut, judged on 2024-25, the scored season, so optimistic).
+Pruned mean miss, minutes / points: eve 4.624 / 4.460, six 4.575 / 4.453, last 4.461 / 4.417, conf
+4.337 / 4.391. Pruned minus unpruned: minutes +0.005 (-0.002 to +0.011), 0.000, -0.002, -0.004; points
+-0.003, +0.003 (+0.001 to +0.005, pruned worse), +0.002, -0.001. Nothing is better outside noise. At
+six hours the minutes prune kept no round (the full list), so the "pruned" minutes equal the unpruned
+model. Rounds are decided on differences of 0.0005 to 0.003 in miss. Kept: minutes eve 25 of the 32
+new features, six all, last 16, conf 15; points rate eve 5, six 5, last 32 (no round kept), conf 1.
+`team_submitted`, `uses_fallback` and `has_report_archive` score exactly 0 on 2024-25. Quote the
+unpruned winner; the pruned lists are smaller lists with the same score. Group shuffle on the full
+list (percent rise in minutes miss; eve / six / last / conf): form 110 / 111 / 109 / 94; starters 3.3 /
+4.0 / 6.0 / 12.0 (second group at six, last and conf); role 3.5 / 3.3 / 3.5 / 4.7; teammates out 1.8 /
+1.9 / 3.2 / 3.0; availability 1.2 / 1.2 / 1.8 / 8.6; weighted absence 0.5 / 0.9 / 0.9 / 4.2; report
+detail 0.1 / 0.1 / 0.1 / 0.1. On the points rate the new groups are 0.00 to 0.11: they move points
+through minutes. No model is saved, so there is no feature-by-feature rank.
+
+Review. Before the full run (stronger model): no leak. Scrambling box scores moved 0 of 112 features at
+eve, six and last and 23 at conf (the two true starter features and 21 derived from them); a report
+printed after a cut moved 0. Fixed: a full-run-only crash in the frame merge, early stopping on whole
+player-games in the any-time design, the write guard seeing through links, stops on missing or partial
+chance tables, `games_played_season` carried from the previous season, the playmaker roster built from
+earlier games only. Results review: all 266 ladder rows recomputed from the row files with separate code
+(largest difference 0.0 on the scores, 3.4e-14 on the gap table; bootstrap ends within 0.022); every row
+file holds exactly the 26,331 rows; one version (six-hour per-cut fit, and its walk-forward ranges)
+rerun and identical (preds and rows differ by 0.0; tree counts equal). The walk-forward range settings
+use only earlier seasons for each walk fold (no leak); the walk fits include play-in and playoff games
+while the scored rows are regular season only; walk miss on minutes at six is 4.78, 4.79, 4.73, 4.64
+by season, wider than 4.575, so the ranges come out slightly wide for minutes. Did not reproduce:
+nothing. Not recomputable from row files: the inside 10-90 of the ahead and after-the-fact rows (step
+1's positions were not kept). `ladder.md` needs a key for its labels, range_method and paired timing
+before it is quoted (it lists winner rows twice, old and walk settings).
+
+Read with care. 2024-25 is the season the frozen kept lists were chosen on and also the season the
+design choice and the pruned lists were chosen on, so every figure is a development result; the test
+seasons were not read. The confirmed five knows the true starting five. Line rows are players with a
+prop, differ by timing, and the cut-to-snapshot pairing is approximate (our report is usually later).
+Points moved far less than minutes: the refit's gain on points mean miss is 0.03 to 0.10 at most.
+One seed per fit. Peak memory of the any-time fits was over the 10 GB rule (they
+ran alone).
+
+Open: a refit on the true absences beside the report-based ones; the confirmed five from a live source
+30 minutes before tip, and ESPN statuses mapped to report states; a game-day job and nightly refresh of
+the features; the in-game plan (`docs/plan_ingame_live.md`); test seasons not scored (settings are
+frozen from this run only when Steve says so); the starters model's 23 double-counted rows and the
+`ladder.md` fixes above; a spread and total pull stays unbuilt.
+
+Decision: Steve's, not made. What the numbers say: the refit gives the evening and six-hour cuts a
+minutes gain of 0.11 to 0.16 over the ahead model and 0.13 to 0.15 over step 1's stand-in, almost
+all of it where the stand-in five was wrong, and a points gain that is mostly the lean and range
+fixed, not a lower miss. Per-cut fits on six seasons are marginally the best design and the pruned
+lists add nothing. Against the closing line the gap narrows from 2.2% to 0.7% on points through
+the day, but against the line posted at the same time it does not close.

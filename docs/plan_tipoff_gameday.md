@@ -57,8 +57,10 @@ On the 26,331 regular-season rows of 2024-25, mean miss, frozen tip-off model:
 
 Free NBA archive PDFs, one request a second, no Odds API. Nothing after 2025-06-30.
 
-- Reports 6+ hours before tip: 2024-25 done (580 files); 2020-21 to 2023-24 pulling
-  (`injhist pull --six-season N`), into `data/injury_reports_nba_six/`.
+- Reports 6+ hours before tip: all five seasons done (2,457 files; `injhist pull --six-season N`),
+  into `data/injury_reports_nba_six/`. Evening pull done too (670 files). All 6,291 PDFs were
+  parsed and matched into the scratch view on 2026-12-13; sections 2 to 8 were run on
+  2026-12-13 and 2026-12-14 (catalog Part R).
 - The latest report of the day before each game day, all five seasons
   (`injhist pull --eve-season N`, 11 PM stamp first, down to 6 PM), into
   `data/injury_reports_nba_eve/`. In step 1 the evening cut used stamps printed 5:30 PM to
