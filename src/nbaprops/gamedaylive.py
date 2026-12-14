@@ -94,6 +94,7 @@ INFO = "gameday_info.json"
 LAST_RUN = "gameday_last_run.json"
 PREPARED = "prepared.json"
 REPORT_COLS = ["report_stamp", "report_ts_utc", "game_date", "team", "status", "pid", "reason_cat"]
+REPORT_TEXT = ["report_stamp", "team", "status", "pid", "reason_cat"]
 STARTER_KEYS = ["espn_game_id", "team", "espn_player_id"]
 PEOPLE = ["espn_game_id", "espn_player_id", "player_name", "team", "opponent", "tip_utc", "season",
           "season_type"]  # fmt: skip
@@ -266,6 +267,11 @@ def reports_for(
         stamps = set().union(*[set(p.report_stamp) for p in parts]) if parts else set()
         parts.append(live[~live.report_stamp.isin(stamps)])
     rep = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=REPORT_COLS)
+    # a live report's ids and names arrive as Python objects (None where a name has no player);
+    # the view's are strings. Joined to the box scores' string ids further on, a mixed column
+    # stops the merge, so every text column is one string type here (a missing id stays missing).
+    for c in REPORT_TEXT:
+        rep[c] = rep[c].astype("str")
     rep = rep[rep.report_ts_utc <= now].reset_index(drop=True)
     assert_reports_before(rep, now)
     return rep

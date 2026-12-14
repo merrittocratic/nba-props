@@ -609,3 +609,41 @@ def test_prepare_refreshes_the_reports_first_and_still_fits_when_that_fails(
     # a failed fit keeps its own exit code
     monkeypatch.setattr(gl, "prepare", lambda args: 1)
     assert gl.main([*argv, "--refresh-reports"]) == 1
+
+
+def test_a_live_report_joins_the_view_with_one_id_type(tmp_path, monkeypatch):
+    """A freshly matched live report carries ids as Python objects (None for a name with no
+    player) and the view carries strings. Left mixed, the join to the box scores' string ids
+    stopped the first live forecast on the Mini (2026-12-14)."""
+    ts = pd.Timestamp("2026-12-03 19:30", tz="UTC")
+    view = pd.DataFrame(
+        {
+            "report_stamp": ["2026-12-02_11_45PM"],
+            "report_ts_utc": [ts - pd.Timedelta(hours=15)],
+            "game_date": [pd.Timestamp("2026-12-03")],
+            "team": ["Team A"],
+            "status": ["Out"],
+            "pid": ["10"],
+            "reason_cat": ["injury or illness"],
+        }
+    ).astype({c: "str" for c in gl.REPORT_TEXT})
+    live = pd.DataFrame(
+        {
+            "report_stamp": ["2026-12-03_02_30PM"] * 2,
+            "report_ts_utc": [ts, ts],
+            "game_date": [pd.Timestamp("2026-12-03")] * 2,
+            "team": ["Team A", "Team A"],
+            "status": ["Questionable", "Out"],
+            "pid": pd.Series(["11", None], dtype=object),
+            "reason_cat": ["rest", "injury or illness"],
+        }
+    )
+    (tmp_path / "injhist_matched.parquet").write_bytes(b"")
+    monkeypatch.setattr(gl, "load_view_reports", lambda d: view)
+    rep = gl.reports_for(tmp_path, ts, live)
+    assert len(rep) == 3 and rep.pid.dtype == view.pid.dtype
+    assert rep.pid.isna().tolist() == [False, False, True]
+    ids = pd.DataFrame({"pid": pd.Series(["10", "11"], dtype="str"), "x": [1, 2]})
+    assert rep.merge(ids, on="pid").x.tolist() == [1, 2]
+    only_live = gl.reports_for(None, ts, live)
+    assert only_live.pid.dtype == view.pid.dtype and len(only_live) == 2
