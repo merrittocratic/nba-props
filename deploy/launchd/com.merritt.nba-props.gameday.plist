@@ -3,7 +3,11 @@
 <!--
   The nightly step of the game-day forecast on the Mac Mini at 05:00 local time, after the nightly
   data refresh (03:15, com.merritt.nba-props.refresh) and the daily forecast (04:30,
-  com.merritt.nba-props.daily): nbaprops.gamedaylive prepare. It builds the rows of today's
+  com.merritt.nba-props.daily): nbaprops.gamedaylive prepare, with the refresh of the reports
+  view first. That first step (gamedayreports refresh) asks the NBA's report server only for the
+  report slots of finished games it does not hold yet (a normal night: a handful of files for the
+  day before, one request every 1.1 s), parses those files and matches the names again; if it fails
+  the fit still runs on the view as it is and the job exits 4. Then it builds the rows of today's
   scheduled games, the game-day training features of every season to yesterday, and fits the
   tip-off model refitted on game-day inputs once for each report cut (eve, six, last: the
   starters model, the appearance model and the five boosted models), saving them under
@@ -15,9 +19,11 @@
   10.9 to 11.2 GB peak on the laptop for the three cuts (measured 2026-12-14, as-of 2026-12-03;
   not measured on the Mini, which has 16 GB; the daily forecast peaks at 9.1 GB there). Needs no Odds API credit; ESPN's scoreboard is read once only when games.parquet does
   not already hold today's schedule. It goes through with-secrets.sh only because that is the
-  repo's launcher. Needs the `model` dependency group, the files of data/gameday (README, "Game-day
-  forecast", one-time setup: the 2019-2025 pieces, the walk files, the dictionary) and the 2026-27
-  injury reports view at data/gameday/reports_view. Not installed by this repo; see README
+  repo's launcher. Needs the `model` and `pdf` dependency groups, the files of data/gameday (README, "Game-day
+  forecast", one-time setup: the 2019-2025 pieces, the walk files, the dictionary) and the
+  injury reports view at data/gameday/reports_view with the report folders it was made from
+  (data/injury_reports_nba*; copy them from the laptop once, or the first night pulls for about
+  40 minutes). Not installed by this repo; see README
   "Scheduling". __REPO__ and __HOME__ are substituted at install time.
 -->
 <plist version="1.0">
@@ -32,10 +38,13 @@
     <string>run</string>
     <string>--group</string>
     <string>model</string>
+    <string>--group</string>
+    <string>pdf</string>
     <string>python</string>
     <string>-m</string>
     <string>nbaprops.gamedaylive</string>
     <string>prepare</string>
+    <string>--refresh-reports</string>
     <string>--tidy-dir</string>
     <string>data/tidy_long</string>
     <string>--gameday-dir</string>

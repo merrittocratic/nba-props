@@ -7065,9 +7065,12 @@ from the script's own prose.
 Nothing installed on the Mini; nothing published. The live path (`--report-from latest`, a request to
 the NBA at forecast time) has not been run end to end, only its parts. The page has not been looked at
 in a real browser. No confirmed-five source. The laptop's game tables stop at 2026-12-03, so no forecast
-for a game not yet played has been made. Nothing refreshes `data/gameday/reports_view` nightly: a nightly
-`gamedayreports` pull, parse and match is needed before `prepare`, and the watch job downloads live
-reports but does not add them to the view. `prepare` peaks near 10.4 to 11.2 GB and the Mini has 16 GB.
+for a game not yet played has been made. The watch job downloads live reports but does not add them to `data/gameday/reports_view`; the nightly
+refresh does (added 2026-12-14 after this entry was drafted: `gamedayreports refresh`, run first by
+`prepare --refresh-reports`; it fetches only the slots of finished games not held, never a slot before
+30 minutes past its cut, parses only the new files and matches again; in a scratch copy with the files
+of 2026-12-02 and 12-03 removed it fetched 18 files and the view came out equal to the full build, 26 s;
+it has not run on the Mini or on a night with new games). `prepare` peaks near 10.4 to 11.2 GB and the Mini has 16 GB.
 A player whose first game for a team is on the as-of day is name-matched from that game's box score in a
 past-date dry run (names only). The refit on the true absences, the test-season score and the spread and
 total pull are still open.

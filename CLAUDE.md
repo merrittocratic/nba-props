@@ -449,9 +449,12 @@ the report's print time; ranges and chances; nothing after tip; 1,152 s and 10.4
 which forecast it shows and shows no range for a player the report lists Out or Doubtful). A poison test
 on real data (the three games of the as-of day removed) gave identical forecasts. Not done: nothing is
 installed on the Mini or published, the live request path has not run end to end, no confirmed-five
-source, no forecast for a game not yet played (the laptop's tables stop at 2026-12-03), nothing refreshes
-the reports view nightly, and the dry-run forecasts were described, not scored. Steve's decision (2026-12-14): adopt the refit for the page. Until the game-day jobs are installed
-on the Mini the page still shows the ahead model.
+source, no forecast for a game not yet played (the laptop's tables stop at 2026-12-03), and
+the dry-run forecasts were described, not scored. The nightly refresh of the reports view was added the
+same day (`gamedayreports refresh`, run first by `prepare --refresh-reports`: new files only, a slot is
+not asked for before its report can exist; checked in a scratch copy against the NBA's server, 18 files
+fetched again, the view equal to the full build). Steve's decision (2026-12-14): adopt the refit for the
+page. Until the game-day jobs are installed on the Mini the page still shows the ahead model.
 
 The absence correction (2026-12-05, catalog F8): `nbaprops.absent.adjust_shift` lowers every
 forecast a little (points 0.35, minutes 0.45) and adds a share of the teammate-out effect
@@ -461,7 +464,8 @@ covers 1 to 20 missed team games.
 
 Not done yet: the tip-off model refitted on game-day inputs: the measurement (catalog Part R) and the
 forecast code, two plists and page option (Part S, laptop and scratch only) are built; what remains is
-installing the jobs on the Mini, a nightly refresh of the reports view, the live path run end to end,
+installing the jobs on the Mini (the nightly refresh of the reports view is written: `gamedayreports refresh`,
+run by `prepare --refresh-reports`), the live path run end to end,
 ESPN statuses mapped to report states, and a confirmed-five source before tip (Steve decided on 2026-12-14 to adopt it for the page;
 `docs/plan_tipoff_gameday.md`), the in-game plan (`docs/plan_ingame_live.md`: the full `livegame --check` tables in the
 catalog, the models scored on late lineups, a second season, in-play prices), a small daily
@@ -529,14 +533,16 @@ tracking data. The possessions table and its sequence model are done
   change, and never link a card before its page answers. The other publishers write only their
   own page and share this publisher's lock (`nbaprops.sitepublish`).
 - **Game-day forecast job** (2026-12-14, catalog Part S; **written, not installed**):
-  `nbaprops.gamedaylive prepare` (plist `deploy/launchd/com.merritt.nba-props.gameday.plist`, 05:00
-  local, after the refresh and `daily`; about 19 minutes and 10.4 GB on the laptop) and `watch` (plist
+  `nbaprops.gamedaylive prepare --refresh-reports` (plist `deploy/launchd/com.merritt.nba-props.gameday.plist`, 05:00
+  local, after the refresh and `daily`; it first runs `gamedayreports refresh`, which fetches only the
+  report files of finished games not held yet, parses those and matches again, and if that fails the fit
+  still runs and the job exits 4; about 19 minutes and 10.4 GB on the laptop) and `watch` (plist
   `deploy/launchd/com.merritt.nba-props.gamedaywatch.plist`, minutes 3, 18, 33 and 48 of every hour;
   one request to the NBA's report server, rewrites its files only when the report or a game's fit
   changed). Output `data/gameday_live/` (`gameday_forecast.parquet` and `.json`, `gameday_info.json`,
   `gameday_last_run.json`). Both share `.refresh.lock`. Before installing, the Mini needs
-  `data/gameday` (2019-2025 pieces and walk files), `data/gameday/reports_view` (made by
-  `gamedayreports pull`, `parse`, `match`, and refreshed nightly, which nothing does yet), the
+  `data/gameday` (2019-2025 pieces and walk files), `data/gameday/reports_view` and the report folders `data/injury_reports_nba*` (made once by
+  `gamedayreports pull`, `parse`, `match`, or copied from the laptop; kept current by the job), the
   `model` and `pdf` groups, and a memory check against the 10.4 to 11.2 GB peak of `prepare` (the Mini has 16 GB).
   The site plist gets `--gameday-dir data/gameday_live` only when these two are installed.
 - **Early points trial** (2026-12-11 to 2026-12-27, `snapshots.early_kind`): points-only checks
@@ -603,8 +609,9 @@ uv run python -m nbaprops.gamedayreports pull         # NBA report PDFs for 2025
 uv run --group pdf python -m nbaprops.gamedayreports parse   # PDFs to data/gameday/reports_view (8,506 files, 354 s, 0.7 GB)
 uv run --group model python -m nbaprops.gamedayreports match   # match names to players (seconds, 1.2 GB; reads box_scores and games)
 uv run python -m nbaprops.gamedayreports check        # slots, files on disk, missing, parse errors, by season and kind
+uv run --group pdf --group model python -m nbaprops.gamedayreports refresh   # nightly: fetch the report files not held yet, parse only those, match (seconds when little is new; exit 1 on a problem)
 uv run --group pdf python -m nbaprops.gamedayreports latest   # read the latest report now (one request; 07:45 ET read on 2026-12-14: 84 rows)
-uv run --group model python -m nbaprops.gamedaylive prepare --as-of 2026-12-03 --out-dir data/gameday_live   # fits for eve, six, last (1,152 s, 10.4 GB; holds .refresh.lock; a past --as-of is a dry run)
+uv run --group model python -m nbaprops.gamedaylive prepare --as-of 2026-12-03 --out-dir data/gameday_live   # fits for eve, six, last (1,152 s, 10.4 GB; holds .refresh.lock; a past --as-of is a dry run; --refresh-reports runs gamedayreports refresh first, needs --group pdf)
 uv run --group model python -m nbaprops.gamedaylive forecast --as-of 2026-12-03 --now 2026-12-03T19:30:00Z --report-from view --out-dir data/gameday_live   # game-day rows for the moment (13 to 17 s, 6.6 to 6.8 GB)
 uv run --group model python -m nbaprops.gamedaylive watch   # the 15-minute job: reads the latest report (a request unless --report-from view)
 uv run --group model python eda/gameday_vs_absent.py  # refit against the ahead model with the page's absence handling, 2024-25 (245 s, 7.9 GB; --render-only rebuilds summary.md)

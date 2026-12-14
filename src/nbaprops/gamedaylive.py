@@ -35,6 +35,11 @@ frame, the history, the starters or appearance tables; no target column of a sch
 read (the scheduled rows carry none, and the targets of their placeholder rows are blank); no
 report printed after `now` is used; every feature list passes gamedayfit.assert_clean_features.
 
+prepare --refresh-reports (the nightly job passes it) first runs gamedayreports.refresh under the
+same lock: new report files only, parsed and matched into the reports view, summary in
+reports_refresh.json. A problem there is printed as WARN, the fit still runs, and the exit code
+is 4.
+
 Outputs (--out-dir, default data/gameday_live): prepared.json and the model files (prepare);
 gameday_forecast.parquet and .json, gameday_info.json, gameday_last_run.json (forecast). Nothing is
 written under data/tidy_long, data/sameday or data/gameday.
@@ -1087,6 +1092,38 @@ def watch(args) -> int:
     return forecast(args, live=live, quiet=True)
 
 
+REPORTS_REFRESH = "reports_refresh.json"
+
+
+def refresh_reports(args) -> bool:
+    """prepare --refresh-reports: gamedayreports.refresh before the fit, its summary written to
+    <out>/reports_refresh.json. A problem (the NBA's server not answering, a file that does not
+    parse, a missing dependency) is printed and recorded and the fit still runs on the view as it
+    is: a view one night behind costs the report features of one night's games, no fit at all
+    leaves the page on the ahead forecast. Returns False on a problem (prepare then exits 4)."""
+    from nbaprops import gamedayreports as gr
+
+    out = Path(args.out_dir)
+    guard_out(out)
+    out.mkdir(parents=True, exist_ok=True)
+    try:
+        r = gr.refresh(Path(args.tidy_dir), Path(args.data_dir), Path(args.reports_dir))
+    except Exception as e:  # noqa: BLE001 - recorded; the fit below still runs
+        r = {"ok": False, "problems": [f"{type(e).__name__}: {e}"]}
+    r["as_of"] = str(args.as_of)
+    tmp = out / (REPORTS_REFRESH + ".tmp")
+    tmp.write_text(json.dumps(r, indent=1, default=str))
+    tmp.replace(out / REPORTS_REFRESH)
+    pulled, parsed = r.get("pull", {}), r.get("parse", {})
+    say(f"reports refresh: {pulled.get('got', 0)} files fetched in "
+        f"{pulled.get('requests this run', 0)} requests, {parsed.get('files read this run', 0)} "
+        f"parsed, newest report {r.get('newest report in the view')}, "
+        f"{r.get('seconds')} s")  # fmt: skip
+    for line in r["problems"]:
+        say(f"WARN: reports refresh: {line}; the fit uses the view as it is")
+    return bool(r["ok"])
+
+
 # ---------------------------------------------------------------------------------- command line
 
 
@@ -1105,6 +1142,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                     help="forecast: stored reports (view) or the latest live one; "
                     "default view for forecast, latest for watch")  # fmt: skip
     ap.add_argument("--draws", type=int, default=DRAWS)
+    ap.add_argument("--refresh-reports", action="store_true",
+                    help="prepare: first bring the reports view up to date "
+                    "(gamedayreports refresh: new report files only; needs the pdf "
+                    "group)")  # fmt: skip
     return ap.parse_args(argv)
 
 
@@ -1121,7 +1162,9 @@ def main(argv: list[str] | None = None) -> int:
             if not ok:
                 say(f"FAIL: a refresh or daily run holds {Path(args.tidy_dir) / refresh.LOCK_NAME}")
                 return 3
-            return prepare(args)
+            fresh = refresh_reports(args) if args.refresh_reports else True
+            code = prepare(args)
+            return code if code or fresh else 4
     if args.now is None:
         raise SystemExit("forecast needs --now (UTC time)")
     if args.report_from == "latest":

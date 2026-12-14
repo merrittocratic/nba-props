@@ -1005,7 +1005,8 @@ game-day jobs are installed on the Mini the page still shows the ahead model.
 
 - Tip-off model refitted on game-day inputs (catalog Parts R and S): the measurement and the forecast
   code are done. Not done: installing the two game-day plists on the Mini (and a memory check there),
-  a nightly pull, parse and match of the reports into `data/gameday/reports_view`, the live request path
+  the live request path (the nightly refresh of `data/gameday/reports_view` is written:
+  `gamedayreports refresh`, run first by `prepare --refresh-reports`)
   run end to end, the page looked at in a real browser, ESPN statuses mapped to report states, a
   confirmed-five source 30 minutes before tip, a forecast for a game not yet played (the laptop's tables
   stop at 2026-12-03), a refit on the true absences beside the report-based ones, and the test seasons (not

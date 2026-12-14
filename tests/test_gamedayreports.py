@@ -250,3 +250,160 @@ def test_name_pool_before_leaves_out_later_games(tmp_path):
     assert set(whole.pid) == {"10", "11"} and whole.set_index("pid").n["10"] == 2
     cut = gr.name_pool_all(tmp_path, pd.Timestamp("2026-12-03 05:00", tz="UTC"))
     assert set(cut.pid) == {"10"} and cut.n.tolist() == [1]
+
+
+# --------------------------------------------------------------------------- nightly refresh
+
+
+def toy_tidy(tmp_path, days=None):
+    tidy = tmp_path / "tidy"
+    tidy.mkdir(exist_ok=True)
+    days = toy_days() if days is None else days
+    pd.DataFrame({"tip_utc": days.tip_et.dt.tz_convert("UTC"), "season": days.season,
+                  "season_type": 2}).to_parquet(tidy / "games.parquet")  # fmt: skip
+    return tidy
+
+
+def test_a_slot_is_not_asked_for_before_its_report_can_exist(tmp_path, monkeypatch):
+    """The 05:00 job plans today's slots too. Asking for them would record a 403 for a report
+    not printed yet, and a recorded 403 is never asked again."""
+    monkeypatch.setattr(gr, "today_et", lambda: date(2026, 12, 2))
+    monkeypatch.setattr(ih, "PAUSE", 0.0)
+    monkeypatch.setattr(gr, "GamedayFetcher", FakeFetcher)
+    days = toy_days()
+    tidy = toy_tidy(tmp_path, days[days.season == 2027])
+    data = tmp_path / "data"
+    slots = gr.plan_all(gr.schedule(tidy, date(2026, 12, 2)), today=date(2026, 12, 2))
+    now = pd.Timestamp("2026-12-02 05:00").tz_localize(ih.ET)
+    waiting = [s for s in slots if s not in gr.due(slots, now)]
+    # Dec 2 has a noon tip: its near (11:30 AM) and six (6:00 AM) slots are still ahead at 5 AM
+    assert {(s["kind"], s["day"]) for s in waiting} == {("near", date(2026, 12, 2)),
+                                                        ("six", date(2026, 12, 2))}  # fmt: skip
+    half = pd.Timestamp("2026-12-02 06:20").tz_localize(ih.ET)  # 20 minutes after the six cut
+    assert len(gr.due(slots, half)) == len(slots) - 2
+    FakeFetcher.exists = {c for s in slots for c in s["cands"][:1]}
+    FakeFetcher.log = []
+    out = gr.pull(tidy, data, today=date(2026, 12, 2), now=now, quiet=True)
+    assert out["slots not due yet"] == 2 and out["got"] == len(slots) - 2
+    asked = {u.split("Injury-Report_")[1].removesuffix(".pdf") for u in FakeFetcher.log}
+    assert not asked & {c for s in waiting for c in s["cands"]}
+    # later the same day the two slots are due and nothing else is asked for again
+    FakeFetcher.log = []
+    later = pd.Timestamp("2026-12-02 13:00").tz_localize(ih.ET)
+    out = gr.pull(tidy, data, today=date(2026, 12, 2), now=later, quiet=True)
+    assert out["got"] == 2 and out["have"] == len(slots) - 2 and len(FakeFetcher.log) == 2
+
+
+def fake_parse(calls):
+    def one(path):
+        s = gr.stamp_of(gr.Path(path))
+        calls.append(s)
+        ts = ih.parse_stamp(s)
+        df = pd.DataFrame({"report_stamp": [s, s], "report_ts_et": [ts, ts],
+                           "game_date": ["12/01/2026"] * 2, "game_time": ["07:30 (ET)"] * 2,
+                           "team": ["Boston Celtics"] * 2, "player_name": ["A, B", "C, D"],
+                           "status": ["Out", "Questionable"],
+                           "reason": ["Injury/Illness - Knee", "Rest"]})  # fmt: skip
+        return df, {"rows": 2, "layout": "table", "stamp": s, "pages": 1,
+                    "title time": ts.isoformat()}  # fmt: skip
+
+    return one
+
+
+def test_parse_only_new_reads_new_files_only_and_equals_a_full_parse(tmp_path, monkeypatch):
+    calls: list = []
+    monkeypatch.setattr(gr, "_parse_one", fake_parse(calls))
+    monkeypatch.setattr(gr, "today_et", lambda: TODAY)
+    src = tmp_path / "pdfs"
+    src.mkdir()
+    for s in ("2026-12-01_05_30PM", "2026-12-01_11_45PM"):
+        (src / f"Injury-Report_{s}.pdf").write_bytes(b"%PDF")
+    inc, full = tmp_path / "inc", tmp_path / "full"
+    assert gr.parse(inc, [src], workers=1, only_new=True)["files read this run"] == 2
+    # two more files, one of them sorting between the stored ones
+    for s in ("2026-12-01_09_00AM", "2026-12-02_06_00AM"):
+        (src / f"Injury-Report_{s}.pdf").write_bytes(b"%PDF")
+    calls.clear()
+    out = gr.parse(inc, [src], workers=1, only_new=True)
+    assert sorted(calls) == ["2026-12-01_09_00AM", "2026-12-02_06_00AM"]
+    assert out["files read this run"] == 2 and out["rows"] == 8
+    gr.parse(full, [src], workers=1)
+    for f in ("injhist_reports.parquet", "injhist_report_index.parquet"):
+        pd.testing.assert_frame_equal(pd.read_parquet(inc / f), pd.read_parquet(full / f))
+    assert (inc / "injhist_parse_notes.csv").read_text() == (
+        full / "injhist_parse_notes.csv").read_text()  # fmt: skip
+    # nothing new: nothing read, no file rewritten, no temporary file left
+    calls.clear()
+    before = (inc / "injhist_reports.parquet").stat().st_mtime_ns
+    assert gr.parse(inc, [src], workers=1, only_new=True)["files read this run"] == 0
+    assert not calls and (inc / "injhist_reports.parquet").stat().st_mtime_ns == before
+    assert not list(inc.glob("*.tmp"))
+
+
+def test_a_file_that_failed_to_parse_is_read_again(tmp_path, monkeypatch):
+    calls: list = []
+    good = fake_parse(calls)
+    state = {"fail": True}
+
+    def one(path):
+        s = gr.stamp_of(gr.Path(path))
+        if state["fail"] and s == "2026-12-01_11_45PM":
+            calls.append(s)
+            return None, {"stamp": s, "error": "boom"}
+        return good(path)
+
+    monkeypatch.setattr(gr, "_parse_one", one)
+    monkeypatch.setattr(gr, "today_et", lambda: TODAY)
+    src = tmp_path / "pdfs"
+    src.mkdir()
+    for s in ("2026-12-01_05_30PM", "2026-12-01_11_45PM"):
+        (src / f"Injury-Report_{s}.pdf").write_bytes(b"%PDF")
+    view = tmp_path / "view"
+    out = gr.parse(view, [src], workers=1, only_new=True)
+    assert out["files read this run with an error"] == 1 and out["rows"] == 2
+    state["fail"] = False
+    calls.clear()
+    out = gr.parse(view, [src], workers=1, only_new=True)
+    assert calls == ["2026-12-01_11_45PM"] and out["rows"] == 4 and out["files with an error"] == 0
+    assert len(pd.read_parquet(view / "injhist_report_index.parquet")) == 2
+
+
+def test_a_broken_link_in_the_raw_view_is_made_again(tmp_path):
+    src, view = tmp_path / "pdfs", tmp_path / "view"
+    src.mkdir()
+    (src / "Injury-Report_2026-12-01_05_30PM.pdf").write_bytes(b"%PDF")
+    (view / "raw_view").mkdir(parents=True)
+    link = view / "raw_view" / "Injury-Report_2026-12-01_05_30PM.pdf"
+    link.symlink_to(tmp_path / "another_machine" / "gone.pdf")
+    assert gr.build_raw_view(view, [src]) == 1 and link.read_bytes() == b"%PDF"
+    assert gr.build_raw_view(view, [src]) == 0
+
+
+def test_refresh_still_parses_and_matches_when_the_pull_stops(tmp_path, monkeypatch):
+    calls: list = []
+    monkeypatch.setattr(gr, "_parse_one", fake_parse(calls))
+    monkeypatch.setattr(gr, "today_et", lambda: TODAY)
+
+    def stopped(*a, **k):
+        raise RuntimeError("429 Too Many Requests: stopping")
+
+    matched = []
+    rates = pd.DataFrame({"season": [2027], "rows matched": [0.98]})
+    monkeypatch.setattr(gr, "pull", stopped)
+    monkeypatch.setattr(
+        gr, "match", lambda t, v, quiet=False: matched.append(v) or {"rates": rates}
+    )
+    src = tmp_path / "pdfs"
+    src.mkdir()
+    (src / "Injury-Report_2026-12-01_05_30PM.pdf").write_bytes(b"%PDF")
+    view = tmp_path / "view"
+    r = gr.refresh(tmp_path, tmp_path, view, workers=1, sources=[src])
+    assert not r["ok"] and "pull stopped" in r["problems"][0]
+    assert (
+        r["parse"]["files read this run"] == 1 and matched == [view] and r["match"] == {2027: 0.98}
+    )
+    assert r["newest report in the view"].startswith("2026-12-01 17:30")
+    # a clean second night with nothing new: ok, nothing parsed, the match still runs
+    monkeypatch.setattr(gr, "pull", lambda *a, **k: {"got": 0, "requests this run": 0})
+    r = gr.refresh(tmp_path, tmp_path, view, workers=1, sources=[src])
+    assert r["ok"] and r["parse"]["files read this run"] == 0 and len(matched) == 2

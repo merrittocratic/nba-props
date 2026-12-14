@@ -962,7 +962,17 @@ uv run --group pdf python -m nbaprops.gamedayreports parse   # 8,506 files, abou
 uv run --group model python -m nbaprops.gamedayreports match # seconds, 1.2 GB; match rates by season are printed
 uv run python -m nbaprops.gamedayreports check               # slots, files, missing, parse errors
 uv run --group pdf python -m nbaprops.gamedayreports latest  # read the latest report now (one request)
+uv run --group pdf --group model python -m nbaprops.gamedayreports refresh   # nightly: new files only, then parse and match
 ```
+
+After the first build `refresh` keeps the view current: it asks only for the slots of finished games it
+does not hold (and never for a slot before its report can have been printed, 30 minutes past the slot's
+cut), parses only the files the view has not read and matches the names again. Checked on the laptop on
+2026-12-14 in a scratch copy with the report files of 2026-12-02 and 12-03 removed: 18 files fetched
+again and parsed, the view equal to the full build, 26 s and 1.8 GB; a run with nothing new makes no
+request (about 1 s for the pull and parse, plus the match). It exits 1 with FAIL lines if the pull
+stopped or a new file did not parse. On a new machine copy the report folders (`data/injury_reports_nba*`,
+about 0.5 GB) and the six view files from the laptop; the `raw_view` links are made again there.
 
 The pull plans slots from `games.parquet`, so it stops where that table stops (2026-12-03 on the laptop).
 It is allowed for seasons 2026 and 2027 only and only from `ak-static.cms.nba.com`. These reports are
@@ -970,16 +980,19 @@ inputs to a forecast, never scored.
 
 The two jobs (both written, **not installed**; each needs `data/logs` to exist):
 
-- `deploy/launchd/com.merritt.nba-props.gameday.plist` runs `gamedaylive prepare` at 05:00 local, after the
-  refresh (03:15) and `daily` (04:30). It fits the three cuts on data before today: about 19 minutes and
+- `deploy/launchd/com.merritt.nba-props.gameday.plist` runs `gamedaylive prepare --refresh-reports` at
+  05:00 local, after the refresh (03:15) and `daily` (04:30). It first brings `reports_view` up to date
+  (`gamedayreports refresh`, summary in `data/gameday_live/reports_refresh.json`; if that step has a
+  problem it prints WARN, the fit still runs on the view as it is and the job exits 4; it needs the `pdf`
+  group). Then it fits the three cuts on data before today: about 19 minutes and
   10.4 GB on the laptop (the Mini has 16 GB, not measured). It holds `.refresh.lock`; if the lock is
   held it exits 3.
 - `deploy/launchd/com.merritt.nba-props.gamedaywatch.plist` runs `gamedaylive watch` at minutes 3, 18, 33
   and 48 of every hour. It reads the latest report and re-makes `data/gameday_live/gameday_forecast.parquet`
   and `.json`, `gameday_info.json` and `gameday_last_run.json` only when the report's stamp or a game's
   fit changed. A forecast takes 13 to 17 s and 6.6 to 6.8 GB; an unchanged one 1.4 s. It needs the `pdf`
-  group (the live report is a PDF). The watch does not add reports to `reports_view`; a nightly
-  `gamedayreports pull`, `parse` and `match` before `prepare` is still to be set up.
+  group (the live report is a PDF). The watch does not add reports to `reports_view`; the nightly
+  `prepare --refresh-reports` does.
 
 Install each the way the other plists are installed, from the repo root:
 

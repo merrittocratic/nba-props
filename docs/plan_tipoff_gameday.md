@@ -175,8 +175,8 @@ Status 2026-12-14 (catalog Parts R and S):
   (`sitepage --gameday-dir`, built in scratch, not published). The comparison with the ahead model as
   the page shows it is in Part S.
 - Remains: a confirmed-five source 30 minutes before tip (the `conf` cut has no live input); installing
-  the jobs on the Mini and a memory check there; a nightly refresh of `data/gameday/reports_view`
-  (pull, parse and match before `prepare`); the live request path run end to end; ESPN statuses mapped to
+  the jobs on the Mini and a memory check there (the nightly refresh of `data/gameday/reports_view` is
+  written, 2026-12-14: `gamedayreports refresh`, run first by `prepare --refresh-reports`); the live request path run end to end; ESPN statuses mapped to
   report states; a test-season score (the guard is lifted only for the inputs of the production forecast,
   nothing is scored; settings frozen only when Steve says so); the spread and total pull.
 - Decided (Steve, 2026-12-14): the refit is adopted for the page. It goes live when the items above

@@ -571,3 +571,41 @@ def test_dates_are_plain(league):
     assert isinstance(AS_OF, date)
     assert gl.new_seasons(date(2026, 12, 3)) == [2026, 2027]
     assert gl.new_seasons(date(2026, 7, 1)) == [2026]
+
+
+def test_prepare_refreshes_the_reports_first_and_still_fits_when_that_fails(
+    tmp_path, monkeypatch, capsys
+):
+    """prepare --refresh-reports: the reports refresh runs before the fit and under the lock; a
+    refresh problem is recorded, the fit still runs, and the exit code is 4."""
+    from nbaprops import gamedayreports as gr
+
+    order = []
+    result = {"ok": True, "problems": [], "pull": {"got": 3, "requests this run": 4},
+              "parse": {"files read this run": 3}, "seconds": 1.0}  # fmt: skip
+    monkeypatch.setattr(gr, "refresh", lambda *a, **k: order.append("refresh") or dict(result))
+    monkeypatch.setattr(gl, "prepare", lambda args: order.append("fit") or 0)
+    tidy, out = tmp_path / "tidy", tmp_path / "gameday_live"
+    tidy.mkdir()
+    argv = ["prepare", "--as-of", "2026-12-03", "--tidy-dir", str(tidy), "--out-dir", str(out),
+            "--reports-dir", str(tmp_path / "view"), "--data-dir", str(tmp_path)]  # fmt: skip
+    assert gl.main(argv) == 0 and order == ["fit"]  # without the option nothing is refreshed
+    order.clear()
+    assert gl.main([*argv, "--refresh-reports"]) == 0 and order == ["refresh", "fit"]
+    saved = json.loads((out / gl.REPORTS_REFRESH).read_text())
+    assert saved["ok"] and saved["as_of"] == "2026-12-03"
+    result.update(ok=False, problems=["pull stopped: 429"])
+    order.clear()
+    assert gl.main([*argv, "--refresh-reports"]) == 4 and order == ["refresh", "fit"]
+    assert "WARN: reports refresh: pull stopped: 429" in capsys.readouterr().out
+
+    def broken(*a, **k):
+        raise ModuleNotFoundError("No module named 'pdfplumber'")
+
+    monkeypatch.setattr(gr, "refresh", broken)
+    order.clear()
+    assert gl.main([*argv, "--refresh-reports"]) == 4 and order == ["fit"]
+    assert "pdfplumber" in json.loads((out / gl.REPORTS_REFRESH).read_text())["problems"][0]
+    # a failed fit keeps its own exit code
+    monkeypatch.setattr(gl, "prepare", lambda args: 1)
+    assert gl.main([*argv, "--refresh-reports"]) == 1
