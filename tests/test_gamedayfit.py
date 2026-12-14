@@ -309,6 +309,32 @@ def test_gap_share_of_a_version_halfway_is_one_half():
     assert m.lo.iloc[0] <= 0.5 <= m.hi.iloc[0]
 
 
+def test_ladder_text_starts_with_a_key_that_names_the_labels_and_pairings():
+    cols = ["label", "range_method", "n", "mean_miss", "rmse", "pinball_10_90", "pinball",
+            "inside_10_90", "lean", "paired_timing", "paired_n", "paired_ours", "paired_line",
+            "paired_pct", "paired_pct_half", "close_n", "close_ours", "close_line", "close_pct",
+            "close_pct_half"]  # fmt: skip
+    ladder = pd.DataFrame([dict.fromkeys(cols, 1.0) | {"series": s, "label": "x",
+                           "range_method": "old_settings", "paired_timing": "open"}
+                           for s in ("minutes", "pts")])  # fmt: skip
+    text = gfit.render_ladder(ladder, pd.DataFrame())
+    assert text.isascii()
+    head, rest = text.split("## minutes: against outcomes")
+    assert "## Key" in head and text.index("## Key") < text.index("## minutes")
+    for label in (info[2] for info in gfit.YARDSTICKS.values()):
+        assert label.split(":")[0] in head
+    for design in gfit.DESIGNS:
+        assert design in head
+    for cut in gfit.CUTS:
+        assert f"`{cut}`" in head
+    for method in ("step1_old_settings", "old_settings", "walk_settings"):
+        assert method in head
+    assert "appears twice" in head and "`percut_six6_six`" in head and "_pruned" in head
+    assert "only rows with a consensus line" in head
+    for timing in gfit.PAIRED_LINE.values():
+        assert timing in head
+
+
 def test_winner_rule_ranks_complete_designs_by_the_average_ratio():
     rows = []
     for design, ratio in (("a", 1.0), ("b", 0.9), ("c", 0.8)):

@@ -245,6 +245,7 @@ class Context:
         keys = ["team", "team_game_no"]
         self.rot = self.rot.merge(self.tg[[*keys, "espn_game_id"]], on=keys)
         self.rep = load_report_rows(Path(view_dir))
+        self.report_seasons = REPORT_SEASONS  # seasons with an injury report archive
         self.seasons = list(seasons) if seasons else list(range(FIRST_SEASON, VALIDATION + 1))
         if max(self.seasons) > VALIDATION:
             raise ValueError("test seasons (2025-26 on) are not allowed")
@@ -342,7 +343,7 @@ class Context:
         r["state_code"] = np.where(on, r.state_code.fillna(0.0), np.nan)
         r["reason_code"] = np.where(on, r.reason_code.fillna(0.0), np.nan)
         r["hours_to_tip"] = (r.tip_utc - r.report_ts_utc).dt.total_seconds() / 3600
-        r["has_archive"] = float(season in REPORT_SEASONS)
+        r["has_archive"] = float(season in self.report_seasons)
         r["days_listed"] = self._days_listed(r, tgs, cut, season)
         return r[["state_code", "reason_code", "team_submitted", "hours_to_tip", "has_archive",
                   "days_listed"]]  # fmt: skip
@@ -358,7 +359,7 @@ class Context:
         return self._first
 
     def _days_listed(self, r: pd.DataFrame, tgs: pd.DataFrame, cut: str, season: int) -> np.ndarray:
-        if season not in REPORT_SEASONS:
+        if season not in self.report_seasons:
             return np.full(len(r), np.nan)
         first = self._first_listed()
         day = tgs[["espn_game_id", "team", "game_day", "tip_utc"]].copy()
@@ -604,8 +605,15 @@ def score_table(rows: pd.DataFrame, cut: str, scored: pd.DataFrame | None, seaso
     sub["half"] = (sub.chance >= 0.5).astype(float)
     sets = {"model universe (every roster row)": sub}
     if scored is not None:
-        k = ["espn_game_id", "espn_player_id"]
+        # join on team as well: a player who changed teams has a roster row for each team and
+        # meets his old team inside its 10-game roster window, so game and player alone would
+        # count that player-game twice
+        k = ["espn_game_id", "team", "espn_player_id"]
+        if scored.duplicated(k).any():
+            raise AssertionError("scored player rows: a player-game appears twice")
         got = scored[[*k, "starter"]].merge(sub.drop(columns=["season_type"]), on=k, how="left")
+        if len(got) != len(scored):
+            raise AssertionError("the roster join changed the number of scored player rows")
         for c in ("top5", "half", "standin"):
             got[c] = got[c].fillna(0.0)
         got["target"] = got.starter.astype(float)
@@ -633,6 +641,33 @@ def score_table(rows: pd.DataFrame, cut: str, scored: pd.DataFrame | None, seaso
     return out
 
 
+def scored_from_box(tidy: Path, sameday_dir: Path) -> pd.DataFrame:
+    """The scored player rows (the 26,331 regular-season player-games of 2024-25 that step 1
+    scored, data/sameday/rows_ahead.parquet, read only) with team and starter flag from the box
+    score. For a rescore from stored starters_<cut>.parquet: no features_wide, no fit."""
+    ids = ["espn_game_id", "espn_player_id"]
+    keys = pd.read_parquet(Path(sameday_dir) / "rows_ahead.parquet", columns=[*ids, "stat"])
+    keys = keys.loc[keys.stat == "minutes", ids].drop_duplicates()
+    box = pd.read_parquet(Path(tidy) / "box_scores.parquet", columns=[*ids, "team", "starter"])
+    out = keys.merge(box, on=ids, how="left", validate="one_to_one")
+    if out.team.isna().any():
+        raise AssertionError("scored player rows without a box score row")
+    out["starter"] = out.starter.astype(bool)
+    return out
+
+
+def rescore(tidy: Path, sameday_dir: Path, cuts: list[str], out_dir: Path) -> pd.DataFrame:
+    """starters_scores.csv again from the stored starters_<cut>.parquet files (no refit, the
+    parquet files are only read)."""
+    scored = scored_from_box(tidy, sameday_dir)
+    table: list = []
+    for cut in cuts:
+        rows = pd.read_parquet(out_dir / f"starters_{cut}.parquet")
+        check_rows(rows, f"starters_{cut}.parquet")
+        table += score_table(rows, cut, scored, VALIDATION)
+    return pd.DataFrame(table)
+
+
 def fit_and_write(
     ctx_tidy: Path, cuts: list[str], seasons: list[int], out_dir: Path, smoke: bool
 ) -> None:
@@ -640,7 +675,7 @@ def fit_and_write(
     if VALIDATION in seasons:
         base = pd.read_parquet(
             ctx_tidy / "features_wide.parquet",
-            columns=["espn_game_id", "espn_player_id", "season", "season_type", "starting"],
+            columns=["espn_game_id", "espn_player_id", "team", "season", "season_type", "starting"],
             filters=[("season", "=", VALIDATION)],
         )
         base = base[(base.season == VALIDATION) & (base.season_type == 2)]
@@ -687,9 +722,21 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cut", nargs="+", default=list(CUTS), choices=list(CUTS))
     ap.add_argument("--smoke", action="store_true", help="January of each season, 150 games")
     ap.add_argument("--skip-build", action="store_true", help="fit from the pieces already written")
+    ap.add_argument(
+        "--rescore",
+        action="store_true",
+        help="starters_scores.csv again from the stored starters_<cut>.parquet (no fit, seconds)",
+    )
+    ap.add_argument("--sameday-dir", type=Path, default=Path("data/sameday"), help="read only")
     args = ap.parse_args(argv)
     out_dir = args.out_dir or Path("data/gameday/smoke" if args.smoke else "data/gameday")
     guard_path(out_dir)
+    if args.rescore:
+        table = rescore(args.tidy_dir, args.sameday_dir, args.cut, out_dir)
+        write_csv(table, out_dir / "starters_scores.csv")
+        print(table[["cut", "row_set", "method", "n", "agreement", "log_loss"]]
+              .round(4).to_string(index=False), flush=True)  # fmt: skip
+        return 0
     seasons = args.seasons or list(range(FIRST_SEASON, VALIDATION + 1))
     if max(seasons) > VALIDATION:
         raise ValueError("test seasons (2025-26 on) are not allowed")

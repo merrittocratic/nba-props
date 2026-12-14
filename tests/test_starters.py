@@ -117,6 +117,62 @@ def test_top_five_and_scores():
     assert top == 1.0 and stand == pytest.approx(5 / 7)
 
 
+def traded_player_rows():
+    """One game, team A has the players a..f, team B's roster window still lists player f (who
+    changed teams): two roster rows for f in the same game, one per team."""
+    rows = pd.DataFrame(
+        {
+            "espn_game_id": ["g"] * 8,
+            "team": ["A"] * 6 + ["B", "B"],
+            "espn_player_id": list("abcdef") + ["f", "z"],
+            "season": 2025,
+            "season_type": 2,
+            "chance": [0.9, 0.8, 0.7, 0.6, 0.55, 0.1, 0.9, 0.2],
+            "standin": [1, 1, 1, 1, 1, 0, 1, 0],
+            "target": [1, 1, 1, 1, 1, 0, 0, 0],
+        }
+    )
+    scored = pd.DataFrame(  # f appeared for team A only
+        {
+            "espn_game_id": ["g"] * 6,
+            "team": ["A"] * 6,
+            "espn_player_id": list("abcdef"),
+            "starter": [True] * 5 + [False],
+        }
+    )
+    return rows, scored
+
+
+def test_scored_player_rows_count_a_traded_player_once():
+    rows, scored = traded_player_rows()
+    table = pd.DataFrame(st.score_table(rows, "eve", scored, 2025))
+    appeared = table[table.row_set.str.startswith("scored")]
+    assert (appeared.n == 6).all()  # not 7: f has a roster row for each team
+    top = appeared[appeared.method == "model top five per team-game"].agreement.iloc[0]
+    assert top == 1.0  # f's team-A row (chance 0.1, target 0) is the one scored, not team B's
+    with pytest.raises(AssertionError):  # a player-game twice in the scored rows is refused
+        st.score_table(rows, "eve", pd.concat([scored, scored.iloc[[0]]]), 2025)
+
+
+def test_rescore_reads_the_stored_files_and_counts_each_player_game_once(tmp_path):
+    rows, scored = traded_player_rows()
+    out, tidy, same = tmp_path / "out", tmp_path / "tidy", tmp_path / "same"
+    for d in (out, tidy, same):
+        d.mkdir()
+    rows["tip_utc"] = pd.Timestamp("2025-01-05 00:00", tz="UTC")
+    rows.to_parquet(out / "starters_eve.parquet")
+    ids = ["espn_game_id", "espn_player_id"]
+    pd.DataFrame(scored[ids].assign(stat="minutes", variant="ahead")).to_parquet(
+        same / "rows_ahead.parquet"
+    )
+    box = scored.assign(player_name="x")
+    box.to_parquet(tidy / "box_scores.parquet")
+    table = st.rescore(tidy, same, ["eve"], out)
+    appeared = table[table.row_set.str.startswith("scored")]
+    assert (appeared.n == 6).all()
+    assert list(out.glob("*")) == [out / "starters_eve.parquet"]  # nothing written by rescore
+
+
 def test_candidates_use_earlier_games_and_the_report_at_the_cut(tmp_path):
     ctx = make_context(tmp_path)
     cand = ctx.candidates("six", 2024)

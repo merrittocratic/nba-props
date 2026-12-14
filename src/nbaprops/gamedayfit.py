@@ -1151,9 +1151,57 @@ def run_ladder(src: Source, boot: int) -> None:
     print(f"ladder: {len(ladder)} rows, {ladder.version.nunique()} versions", flush=True)
 
 
+LADDER_KEY = """## Key (read this before quoting a number)
+
+Versions (the `label` column):
+- `ahead model`: the day-ahead model, no late groups. `ahead model + absence correction`: the same
+  with the absence correction of catalog F8.
+- `tip-off model on after-the-fact inputs`: the frozen tip-off model fed what the box score says
+  (who started, who was out). A bound, not a forecast anyone could make before tip.
+- `step 1: ...`: the frozen tip-off model on stand-in inputs from the injury report (catalog Part
+  Q). "stand-in five" is "started his team's last game and is not listed out"; "true five (bound)"
+  gives it the real starting five. `step 1: last report, stand-in five, morning line` is the same
+  forecast as the plain last-report row, scored against the morning line by step 1.
+- `refitted <design>, cut <cut>`: the tip-off model refitted on game-day inputs. Designs:
+  `percut_six6` one fit per cut on 2018-19 to 2023-24 (the winner), `percut_four` one fit per cut on
+  the four seasons with reports, `anytime_six6` and `anytime_four` one fit for all cuts. `, pruned`
+  is the same with a shorter feature list.
+- Cuts: `eve` the last report printed the evening before, `six` the last report 6+ hours before
+  tip, `last` the last report 30+ minutes before tip, `conf` the last report plus the confirmed
+  five (the true starting five is known).
+
+`range_method` (how the 10th, 50th and 90th points were made from the point):
+- `step1_old_settings`: step 1's published rows. Their share inside 10-90 is step 1's own number
+  and the 50th point is missing, so `pinball` is blank there and `pinball_10_90` is the common
+  column.
+- `old_settings`: the range settings fitted for the frozen models (`walkforward.parquet`).
+- `walk_settings`: range settings fitted on the refit's own walk-forward predictions of 2020-21 to
+  2023-24. Only the winner (`percut_six6`) has them.
+- The winner appears twice at every cut, once as `old_settings` and once as `walk_settings`:
+  `percut_six6_eve`, `percut_six6_six`, `percut_six6_last`, `percut_six6_conf`, and the same four
+  with `_pruned`. The two rows have the same point, so the same mean miss, RMSE and lean. Only
+  the range columns (`pinball`, `pinball_10_90`, `inside_10_90`) differ. Quote the
+  `walk_settings` row for ranges.
+
+Line columns:
+- Each cut is paired with the line nearest it in time: `eve` with the open, `six` with the morning
+  line, `last` and `conf` with the close. The ahead model is paired with the open and the tip-off
+  model on after-the-fact inputs with the close. `paired_timing` says which.
+- Our report is usually printed after the line it is paired with (evening report after the open on
+  75% of rows, six-hour after the morning line on 92%, last after the close on 99%), so the paired
+  comparison flatters us a little, most at six hours.
+- Line rows are only rows with a consensus line (a player with a posted prop), not all 26,331
+  player-games. `paired_n` and `close_n` differ by timing, so percents cannot be compared down a
+  column; compare versions on the same `close_n` columns.
+- The line is a yardstick, never an input.
+
+"""
+
+
 def render_ladder(ladder: pd.DataFrame, gap: pd.DataFrame) -> str:
     text = [
         "# The ladder: the tip-off model refitted on game-day inputs\n",
+        "\n" + LADDER_KEY,
         "All versions on the same regular-season player-games of 2024-25. A development result:"
         " the kept lists were chosen on this season. Mean miss, RMSE and lean are on the point"
         " (rate x minutes / 36); pinball is the average over the 10th, 50th and 90th points"
