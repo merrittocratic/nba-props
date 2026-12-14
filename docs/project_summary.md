@@ -978,7 +978,7 @@ frozen model on stand-in inputs) is a minutes gain, and it sits on the rows wher
 was wrong. Against the closing line the gap in points narrows through the day; against the line
 posted at the same time it does not. 2024-25 is the season the kept lists, the design and the pruned
 lists were chosen on; the test seasons were not read. The any-time fits peaked at 14.9 and 12.1 GB.
-Adopting it as the forecast is Steve's decision and has not been made.
+Steve's decision (2026-12-14, after the comparison below): adopt it for the page.
 
 ## The game-day forecast built for live use (status 2026-12-14)
 
@@ -998,7 +998,8 @@ fit per moment, eve, six or last, by when the latest report was printed), two pl
 s, 6.6 to 6.8 GB; prepare 1,152 s, 10.4 GB); it was described against the ahead forecast and not scored,
 since those are test-season games. A review found and fixed six defects, one of which blanked playmaker
 features on every scheduled row; its poison test (the games of the as-of day removed) gave identical
-forecasts. Whether to adopt the refit for the page is Steve's decision and has not been made.
+forecasts. Steve's decision (2026-12-14): adopt the refit for the page. Until the
+game-day jobs are installed on the Mini the page still shows the ahead model.
 
 ## What is not done
 
@@ -1007,8 +1008,8 @@ forecasts. Whether to adopt the refit for the page is Steve's decision and has n
   a nightly pull, parse and match of the reports into `data/gameday/reports_view`, the live request path
   run end to end, the page looked at in a real browser, ESPN statuses mapped to report states, a
   confirmed-five source 30 minutes before tip, a forecast for a game not yet played (the laptop's tables
-  stop at 2026-12-03), a refit on the true absences beside the report-based ones, the test seasons (not
-  scored), and Steve's decision to adopt it. The in-game plan is `docs/plan_ingame_live.md`.
+  stop at 2026-12-03), a refit on the true absences beside the report-based ones, and the test seasons (not
+  scored). Steve decided on 2026-12-14 to adopt it for the page. The in-game plan is `docs/plan_ingame_live.md`.
 - Learned game simulator (catalog Part N): the unplayed seconds of a period in the step data
   and a refit (the clock, the game total's level and the overtime rate); in-game runs on a
   second season (the fair rosters exist for the main fold only); a foul count and "cannot

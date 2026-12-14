@@ -7078,5 +7078,6 @@ The orchestrator's (Claude), for Steve to overrule: which fit serves which momen
 chance and chance of appearing follow the walk-forward convention; a player listed Out or Doubtful shows
 his state and no range; where a team has submitted, the NBA report's state replaces ESPN's entry for that
 game; the page uses the game-day file only if made the same Eastern day with a matching as_of; the watch
-plist runs at minutes 3, 18, 33 and 48. Still Steve's and not made: whether to adopt the refit for the
-page at all.
+plist runs at minutes 3, 18, 33 and 48. Steve's decision (2026-12-14, after
+reading this entry): adopt the refit for the page. It goes live when the jobs are installed on the
+Mini; until then the page shows the ahead model.

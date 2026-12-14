@@ -178,8 +178,9 @@ Status 2026-12-14 (catalog Parts R and S):
   the jobs on the Mini and a memory check there; a nightly refresh of `data/gameday/reports_view`
   (pull, parse and match before `prepare`); the live request path run end to end; ESPN statuses mapped to
   report states; a test-season score (the guard is lifted only for the inputs of the production forecast,
-  nothing is scored; settings frozen only when Steve says so); the spread and total pull; Steve's
-  decision on adopting the refit for the page.
+  nothing is scored; settings frozen only when Steve says so); the spread and total pull.
+- Decided (Steve, 2026-12-14): the refit is adopted for the page. It goes live when the items above
+  that the jobs need are done; until then the page shows the ahead model.
 
 ## Rules that bind this
 

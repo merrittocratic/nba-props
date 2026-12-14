@@ -428,8 +428,8 @@ but against the line posted at the same time it does not (0.2% at the evening ag
 0.5% at six hours against the morning line, 0.9% at the last report against the close), and our
 report is usually printed after the line it is paired with. 2024-25 is the season everything was
 chosen on (kept lists, design, pruning); the test seasons were not read. The any-time fits peaked
-at 14.9 and 12.1 GB (per-cut fits 6.4 GB). Whether to adopt it as the forecast is Steve's decision
-and has not been made.
+at 14.9 and 12.1 GB (per-cut fits 6.4 GB). Steve's decision (2026-12-14, after the
+comparison in Part S): adopt it for the page.
 
 The game-day forecast built for live use (2026-12-14, catalog Part S): `eda/gameday_vs_absent.py`
 sets the refit beside the ahead model with the page's absence handling (`absent.adjust_shift`, who is
@@ -450,8 +450,8 @@ which forecast it shows and shows no range for a player the report lists Out or 
 on real data (the three games of the as-of day removed) gave identical forecasts. Not done: nothing is
 installed on the Mini or published, the live request path has not run end to end, no confirmed-five
 source, no forecast for a game not yet played (the laptop's tables stop at 2026-12-03), nothing refreshes
-the reports view nightly, and the dry-run forecasts were described, not scored. Adopting the refit for
-the page is Steve's decision and has not been made.
+the reports view nightly, and the dry-run forecasts were described, not scored. Steve's decision (2026-12-14): adopt the refit for the page. Until the game-day jobs are installed
+on the Mini the page still shows the ahead model.
 
 The absence correction (2026-12-05, catalog F8): `nbaprops.absent.adjust_shift` lowers every
 forecast a little (points 0.35, minutes 0.45) and adds a share of the teammate-out effect
@@ -462,8 +462,8 @@ covers 1 to 20 missed team games.
 Not done yet: the tip-off model refitted on game-day inputs: the measurement (catalog Part R) and the
 forecast code, two plists and page option (Part S, laptop and scratch only) are built; what remains is
 installing the jobs on the Mini, a nightly refresh of the reports view, the live path run end to end,
-ESPN statuses mapped to report states, a confirmed-five source before tip and the decision to adopt it
-(`docs/plan_tipoff_gameday.md`), the in-game plan (`docs/plan_ingame_live.md`: the full `livegame --check` tables in the
+ESPN statuses mapped to report states, and a confirmed-five source before tip (Steve decided on 2026-12-14 to adopt it for the page;
+`docs/plan_tipoff_gameday.md`), the in-game plan (`docs/plan_ingame_live.md`: the full `livegame --check` tables in the
 catalog, the models scored on late lineups, a second season, in-play prices), a small daily
 spread and total pull for yardsticks and the market study (agreed in principle 2026-12-13, cost
 not confirmed with a dry call, not built; `game_lines.parquet` stops at 2026-10-31), the injury work's open items (catalog Part O: how minutes are handed out when a regular is out, the chance in gamenet and the chain, the live ESPN list mapped to the report states, a schedule of report reads), the learned game simulator's open items (catalog Part N: the unplayed seconds of a
