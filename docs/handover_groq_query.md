@@ -7,6 +7,63 @@ and optionally the landing page) backed by Groq's free inference tier.
 
 ---
 
+## Status (Steve and Manfred, 2026-12-13): wanted, queued after the refit
+
+Steve wants a plain-English question box on the site. It is not being built yet: the
+tip-off model refitted on game-day inputs (`docs/plan_tipoff_gameday.md`) comes first.
+Nothing in this file has been built or deployed.
+
+**Do not build the design below as written.** Everything under "Original draft (Earnest)"
+is kept for reference. Three problems were found in it:
+
+1. The Worker is an open proxy. The browser sends both the question and the forecast
+   data, and the Worker puts whatever it receives into the system prompt. Anyone can post
+   their own text to the endpoint and use the key as a free chatbot. The CORS header does
+   not stop a direct request.
+2. The free-tier arithmetic does not hold. It assumes about 1,500 tokens of forecast data
+   per question but allows up to 8,000. Against the limits quoted below (6,000 tokens a
+   minute, 500,000 a day), an 8,000-token question is refused and a 4,000-token one allows
+   about one question a minute for the whole site, roughly 115 a day. The limits themselves
+   have not been checked against Groq's current terms.
+3. Free text from a language model would appear on the page unreviewed. The page shows
+   ranges and chances, no picks and no sportsbook named. A system prompt does not reliably
+   hold that line, and a model sorting a few hundred rows can get the numbers wrong. The
+   draft's own placeholder ("Who has the biggest edge vs. the posted line?") is a picks
+   question.
+
+**The design to build instead**, when its turn comes:
+
+- The model picks the rows and the page shows the numbers. The language model turns the
+  question into a filter and a sort over the forecast table (structured output, checked
+  against a fixed list of columns and operations). The answer is real rows from the
+  published data, with at most one sentence of framing. No number is shown that is not in
+  the data.
+- The browser sends only the question, with a length cap. The Worker reads the forecast
+  data itself from the published site; it never accepts context from the caller.
+- A limit per visitor and a cap for the day, in the Worker, so one visitor cannot use up
+  the allowance.
+- A question outside the data (what to bet, anything about a sportsbook, injury guesses)
+  gets one fixed reply, not a generated one.
+- The key lives only in the Worker's secret store. It is not stored on the Mini: nothing
+  there uses it.
+
+**To settle before building:**
+
+- Provider and cost: check Groq's current free limits, and price a small paid model as
+  the alternative. Say the cost before choosing.
+- Hosting: a `workers.dev` address needs no DNS change. A custom address means moving
+  merrittocracy.org's DNS from Namecheap to Cloudflare, which is a change to a live site
+  and is Steve's decision.
+- Which pages carry the box (NBA only, or the landing page and the NFL page as well).
+- Whether a plain search and sort on the table ships first as the no-model fallback.
+- Once the page carries forecasts through the day, questions about what changed (since
+  the morning, after an injury report) become possible; the data the Worker reads should
+  be shaped with that in mind.
+
+---
+
+# Original draft (Earnest)
+
 ## What we want
 
 Any visitor to merrittocracy.org should be able to type a plain-English question and get
@@ -25,10 +82,10 @@ free-tier infrastructure; we pay nothing at our traffic level.
 
 ```
 Visitor browser
-  → JS widget in nba.template.html
-    → Cloudflare Worker (hides the Groq API key, handles CORS)
-      → Groq API (Llama 3.3 70B, free tier)
-        → answer → browser
+  -> JS widget in nba.template.html
+    -> Cloudflare Worker (hides the Groq API key, handles CORS)
+      -> Groq API (Llama 3.3 70B, free tier)
+        -> answer -> browser
 ```
 
 The site itself stays on GitHub Pages (fully static). The Cloudflare Worker is the only
@@ -52,7 +109,7 @@ server-side piece.
 
 ## Files to create / modify
 
-### 1. `site/query-worker/index.js` — Cloudflare Worker (new)
+### 1. `site/query-worker/index.js` - Cloudflare Worker (new)
 
 ```js
 export default {
@@ -118,12 +175,12 @@ the default `*.workers.dev` URL during development).
 
 ---
 
-### 2. `nbaprops/sitepage.py` — inject query context (modify)
+### 2. `nbaprops/sitepage.py` - inject query context (modify)
 
 At site build time, extract a compact JSON summary from `forecast.json` and
 `lines.json` and embed it as a JS variable in the rendered HTML. Compact means: player
 name, stat, low/mid/high, likelihood (over %), posted line, and book's average line. Not
-the full parquet — just the data the widget needs.
+the full parquet - just the data the widget needs.
 
 Add a helper like:
 
@@ -150,7 +207,7 @@ tonight's games only or top 60 players by projected minutes.
 
 ---
 
-### 3. `site/nba.template.html` — query widget UI (modify)
+### 3. `site/nba.template.html` - query widget UI (modify)
 
 Add a section below the main table (or in a sidebar):
 
@@ -238,10 +295,10 @@ the cost of some answer quality.
 
 ## What this does NOT touch
 
-- The model itself (`nbaprops.*`) — no changes.
-- The capture/live/refresh pipeline — no changes.
-- The site's existing tables and displays — additive only.
-- The boxscore-prophet / NFL page — out of scope for this handover; same pattern could
+- The model itself (`nbaprops.*`) - no changes.
+- The capture/live/refresh pipeline - no changes.
+- The site's existing tables and displays - additive only.
+- The boxscore-prophet / NFL page - out of scope for this handover; same pattern could
   be applied there later with the same Worker endpoint.
 
 ---
@@ -252,5 +309,5 @@ the cost of some answer quality.
    If no, the Worker runs on a `.workers.dev` URL for now (fine for a first version).
 2. Should the query widget appear on the NBA page only, or also the landing page?
 3. Any topics the widget should refuse? (e.g., "do not discuss specific sportsbooks",
-   "no injury speculation beyond what the model data shows") — these go in the system
+   "no injury speculation beyond what the model data shows") - these go in the system
    prompt.
