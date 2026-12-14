@@ -406,16 +406,64 @@ report PDFs (`injhist pull --six-season N` and `--eve-season N`) are in
 `data/injury_reports_nba_six` and `data/injury_reports_nba_eve`, parsed into the scratch view
 `data/sameday/tidy_view`; the injhist files in `data/tidy_long` are the original archive.
 
+The tip-off model refitted on game-day inputs (2026-12-14, catalog Part R): three new modules.
+`nbaprops.starters` is a starters model (the chance a player starts, from the report state and his
+role), `nbaprops.gameday` builds game-day features for 2018-19 to 2024-25 at four cuts (evening
+report, six hours before tip, last report, confirmed five), and `nbaprops.gamedayfit` fits, prunes,
+walks forward and builds the ladder. Four designs were fitted; the winner is one fit per cut on six
+seasons (`percut_six6`), but only by a little: the average mean miss as a ratio to the ahead model is
+0.9679 against 0.9689, 0.9695 and 0.9702, and the cut-by-cut fits beat the any-time fits clearly only
+at the last report and the confirmed five. Pruning added nothing outside noise. Mean miss on 2024-25
+(26,331 regular-season player-games), minutes and points: ahead model 4.733 and 4.497; refit with
+the evening report 4.619 and 4.462, six-hour report 4.575 and 4.450, last report 4.463 and 4.415,
+confirmed five 4.341 and 4.392; the tip-off model on after-the-fact inputs 4.313 and 4.379. The starters model
+agrees with the real top five on 91.5% / 91.9% / 92.6% of team-games at the evening, six-hour and
+last cuts, against 91.0% / 91.2% / 91.4% for the stand-in ("started his last game and not listed
+out"), counting players who appeared (a first table counted 23 traded players twice; fixed and
+rescored from the stored files). The gain over step 1 is a minutes gain (six-hour report: 0.131
+minutes, points inside noise), and it sits on the rows where the stand-in five was wrong; it also
+removes the low lean of step 1. Against the line, the closing-line gap in points narrows through
+the day (ahead model 2.2% behind, evening 1.6%, six-hour 1.4%, last 1.0%, confirmed five 0.7%),
+but against the line posted at the same time it does not (0.2% at the evening against the open,
+0.5% at six hours against the morning line, 0.9% at the last report against the close), and our
+report is usually printed after the line it is paired with. 2024-25 is the season everything was
+chosen on (kept lists, design, pruning); the test seasons were not read. The any-time fits peaked
+at 14.9 and 12.1 GB (per-cut fits 6.4 GB). Whether to adopt it as the forecast is Steve's decision
+and has not been made.
+
+The game-day forecast built for live use (2026-12-14, catalog Part S): `eda/gameday_vs_absent.py`
+sets the refit beside the ahead model with the page's absence handling (`absent.adjust_shift`, who is
+out read from the NBA report at the cut), 2024-25, 26,331 regular-season player-games, mean miss in
+minutes and points. Plain ahead 4.733 and 4.497; ahead with the handling 4.671 and 4.470 at six hours,
+4.614 and 4.459 at the last report; refit 4.575 and 4.450 at six hours, 4.463 and 4.415 at the last
+report. The refit is still ahead of the handling at every cut: six hours minutes -0.096 (-0.118 to
+-0.073) and points -0.019 (-0.030 to -0.010); last report -0.152 and -0.044; threes level at six. The
+handling is worth having (minutes -0.062 and points -0.027 against the plain ahead model at six hours),
+so Part R's gap to the plain model overstated what the page would gain; the expectation of "hardly any
+minutes change" was wrong. Three new pieces, built and dry-run on the laptop only: `nbaprops.gamedayreports`
+(pulls the NBA report files for 2025-26 and 2026-27, which are inputs, never scored; the file name changed
+to quarter-hour stamps in 2026; 8,506 files parsed, 98.1% to 99.2% of rows matched in the new seasons),
+`nbaprops.gamedaylive` (`prepare`, `forecast`, `watch`: the fit for each moment, eve, six or last, by
+the report's print time; ranges and chances; nothing after tip; 1,152 s and 10.4 GB for prepare, 13 to
+17 s and 6.6 to 6.8 GB for a forecast) and `nbaprops.sitepage --gameday-dir` (the page says per game
+which forecast it shows and shows no range for a player the report lists Out or Doubtful). A poison test
+on real data (the three games of the as-of day removed) gave identical forecasts. Not done: nothing is
+installed on the Mini or published, the live request path has not run end to end, no confirmed-five
+source, no forecast for a game not yet played (the laptop's tables stop at 2026-12-03), nothing refreshes
+the reports view nightly, and the dry-run forecasts were described, not scored. Adopting the refit for
+the page is Steve's decision and has not been made.
+
 The absence correction (2026-12-05, catalog F8): `nbaprops.absent.adjust_shift` lowers every
 forecast a little (points 0.35, minutes 0.45) and adds a share of the teammate-out effect
 (points 0.65) where a listed player is out. Fitted on 2020-21 to 2023-24 with absences known
 the day before only; the reader page mockup applies it. The weekly sheet's absence flag now
 covers 1 to 20 missed team games.
 
-Not done yet: the tip-off model refitted on game-day inputs (`docs/plan_tipoff_gameday.md`:
-starters model, game-day features, the ladder against the line at each time of day; then the
-live side: ESPN statuses mapped to report states, a confirmed-five source before tip, a game-day
-job), the in-game plan (`docs/plan_ingame_live.md`: the full `livegame --check` tables in the
+Not done yet: the tip-off model refitted on game-day inputs: the measurement (catalog Part R) and the
+forecast code, two plists and page option (Part S, laptop and scratch only) are built; what remains is
+installing the jobs on the Mini, a nightly refresh of the reports view, the live path run end to end,
+ESPN statuses mapped to report states, a confirmed-five source before tip and the decision to adopt it
+(`docs/plan_tipoff_gameday.md`), the in-game plan (`docs/plan_ingame_live.md`: the full `livegame --check` tables in the
 catalog, the models scored on late lineups, a second season, in-play prices), a small daily
 spread and total pull for yardsticks and the market study (agreed in principle 2026-12-13, cost
 not confirmed with a dry call, not built; `game_lines.parquet` stops at 2026-10-31), the injury work's open items (catalog Part O: how minutes are handed out when a regular is out, the chance in gamenet and the chain, the live ESPN list mapped to the report states, a schedule of report reads), the learned game simulator's open items (catalog Part N: the unplayed seconds of a
@@ -468,15 +516,29 @@ tracking data. The possessions table and its sequence model are done
   `merrittocratic/merrittocratic.github.io`), a brand landing page at the root and the NBA
   ranges under `/nba`. `nbaprops.daily` (04:30) writes the forecast, `nbaprops.sitelines` reads
   the lines for games not yet played from the stored snapshots, `nbaprops.sitepage` fills the
-  templates in `site/` (plist `com.merritt.nba-props.site.plist`, 06:00, 11:25 and hourly 13:25 to 22:25). None of the
-  three plists (refresh, daily, site) was installed as of 2026-12-12; the site was first published by hand from the Mini that day;
-  `docs/handover_site.md` has the state. The page shows ranges, chances, the books' average
+  templates in `site/` (plist `com.merritt.nba-props.site.plist`, 06:00, 11:25 and hourly 13:25 to 22:25). As of
+  2026-12-12 none of the three plists (refresh, daily, site) was installed, and the site was first
+  published by hand from the Mini that day. The site repo's commit list (checked from the laptop on
+  2026-12-14) shows a published build every hour on 2026-12-13 and at 11:00 UTC on 2026-12-14, so
+  the site job is running on the Mini. Whether the refresh and daily jobs are installed was not
+  checked from the laptop. `docs/handover_site.md` has the state. The page shows ranges, chances, the books' average
   line and the friendliest posted number as a shopping aid: no picks, no sportsbook named.
   The landing page (`site/index.template.html`) belongs to this repo, whichever repo builds a
   section: when another repo's page goes live (NFL from `boxscore-prophet` at `/nfl`, live
   2026-12-13; golf and college football later), turn its card here into a link in the same
   change, and never link a card before its page answers. The other publishers write only their
   own page and share this publisher's lock (`nbaprops.sitepublish`).
+- **Game-day forecast job** (2026-12-14, catalog Part S; **written, not installed**):
+  `nbaprops.gamedaylive prepare` (plist `deploy/launchd/com.merritt.nba-props.gameday.plist`, 05:00
+  local, after the refresh and `daily`; about 19 minutes and 10.4 GB on the laptop) and `watch` (plist
+  `deploy/launchd/com.merritt.nba-props.gamedaywatch.plist`, minutes 3, 18, 33 and 48 of every hour;
+  one request to the NBA's report server, rewrites its files only when the report or a game's fit
+  changed). Output `data/gameday_live/` (`gameday_forecast.parquet` and `.json`, `gameday_info.json`,
+  `gameday_last_run.json`). Both share `.refresh.lock`. Before installing, the Mini needs
+  `data/gameday` (2019-2025 pieces and walk files), `data/gameday/reports_view` (made by
+  `gamedayreports pull`, `parse`, `match`, and refreshed nightly, which nothing does yet), the
+  `model` and `pdf` groups, and a memory check against the 10.4 to 11.2 GB peak of `prepare` (the Mini has 16 GB).
+  The site plist gets `--gameday-dir data/gameday_live` only when these two are installed.
 - **Early points trial** (2026-12-11 to 2026-12-27, `snapshots.early_kind`): points-only checks
   at US books every 2 hours from 48 to 30 hours before tip, free when no line exists, to learn
   how early any book posts. It ends by itself; read the result from the Mini's manifest after.
@@ -537,10 +599,24 @@ uv run python -m nbaprops.refresh --data-dir data --data-dir ~/nba-props-history
 uv run --group model python -m nbaprops.daily --tidy-dir data/tidy_long --injuries-dir data   # daily forecast for the public page (Mini, after the refresh): data/site_build/forecast.*
 uv run python -m nbaprops.sitepage --build-dir data/site_build --data-dir data   # public pages: reads the lines from stored snapshots (nbaprops.sitelines, no request), writes data/site_build/public; laptop: --data-dir data/mini
 uv run --group model python -m nbaprops.sameday --tidy-dir data/tidy_long --out-dir data/sameday --variant six_nomarket   # tip-off model on game-day inputs, 2024-25 (about 9 minutes for one variant, 10 GB; several names share one fit; --variant all about 100 minutes)
+uv run python -m nbaprops.gamedayreports pull         # NBA report PDFs for 2025-26 and 2026-27 (2,416 slots, 2,404 s on 2026-12-14; resumable; --season, --dry-run, --limit)
+uv run --group pdf python -m nbaprops.gamedayreports parse   # PDFs to data/gameday/reports_view (8,506 files, 354 s, 0.7 GB)
+uv run --group model python -m nbaprops.gamedayreports match   # match names to players (seconds, 1.2 GB; reads box_scores and games)
+uv run python -m nbaprops.gamedayreports check        # slots, files on disk, missing, parse errors, by season and kind
+uv run --group pdf python -m nbaprops.gamedayreports latest   # read the latest report now (one request; 07:45 ET read on 2026-12-14: 84 rows)
+uv run --group model python -m nbaprops.gamedaylive prepare --as-of 2026-12-03 --out-dir data/gameday_live   # fits for eve, six, last (1,152 s, 10.4 GB; holds .refresh.lock; a past --as-of is a dry run)
+uv run --group model python -m nbaprops.gamedaylive forecast --as-of 2026-12-03 --now 2026-12-03T19:30:00Z --report-from view --out-dir data/gameday_live   # game-day rows for the moment (13 to 17 s, 6.6 to 6.8 GB)
+uv run --group model python -m nbaprops.gamedaylive watch   # the 15-minute job: reads the latest report (a request unless --report-from view)
+uv run --group model python eda/gameday_vs_absent.py  # refit against the ahead model with the page's absence handling, 2024-25 (245 s, 7.9 GB; --render-only rebuilds summary.md)
+uv run python -m nbaprops.sitepage --build-dir data/site_build --data-dir data --gameday-dir data/gameday_live   # page with game-day rows over the ahead rows (off without the option)
 uv run python -m nbaprops.injhist pull --six-season 2025 --raw-dir data/injury_reports_nba_six --also-dir data/injury_reports_nba   # reports 6+ hours before each tip of one season; --eve-season N for the latest report of the day before
 uv run python -m nbaprops.injhist pull                # NBA archived injury report PDFs, 2020-21 to 2024-25 (about 60 minutes, one request a second; resumable)
 uv run --group pdf --group model python -m nbaprops.injhist parse   # PDFs to injhist_reports.parquet (2 minutes); then match, features, fit --fold main, score --fold main (seconds each; --fold dev looks at 2023-24)
 uv run --group model python -m nbaprops.boxbayes run --fold main --versions A S P BB --rosters earlier --avail-file data/tidy_long/injhist_avail_main.parquet --avail-col trees --tag trees   # box-score model with the report's chance (3.5 minutes); then boxbayes injavail --fold main
+uv run --group model python -m nbaprops.starters --tidy-dir data/tidy_long --view-dir data/sameday/tidy_view --out-dir data/gameday   # starters chances at three cuts, 2019 to 2025, walk-forward (about 32 s, 1.8 GB; --rescore makes starters_scores.csv again from the stored files, seconds, no fit)
+uv run --group model python -m nbaprops.gameday appear --tidy-dir data/tidy_long      # game-day chance of appearing (about 13 s); then `features` (about 1 minute, 5.1 GB) and `check` (about 20 s, rebuilt = stored on true inputs)
+uv run --group model python -m nbaprops.gamedayfit fit --design percut_six6           # tip-off model refitted on game-day inputs, four cuts (about 39 minutes, 6.4 GB; the any-time designs 14.9 and 12.1 GB, run alone); then `winner`, `prune --design D --cut C` (35 to 42 minutes a cut), `walk` (39 minutes), `ranges` (23 minutes), `ladder` (13 s, 2.1 GB, reads row files only; its ladder.md opens with a key)
+scripts/archive-to-icloud.sh [--dry-run] [--only raw|inplay|mini] [--force]   # laptop, after scripts/pull-from-mini.sh: dated archives of data/raw, data/inplay and data/mini into iCloud Drive/nba-props-archive (restore command in the script header)
 uv run python -m nbaprops.injuries [--dry-run]        # ESPN injury report, one fetch
 uv run --group model --group torch python -m nbaprops.gamenet prepare --fold main   # learned game simulator: steps and rosters (17 s; also --fold dev)
 uv run --group model --group torch python -m nbaprops.gamenet fair --fold main      # in-game rosters that know only the game so far (main fold, seconds)

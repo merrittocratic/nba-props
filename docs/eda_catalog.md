@@ -6640,16 +6640,22 @@ last, model against the stand-in ("started his last game and not listed out"):
 | row set | model | stand-in |
 |---|---|---|
 | every roster row (43,478 to 44,477 rows) | 93.1% / 93.7% / 95.4% | 91.2% / 91.7% / 93.4% |
-| players who appeared (26,354 rows) | 91.5% / 91.8% / 92.6% | 91.0% / 91.2% / 91.4% |
+| players who appeared (26,331 rows) | 91.5% / 91.9% / 92.6% | 91.0% / 91.2% / 91.4% |
 
 Log loss on every roster row 0.188 / 0.171 / 0.129 against the clipped stand-in's 0.363 / 0.344 /
 0.278. The 93% to 95% in the expectation is met only on every roster row, where many rows are players
 who do not appear and are easy non-starters. Like for like with step 1's 91% (players who appeared)
 the gain is +0.6 / +0.7 / +1.2 points (95% over game dates +0.3 to +0.9, +0.4 to +1.0, +0.8 to +1.5).
-The 26,354 is not 26,331: 23 player-games have two roster rows (a player who changed teams and meets
-his old team inside its 10-game roster window), counted twice; joined on team as well the figures
-are 91.5% / 91.9% / 92.6% against 91.0% / 91.2% / 91.4%. The features join on game, team and player
-and are not affected.
+The first table counted 26,354 rows, not 26,331: 23 player-games have two roster rows (a player who
+changed teams and meets his old team inside its 10-game roster window) and were counted twice.
+Fixed 2026-12-14: the score now joins on game, team and player, and `starters_scores.csv` was
+scored again from the stored `starters_<cut>.parquet` files (`python -m nbaprops.starters
+--rescore`, no refit; the parquet files are unchanged). Only the "players who appeared" rows move
+(the 26,331 are read from the box score, not from `features_wide`): the model's top five 91.54% /
+91.86% / 92.62% (was 91.51% / 91.83% / 92.59%), the stand-in 90.97% / 91.19% / 91.45% (was 90.95% /
+91.17% / 91.42%); the gains stay +0.6 / +0.7 / +1.2 points. The log loss of the model on these rows is
+0.244 / 0.236 / 0.205 (was 0.247 / 0.238 / 0.208). The intervals over game dates were made before the
+fix and not remade. The features join on game, team and player and are not affected.
 
 The chance of appearing (`appear_scores.csv`, 2024-25, log loss, rotation players with a usable
 report): eve 0.184 against 0.663 for fixed chances by state on the same 23,331 rows; six 0.158
@@ -6796,8 +6802,9 @@ use only earlier seasons for each walk fold (no leak); the walk fits include pla
 while the scored rows are regular season only; walk miss on minutes at six is 4.78, 4.79, 4.73, 4.64
 by season, wider than 4.575, so the ranges come out slightly wide for minutes. Did not reproduce:
 nothing. Not recomputable from row files: the inside 10-90 of the ahead and after-the-fact rows (step
-1's positions were not kept). `ladder.md` needs a key for its labels, range_method and paired timing
-before it is quoted (it lists winner rows twice, old and walk settings).
+1's positions were not kept). `ladder.md` had no key for its labels, range_method and paired timing and lists winner rows twice
+(old and walk settings); a key was added at its top on 2026-12-14 and the file written again
+(`ladder.csv` and `ladder_gap.csv` came out byte for byte the same).
 
 Read with care. 2024-25 is the season the frozen kept lists were chosen on and also the season the
 design choice and the pruned lists were chosen on, so every figure is a development result; the test
@@ -6810,8 +6817,7 @@ ran alone).
 Open: a refit on the true absences beside the report-based ones; the confirmed five from a live source
 30 minutes before tip, and ESPN statuses mapped to report states; a game-day job and nightly refresh of
 the features; the in-game plan (`docs/plan_ingame_live.md`); test seasons not scored (settings are
-frozen from this run only when Steve says so); the starters model's 23 double-counted rows and the
-`ladder.md` fixes above; a spread and total pull stays unbuilt.
+frozen from this run only when Steve says so); a spread and total pull stays unbuilt.
 
 Decision: Steve's, not made. What the numbers say: the refit gives the evening and six-hour cuts a
 minutes gain of 0.11 to 0.16 over the ahead model and 0.13 to 0.15 over step 1's stand-in, almost
@@ -6819,3 +6825,258 @@ all of it where the stand-in five was wrong, and a points gain that is mostly th
 fixed, not a lower miss. Per-cut fits on six seasons are marginally the best design and the pruned
 lists add nothing. Against the closing line the gap narrows from 2.2% to 0.7% on points through
 the day, but against the line posted at the same time it does not close.
+
+## Part S: the game-day forecast built for live use, and the refit against what the page shows today (2026-12-14, draft)
+
+Two pieces of work, both on 2026-12-14. First, a fairer comparison: Part R set the refit beside the
+plain ahead model, but the page already lowers the ahead forecast where the injury list has players
+out (`nbaprops.absent`). `eda/gameday_vs_absent.py` sets the refit beside that. Second, the refit
+built for live use: a reader for the NBA's report files of 2025-26 and 2026-27 (`nbaprops.gamedayreports`),
+a production forecast (`nbaprops.gamedaylive`: prepare, forecast, watch), two launchd plists and a
+page option (`nbaprops.sitepage --gameday-dir`). Everything ran on the laptop. Nothing is installed on
+the Mini and nothing is published. No forecast from the new path has been compared with an outcome
+(the games it can reach are test-season games).
+
+- **Expected (written by the orchestrator before the comparison, gates nothing).** The page's absence
+  handling moves the ahead model's points a little (4.497 to about 4.47 to 4.48 at the six cut) and
+  its minutes hardly at all (4.70 to 4.73). The refit stays ahead by about 0.12 to 0.15 minutes and
+  0.01 to 0.03 points at the six cut. Landed: points 4.470, at the low edge of the range. Minutes
+  4.671: outside the range, and the minutes expectation was wrong, because the handling moved minutes
+  by 0.062, not "hardly at all". The refit's lead at six is 0.096 minutes (below the range) and 0.019
+  points (inside).
+
+### S1. The refit against the ahead model with the page's absence handling
+
+2024-25, the same 26,331 regular-season player-games as Part R (the row keys of
+`data/sameday/rows_ahead.parquet`). Three versions: the plain ahead model; the ahead model with
+the page's absence handling (`absent.adjust_shift`: every forecast lowered a little, points 0.35 and
+minutes 0.45, plus a share of the teammate-out effect, points 0.65, where a listed player is out);
+and the refit (`percut_six6`, unpruned, the Part R winner). Who is out is read from the NBA report at
+the cut (Out and Doubtful), at eve (the evening before), six (6+ hours before tip) and last (the last
+report 30+ minutes before tip). The plain ahead row reproduces Part R: 4.7334 minutes and 4.4965
+points. Run: 245 s, peak 7.90 GB, one scenario-model fit on 160,915 player-games, no network, nothing
+read after 2024-25. Script `eda/gameday_vs_absent.py`; outputs in `data/gameday/absent_compare/`
+(`summary.md`, `table.csv`, `diff.csv`, `rows.parquet`).
+
+Mean miss, every row. Each cell is plain ahead / ahead with the absence handling / refit.
+
+| series | eve | six | last |
+|---|---|---|---|
+| minutes | 4.733 / 4.689 / 4.619 | 4.733 / 4.671 / 4.575 | 4.733 / 4.614 / 4.463 |
+| points | 4.497 / 4.474 / 4.462 | 4.497 / 4.470 / 4.450 | 4.497 / 4.459 / 4.415 |
+| rebounds | 1.877 / 1.876 / 1.865 | 1.877 / 1.874 / 1.861 | 1.877 / 1.872 / 1.847 |
+| assists | 1.312 / 1.312 / 1.308 | 1.312 / 1.311 / 1.305 | 1.312 / 1.313 / 1.298 |
+| threes | 0.884 / 0.880 / 0.881 | 0.884 / 0.880 / 0.881 | 0.884 / 0.881 / 0.878 |
+| points + rebounds | 5.425 / 5.398 / 5.373 | 5.425 / 5.388 / 5.352 | 5.425 / 5.373 / 5.301 |
+| points + rebounds + assists | 5.895 / 5.862 / 5.832 | 5.895 / 5.850 / 5.805 | 5.895 / 5.827 / 5.742 |
+
+Refit minus ahead with the handling, mean miss (negative = the refit is better). 95% interval from a
+bootstrap over game dates, 1,000 draws, seed 42.
+
+| series | eve | six | last |
+|---|---|---|---|
+| minutes | -0.0698 (-0.0900 to -0.0481) | -0.0958 (-0.1183 to -0.0734) | -0.1517 (-0.1781 to -0.1243) |
+| points | -0.0115 (-0.0213 to -0.0018) | -0.0194 (-0.0295 to -0.0098) | -0.0439 (-0.0558 to -0.0324) |
+| rebounds | -0.0106 (-0.0146 to -0.0064) | -0.0135 (-0.0176 to -0.0096) | -0.0250 (-0.0301 to -0.0200) |
+| assists | -0.0035 (-0.0060 to -0.0008) | -0.0057 (-0.0084 to -0.0028) | -0.0143 (-0.0177 to -0.0108) |
+| threes | +0.0010 (-0.0004 to +0.0024) | +0.0006 (-0.0008 to +0.0021) | -0.0028 (-0.0044 to -0.0012) |
+| points + rebounds | -0.0250 (-0.0385 to -0.0129) | -0.0362 (-0.0504 to -0.0236) | -0.0716 (-0.0880 to -0.0547) |
+| points + rebounds + assists | -0.0300 (-0.0444 to -0.0160) | -0.0447 (-0.0599 to -0.0308) | -0.0850 (-0.1033 to -0.0670) |
+
+Squared error at six: minutes -1.31 (-1.66 to -0.97), points -0.244 (-0.361 to -0.140).
+
+Ahead with the handling minus plain ahead, mean miss, same bootstrap. Minutes: eve -0.044 (-0.075 to
+-0.022), six -0.062 (-0.094 to -0.038), last -0.119 (-0.160 to -0.087). Points: eve -0.023 (-0.031 to
+-0.014), six -0.027 (-0.036 to -0.018), last -0.038 (-0.051 to -0.026). Rebounds, assists and threes
+move by 0.004 or less (threes is clear of zero at every cut; assists is not; rebounds only at last).
+At six the handling recovers about 40% of the refit's minutes gap to the plain ahead model (0.062 of
+0.158) and about 59% of its points gap (0.027 of 0.046). So Part R's gap to the plain ahead model
+overstated what switching the page would gain: the page already has part of it.
+
+Where the refit's gain sits (six, refit minus handling). With a rotation teammate listed out (16,353
+rows): minutes -0.091 (-0.119 to -0.060), points -0.021 (-0.033 to -0.009). With none (9,978 rows):
+minutes -0.103 (-0.134 to -0.073), points -0.016 (-0.030 to -0.002). The one minutes or points cell
+with an interval that includes zero is eve points on rows with no teammate out: -0.007 (-0.019 to
++0.006). "Rotation teammate out" means `team_out_n` above 0 at the cut, which counts fallback-rule
+absences where a team had not reported. The handling's own gain at six on points is -0.049 where no
+teammate is out (the fixed shift alone) and -0.013 where one is (interval -0.028 to +0.001); on
+minutes -0.025 and -0.085.
+
+Lean (forecast minus outcome), minutes / points. Six: plain ahead +0.035 / -0.041; ahead with the
+handling +0.203 / +0.028; refit +0.101 / +0.004. Last: handling +0.451 / +0.201; refit +0.161 / +0.033
+(Part R). The handling leans high on minutes. Share of outcomes inside the rows' own q10 to q90
+(`inside_closed`) at six: points 84.0% plain, 79.1% handling, 84.1% refit; minutes 83.8%, 81.2%,
+84.0%. The handling's ranges are the ahead ranges shifted by the same amount, so they cover less.
+This is not like for like: the ahead ranges are the old settings, the refit's are walk-forward
+settings. The ladder's inside 10-90 (Part R) exists for the refit only (81.5% minutes, 78.8% points at six).
+
+Players listed Out or Doubtful at the cut who still played (98 rows at eve, 42 at six, 3 at last).
+The page gives such a player his ahead forecast plus the fixed shift only. Six, mean miss minutes /
+points: plain 2.71 / 2.23, handling 2.57 / 2.12, refit 3.02 / 2.23 (n = 42). The refit is not better
+on these rows, but the interval includes zero (minutes +0.45, -0.16 to +1.12). Too few rows to say more.
+
+How the page's handling was reproduced, and where it is approximate. The scenario model (the ahead
+lists plus the teammates-out group) is fitted once on seasons before 2024-25 with the tuned
+settings, as `eda/absence_adjust.py` does. The handling is that model with the listed players out
+minus the same model with nobody out, applied through `adjust_shift`, floored at 0; a listed-out
+player's own row is not redone. Pipeline check: fed the stored true columns it gives effects
+identical to the saved `absence_adjust.py` rows (largest difference 0.0 on all 26,331 rows, five
+stats). That checks the fit and base build, not the mapping of report cuts. Approximations: (1) who is
+out is the report's Out and Doubtful through the rebuilt features, not ESPN's list with the page's
+rotation test; (2) the effect is the difference of point predictions (as the shift was fitted), not
+the page's simulation mean; (3) the base is the stored walk-forward ahead prediction, not a fit at an
+as-of day; (4) the ranges are the stored q10 and q90 shifted by the same amount, unrounded.
+
+### S2. The NBA's reports for 2025-26 and 2026-27 (`nbaprops.gamedayreports`)
+
+Steve approved on 2026-12-14 pulling these reports as inputs to a production forecast. They are never
+scored. The module reuses injhist's slot rules (lead, near, six, eve) and its parser.
+
+- **File names changed.** Through 2025-12-20 (probed 2025-12-01 and 12-20) the name is hourly,
+  `Injury-Report_YYYY-MM-DD_HHAM|PM.pdf`. From 2026-01-02 (probed 2026-01-02, 01-20, 11-10, 12-13 and
+  12-14) it is `Injury-Report_YYYY-MM-DD_HH_MMAM|PM.pdf`, with minutes 00, 15, 30 and 45. The hourly
+  name returns 403 on every 2026 date probed. The switch is between 2025-12-21 and 2026-01-01 and was
+  not probed; the planner tries both names on those 12 days. `injhist.parse_stamp` reads both. The time
+  printed in a quarter-hour file equals its stamp (checked on 10 files, so `NEW_LAG` is 0); the old
+  hourly stamps print 30 minutes after the stamp.
+- **Guards.** Seasons 2026 and 2027 only; no date before 2025-07-01 or after today (ET); https to
+  `ak-static.cms.nba.com` only. `injhist.parse_pdf` has a new `check=False`; only gamedayreports
+  passes it. The default guard (2025-06-30) is unchanged.
+- **Pull.** 2,416 planned slots (2026: eve 166, lead 166, near 797, six 797; 2027: 43, 43, 202, 202).
+  2,205 files new this run plus 198 already on disk from the smoke run; 13 slots have no report; 2,404 s.
+  The planner reads `games.parquet`, which stops at 2026-12-03, so slots begin 2026-10-19 and end
+  2026-12-03; later days need `latest` or a refreshed games table.
+- **Parse.** All seasons together: 8,506 files, 0 errors, 972,259 rows, 354 s, 0.71 GB.
+- **Match** (`injhist_match_rates.csv`, share of rows matched to a player): 100% for 2020-21 to
+  2023-24, 99.99% for 2024-25, 99.23% for 2025-26 and 98.10% for 2026-27 (to 2026-12-03). The unmatched
+  names are players with no box score yet.
+- A live read at 07:45 ET on 2026-12-14 worked: 84 rows, 26 teams (Out 49, Questionable 16, Not Yet
+  Submitted 11, Available 4, Probable 2, Doubtful 2). Offline, parse and match of that file worked: 71
+  of 73 player rows matched. The live download inside a forecast run has not been run end to end.
+- Not known: whether the NBA prints reports between about 1 AM and 6 AM ET. If it does, the six fit
+  (below) would be served a report about 14 hours before tip, earlier than it was trained on.
+
+### S3. The production forecast (`nbaprops.gamedaylive`)
+
+Three commands. `prepare` (once a day, after the refresh and `daily`) builds the scheduled day's
+rows and fits the five models of the refit (minutes and four rates) at each cut on data before the
+as-of day: 224,913 training rows per cut, last game day 2026-12-02, 622 features per fit (112
+game-day, 510 from `features_wide`; none in a late group, none a market or line column). It saves
+`fit_<cut>.joblib`, the schedule, the rows, a name pool for matching a live report, and
+`prepared.json`. `forecast` picks, for each game, the fit that fits the moment, reads the latest
+report at or before now, and writes `gameday_forecast.parquet` and `.json` (70 columns, no outcome
+column), `gameday_info.json` and `gameday_last_run.json`. `watch` is `forecast` for a timer: it reads
+the latest report (a request to the NBA unless `--report-from view`) and rewrites the files only when
+the report's stamp or a game's fit changed.
+
+The fit rule (the orchestrator's): eve when the latest report covering the game was printed before
+the game's Eastern date; six when printed on the game's date and more than 60 minutes to tip; last at
+60 minutes or less. A game with no report stays on the ahead forecast (no row). No new forecast after
+tip; rows of games already tipped are kept from the previous file. Starters chance and chance of
+appearing follow the walk-forward convention: 2019 to 2025 are the stored chances, 2026 and 2027 are
+fitted on the seasons before each. Ranges are simulation B (2,000 draws, settings fitted on the
+2021 to 2024 walk files), whole-number quantiles q10 to q90; chances are `weeksheet.chance_columns`.
+The absence correction and teammate scenarios are not applied. A player listed Out or Doubtful has
+his state in the file and also a model range; the fit never saw an Out player's own state as a
+target, so that range is "if he played" (a listed-out star got a median of 30 minutes in a test) and
+the page hides it.
+
+Time and memory (laptop, final full runs): `prepare` for three cuts 1,152 s, peak 10.4 GB (the
+reviewer's two runs: 1,118 s and 10.85 GB, 1,143 s and 11.24 GB; one fit is 340 to 364 s, and the
+peak is at load and upcoming, so the cut count barely changes it); `forecast` 13 to 17 s, 6.6 to 6.8
+GB; an unchanged forecast 1.4 s, 0.42 GB. The Mini has 16 GB and nothing was measured there.
+
+### S4. The dry run (described, not scored)
+
+As-of 2026-12-03, three games, 78 rows each, from the stored reports (`--report-from view`). At 12:00
+UTC all three games on the eve fit (report printed 2026-12-02 11:45 PM ET, 5 players listed out); at
+19:30 UTC all three on the six fit (report 2:00 PM ET, 5 listed out); at 00:05 UTC on 12-04 two games
+on the last fit and one on the six fit (report 7:00 PM ET, 6 listed out); at 02:35 UTC the one game not
+yet tipped on the last fit. These are test-season games and nothing was compared with what happened.
+
+Against the plain ahead forecast for the same 78 rows (a scratch daily run, no injury list applied),
+described only: for players not listed out the median minutes moved by 1.1 (eve), 1.4 (six) and 1.4
+(last) on average; 7, 9 and 12 players moved by 3 minutes or more. Most of the movement is deep-bench
+players going down. For the 16 players the ahead forecast had under 12 minutes, the median went from
+7.6 to 5.6 at six; their mean forecast is 7.4, so the range is skewed and the level is not lower.
+Players at 24 minutes or more did not move on average (30.5 and 30.5). Team sums of the median minutes
+over the listed roster were 240 to 251 for the game-day forecast against 234 to 267 for the ahead
+forecast. The scratch daily run took 246 s, peak 8.77 GB.
+
+### S5. The page (`nbaprops.sitepage --gameday-dir`)
+
+Off by default. The file is used only if `gameday_forecast.parquet` and `gameday_info.json` both exist,
+its `as_of` equals the ahead forecast's, it was made the same Eastern day as the build's `--now` and not
+more than 5 minutes after it, and it is not marked stale. Otherwise the page shows the ahead forecast
+and a warning goes to `site_info.json` and stdout. A game-day row replaces the ahead row for the same
+game and player; the ahead model's teammate-out redo, reasons and if-starts/sits notes are cleared on
+replaced rows. Each game gets one line: "Made days ahead from earlier games.", or "Updated from the NBA
+injury report printed 12:15 PM ET." (the eve line prints the full date and time and adds that late news
+is not in it), plus "This team had not turned in a report yet: Miami Heat." where a team had not
+submitted. Where a team has submitted, the NBA report's state replaces ESPN's entry for that game; where
+it has not, ESPN's stays. A listed Out or Doubtful player shows his state and no range or chances.
+No picks, no sportsbook named. Without the option the page data are identical to before (checked against
+the HEAD copy); the template changed, so the HTML differs by the per-game line and a script-built
+legend. A node DOM stand-in (`tests/sitepage_dom.js`, run by `tests/test_sitepage.py` when node exists)
+covers an ahead-only, a game-day and a mixed page. Scratch pages for the three dry-run moments are in
+`data/gameday_live/page_scratch/public_eve`, `public_six` and `public_last`. The page has not been
+looked at in a real browser.
+
+### S6. Review (stronger model, before the full run)
+
+One defect that would have made every forecast wrong, and five smaller ones; all fixed and tested.
+1. Playmaker features (`team_playmaker_out`, `team_playmaker_out_ast`, and two crossed with assisted
+   share) were blank on every scheduled row, because the season's minutes pivot drops a game with no
+   minutes. `LiveBuilder.cut_part` rebuilds them on a copy with zeros in the placeholder rows.
+2. A fit left by an earlier day could serve today's games. A cut is now served only if `prepared.json`
+   lists it for this as-of day and the file's own `as_of` matches.
+3. `prepare` wrote in place; a stopped rerun could leave a truncated model beside a valid
+   `prepared.json`. Now `prepared.json` is removed first and files are written to a temp name and renamed.
+4. The watch plist lacked the `pdf` group (every run would have exited 0 without forecasting); added.
+   Its schedule is now `StartCalendarInterval` at minutes 3, 18, 33 and 48 (launchd rule), not `StartInterval 900`.
+5. The watch asked the NBA site for a report after every game had tipped; it now exits first.
+6. The saved name pool read box scores of games on the as-of day (names only); it now stops before the day.
+
+Poison test on real data, as-of 2026-12-03: every box, play, stint and `features_wide` row of the three
+games deleted (78, 1,556, 104 and 65 rows) and their final scores changed; full three-cut `prepare` and
+forecasts at the three moments, on the real folder and the poison folder. The forecast files are
+identical at eve, six and last (78 rows, 70 columns, exact apart from `made_utc`), and so are the rows,
+schedule and name pool. Two refits gave the same numbers. A fake report listing all 78 players Out and
+printed 15 minutes after `now` changed nothing; printed 15 minutes before, 55 columns moved and 78 of 78
+were listed out, so the test is not empty. Consistency: with the training clock, 0 of 112 features differ
+from the stored ones at three cuts on 166 common rows of 2025-01-08 (4 differed before fix 1). Guards:
+`starters` and `gameday features` refuse 2026; neither new module computes a score. Suite: 556 passed,
+9 skipped; ruff clean. Where the review and a builder disagreed, the review was later and is used here.
+Departures: the builder's six-moment `--now` of 17:00 UTC gives the eve fit with the stored view (the
+first game-day report for 12-03 is 1:30 PM ET), so 19:30 UTC is used; the brief expected 7.5 to 8.5 GB
+for `prepare` and 10.4 to 11.2 GB was measured.
+
+### Read with care
+
+2024-25 is the season the kept lists, the refit's design and the pruned lists were chosen on, and the
+absence correction is out of sample there only because it was fitted through 2023-24. The comparison's
+handling is a reproduction with the approximations above, not the page's own run. The dry-run
+comparison with the ahead forecast describes movement, not accuracy. The `--render-only` mode of
+`eda/gameday_vs_absent.py` uses constants copied from the run, and a full rerun rewrites `summary.md`
+from the script's own prose.
+
+### Not done
+
+Nothing installed on the Mini; nothing published. The live path (`--report-from latest`, a request to
+the NBA at forecast time) has not been run end to end, only its parts. The page has not been looked at
+in a real browser. No confirmed-five source. The laptop's game tables stop at 2026-12-03, so no forecast
+for a game not yet played has been made. Nothing refreshes `data/gameday/reports_view` nightly: a nightly
+`gamedayreports` pull, parse and match is needed before `prepare`, and the watch job downloads live
+reports but does not add them to the view. `prepare` peaks near 10.4 to 11.2 GB and the Mini has 16 GB.
+A player whose first game for a team is on the as-of day is name-matched from that game's box score in a
+past-date dry run (names only). The refit on the true absences, the test-season score and the spread and
+total pull are still open.
+
+### Decisions
+
+The orchestrator's (Claude), for Steve to overrule: which fit serves which moment (above); starters
+chance and chance of appearing follow the walk-forward convention; a player listed Out or Doubtful shows
+his state and no range; where a team has submitted, the NBA report's state replaces ESPN's entry for that
+game; the page uses the game-day file only if made the same Eastern day with a matching as_of; the watch
+plist runs at minutes 3, 18, 33 and 48. Still Steve's and not made: whether to adopt the refit for the
+page at all.

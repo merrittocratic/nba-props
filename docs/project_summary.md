@@ -962,8 +962,53 @@ Reviewed 2026-12-11: rerun repeats exactly; shares, log losses and the consensus
 recomputed from the row table. Decision: an off-market line is not an edge by itself; a
 best-line column is a price-shopping aid, not a model result.
 
+## The tip-off model refitted on game-day inputs (status 2026-12-14)
+
+Catalog Part R, `nbaprops.starters`, `gameday` and `gamedayfit`. The tip-off model refitted at
+four times on game day, 2024-25, 26,331 regular-season player-games, mean miss in minutes and
+points. Ahead model 4.733 and 4.497. Refit with the report printed the evening before 4.619 and
+4.462; six hours before tip 4.575 and 4.450; the last report 4.463 and 4.415; the confirmed five
+4.341 and 4.392. The tip-off model on after-the-fact inputs (the box score) 4.313 and 4.379. The
+best design is one fit per cut on six seasons (`percut_six6`), ahead of the other three by 0.0010 to
+0.0023 on average mean miss as a ratio to the ahead model; pruning added nothing. The starters
+model (chance a player starts) agrees with the real top five on 91.5% / 91.9% / 92.6% of
+team-games at the evening, six-hour and last cuts, against 91.0% / 91.2% / 91.4% for the stand-in
+("started his last game and not listed out"), on players who appeared. The gain over step 1 (the
+frozen model on stand-in inputs) is a minutes gain, and it sits on the rows where the stand-in five
+was wrong. Against the closing line the gap in points narrows through the day; against the line
+posted at the same time it does not. 2024-25 is the season the kept lists, the design and the pruned
+lists were chosen on; the test seasons were not read. The any-time fits peaked at 14.9 and 12.1 GB.
+Adopting it as the forecast is Steve's decision and has not been made.
+
+## The game-day forecast built for live use (status 2026-12-14)
+
+Catalog Part S. Laptop and scratch only; nothing installed on the Mini, nothing published. First, the
+refit was set beside the ahead model with the page's absence handling (`eda/gameday_vs_absent.py`),
+2024-25, 26,331 regular-season player-games, mean miss minutes and points. Plain ahead 4.733 and 4.497;
+ahead with the handling 4.671 and 4.470 at six hours before tip and 4.614 and 4.459 at the last report;
+refit 4.575 and 4.450 and 4.463 and 4.415. The refit stays ahead at every cut (six hours: minutes
+-0.096, points -0.019, intervals clear of zero; threes level), but by less than Part R's gap to the
+plain model, because the handling already takes about 40% of the minutes gap and 59% of the points gap
+at six hours. The expectation that minutes would hardly move was wrong. Second, the pieces for live use:
+`nbaprops.gamedayreports` (the NBA's report files for 2025-26 and 2026-27, new quarter-hour file names,
+8,506 files parsed, 98.1% to 99.2% matched), `nbaprops.gamedaylive` (`prepare`, `forecast`, `watch`; one
+fit per moment, eve, six or last, by when the latest report was printed), two plists
+(`com.merritt.nba-props.gameday` at 05:00 and `gamedaywatch` at minutes 3, 18, 33, 48) and
+`sitepage --gameday-dir`. A dry run for three games of 2026-12-03 at three moments ran (forecast 13 to 17
+s, 6.6 to 6.8 GB; prepare 1,152 s, 10.4 GB); it was described against the ahead forecast and not scored,
+since those are test-season games. A review found and fixed six defects, one of which blanked playmaker
+features on every scheduled row; its poison test (the games of the as-of day removed) gave identical
+forecasts. Whether to adopt the refit for the page is Steve's decision and has not been made.
+
 ## What is not done
 
+- Tip-off model refitted on game-day inputs (catalog Parts R and S): the measurement and the forecast
+  code are done. Not done: installing the two game-day plists on the Mini (and a memory check there),
+  a nightly pull, parse and match of the reports into `data/gameday/reports_view`, the live request path
+  run end to end, the page looked at in a real browser, ESPN statuses mapped to report states, a
+  confirmed-five source 30 minutes before tip, a forecast for a game not yet played (the laptop's tables
+  stop at 2026-12-03), a refit on the true absences beside the report-based ones, the test seasons (not
+  scored), and Steve's decision to adopt it. The in-game plan is `docs/plan_ingame_live.md`.
 - Learned game simulator (catalog Part N): the unplayed seconds of a period in the step data
   and a refit (the clock, the game total's level and the overtime rate); in-game runs on a
   second season (the fair rosters exist for the main fold only); a foul count and "cannot

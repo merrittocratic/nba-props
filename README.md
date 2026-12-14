@@ -904,6 +904,119 @@ uv run --group model python -m nbaprops.prune --tidy-dir data/tidy_long --ahead
 `prune_removed_ahead.parquet`). `--tolerance` sets how much worse a cut may make the miss
 before it is refused (default 0). The ahead model was tuned on 2026-12-03 (`tuned_settings_ahead.json`, catalog F0).
 
+### Tip-off model refitted on game-day inputs (`starters`, `gameday`, `gamedayfit`)
+
+Catalog Part R (2026-12-14). The tip-off model refitted on inputs known at four times on game
+day. The cuts: `eve` (last injury report printed the evening before), `six` (last report 6+
+hours before tip), `last` (last report 30+ minutes before tip) and `conf` (the confirmed five, so
+the true starting five is known). Three modules, run in this order, all from `data/gameday/`
+inputs and outputs (nothing is written under `data/tidy_long` or `data/sameday`):
+
+- `nbaprops.starters`: the chance that each player on a team's candidate roster starts tonight,
+  walk-forward by season, one boosted-tree model per cut. Writes `starters_<cut>.parquet` and
+  `starters_scores.csv`. `--rescore` makes the score table again from the stored parquet files,
+  with no fit.
+- `nbaprops.gameday`: the game-day features for 2018-19 to 2024-25 at each cut (the rebuilt late
+  groups plus 32 new ones, 112 in all). `appear` (chance of appearing), `features`, then `check`
+  (rebuilt features equal the stored ones on true inputs). The game market group is not used.
+- `nbaprops.gamedayfit`: the fits, pruning, walk-forward ranges and the ladder. Four designs
+  (`percut_six6`, `percut_four`, `anytime_six6`, `anytime_four`), then `winner`, `prune`, `walk`,
+  `ranges` and `ladder`. `ladder` only reads the row files, so it is quick; read the key at the top
+  of `ladder.md` before quoting it.
+
+```sh
+uv run --group model python -m nbaprops.starters --tidy-dir data/tidy_long --view-dir data/sameday/tidy_view --out-dir data/gameday   # about 30 s per full run in the logs
+uv run --group model python -m nbaprops.gameday appear   --tidy-dir data/tidy_long             # about 13 s
+uv run --group model python -m nbaprops.gameday features --tidy-dir data/tidy_long             # about 1 minute, 5 GB
+uv run --group model python -m nbaprops.gameday check    --tidy-dir data/tidy_long             # about 20 s
+uv run --group model python -m nbaprops.gamedayfit fit --design percut_six6                    # four cuts, about 39 minutes, 6.4 GB
+uv run --group model python -m nbaprops.gamedayfit winner && uv run --group model python -m nbaprops.gamedayfit ladder
+```
+
+Add `--smoke` to any of them for a small run in `data/gameday/smoke`. The any-time designs peaked
+at 14.9 GB and 12.1 GB: run them alone. Every score is on 2024-25, the season the kept lists were
+chosen on; the test seasons are not read.
+
+### Game-day forecast (`gamedayreports`, `gamedaylive`, `sitepage --gameday-dir`)
+
+Catalog Part S (2026-12-14). The tip-off model refitted on game-day inputs, made to run for games
+not yet played. It is built and dry-run on the laptop. **Nothing is installed on the Mini and nothing
+is published.** For each game it picks one of three fits by the time of the latest NBA injury report:
+`eve` (the report was printed before the game's Eastern date), `six` (printed on the game's date and
+more than 60 minutes before tip) or `last` (60 minutes or less). A game with no report stays on the
+ahead forecast, and no new forecast is made after tip. It uses the report only (no confirmed five yet)
+and applies no absence correction or teammate scenarios. A player the report lists Out or Doubtful
+has his state in the file and no range on the page.
+
+One-time setup (laptop or Mini):
+
+- `data/gameday/` must hold the 2019-2025 pieces, the walk files and the dictionary (Part R, section
+  above), and `data/tidy_long` must be current (`nbaprops.refresh`).
+- `data/gameday/reports_view` holds the parsed reports for all seasons. Make it from the NBA's files for
+  2025-26 and 2026-27 (the file name changed in 2026 to quarter-hour stamps; the module tries both
+  names on the days around the switch):
+
+```sh
+uv run python -m nbaprops.gamedayreports pull                # about 45 minutes, resumable, one request per 1.1 s; --season 2026 or 2027, --dry-run
+uv run --group pdf python -m nbaprops.gamedayreports parse   # 8,506 files, about 6 minutes, 0.7 GB
+uv run --group model python -m nbaprops.gamedayreports match # seconds, 1.2 GB; match rates by season are printed
+uv run python -m nbaprops.gamedayreports check               # slots, files, missing, parse errors
+uv run --group pdf python -m nbaprops.gamedayreports latest  # read the latest report now (one request)
+```
+
+The pull plans slots from `games.parquet`, so it stops where that table stops (2026-12-03 on the laptop).
+It is allowed for seasons 2026 and 2027 only and only from `ak-static.cms.nba.com`. These reports are
+inputs to a forecast, never scored.
+
+The two jobs (both written, **not installed**; each needs `data/logs` to exist):
+
+- `deploy/launchd/com.merritt.nba-props.gameday.plist` runs `gamedaylive prepare` at 05:00 local, after the
+  refresh (03:15) and `daily` (04:30). It fits the three cuts on data before today: about 19 minutes and
+  10.4 GB on the laptop (the Mini has 16 GB, not measured). It holds `.refresh.lock`; if the lock is
+  held it exits 3.
+- `deploy/launchd/com.merritt.nba-props.gamedaywatch.plist` runs `gamedaylive watch` at minutes 3, 18, 33
+  and 48 of every hour. It reads the latest report and re-makes `data/gameday_live/gameday_forecast.parquet`
+  and `.json`, `gameday_info.json` and `gameday_last_run.json` only when the report's stamp or a game's
+  fit changed. A forecast takes 13 to 17 s and 6.6 to 6.8 GB; an unchanged one 1.4 s. It needs the `pdf`
+  group (the live report is a PDF). The watch does not add reports to `reports_view`; a nightly
+  `gamedayreports pull`, `parse` and `match` before `prepare` is still to be set up.
+
+Install each the way the other plists are installed, from the repo root:
+
+```sh
+mkdir -p data/logs
+for job in gameday gamedaywatch; do
+  sed -e "s|__REPO__|$PWD|g" -e "s|__HOME__|$HOME|g" \
+      deploy/launchd/com.merritt.nba-props.$job.plist \
+      > ~/Library/LaunchAgents/com.merritt.nba-props.$job.plist
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.merritt.nba-props.$job.plist
+done
+```
+
+Check with `launchctl print gui/$(id -u)/com.merritt.nba-props.gameday`, test-fire with `launchctl
+kickstart`, unload with `launchctl bootout`. Logs: `data/logs/gameday.log` and `gamedaywatch.log`.
+
+Dry run on the laptop for a past as-of day (no request; the games are test-season games and nothing is
+scored). `prepare` first, then `forecast` once per moment; each run rewrites the same four files, so
+copy them between runs. Do not run `watch` without `--report-from view`, its default makes a request:
+
+```sh
+uv run --group model python -m nbaprops.gamedaylive prepare --as-of 2026-12-03 --out-dir data/gameday_live
+uv run --group model python -m nbaprops.gamedaylive forecast --as-of 2026-12-03 --now 2026-12-03T19:30:00Z --report-from view --out-dir data/gameday_live   # six; 2026-12-03T12:00:00Z is eve, 2026-12-04T00:05:00Z is last for two games
+```
+
+The page: `nbaprops.sitepage --gameday-dir data/gameday_live` lays the game-day forecast
+(`gameday_forecast.parquet`, `gameday_info.json`) over the ahead rows. It is used only when its as_of
+equals the ahead forecast's and it was made today (Eastern), not after the build's clock and not marked
+stale. Otherwise a warning is written and the ahead forecast is shown alone. Each game's line says which
+forecast it shows. Without the option the page is built as before (plus the one line per game). The site
+plist (`com.merritt.nba-props.site.plist`) does not pass the option yet: add `--gameday-dir` and
+`__REPO__/data/gameday_live` to its ProgramArguments when the two jobs above are installed, not before. If
+the option points at a missing directory or file, the page still builds and a warning is written.
+
+The comparison with the ahead model as the page shows it today is `eda/gameday_vs_absent.py` (245 s,
+7.9 GB, reads nothing after 2024-25; results in catalog Part S).
+
 ### Walk-forward predictions and simulation
 
 ```sh
@@ -1110,6 +1223,17 @@ It connects as `merrittocracyclaw` (the account Earnest runs under) to
 anything on the Mini, and it leaves the laptop's own `data/` (dev runs, probes) alone.
 In `data/mini/manifest.csv` the `path` column holds Mini absolute paths. Keep the part
 from `raw/` on and look it up under `data/mini/`.
+
+## Backups
+
+`scripts/archive-to-icloud.sh` copies the data that cannot be remade into iCloud Drive, in
+`nba-props-archive`, as dated compressed archives: `data/raw` with `data/manifest.csv` (paid Odds
+API history and the ESPN files), `data/inplay` (the paid in-play backfill) and `data/mini` (the
+Mini's captures as last pulled). It does not move or change anything in `data/`. A set is
+archived only when it changed since its newest archive, and older archives are removed only after
+the new one is checked. Run it on the laptop after each `scripts/pull-from-mini.sh`. `--dry-run`
+says what would happen. The command to restore a set is in the script's header:
+`zstd -dc raw-YYYYMMDD-HHMMSS.tar.zst | tar -xf - -C /some/folder`.
 
 ## Development
 

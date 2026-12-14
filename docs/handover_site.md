@@ -81,6 +81,14 @@ Mac Mini or change DNS without asking me first.
 6. Later: game-day and in-game views (need live lineups; the `livegame` test on the Mini was
    judged on 2026-12-11, see item 2, and its plist was unloaded by Steve on 2026-12-13; plans:
    `docs/plan_tipoff_gameday.md` and `docs/plan_ingame_live.md`).
+   2026-12-14 note: the game-day view is built in scratch and not installed or published. `nbaprops.sitepage
+   --gameday-dir data/gameday_live` overlays `gameday_forecast.parquet` on the ahead rows (used only when
+   its as_of matches, it was made the same Eastern day and it is not stale), each game's line says which
+   forecast it shows, and a player the NBA report lists Out or Doubtful shows no range. The page script
+   has a DOM stand-in test, `tests/sitepage_dom.js`, run by `tests/test_sitepage.py` when node is
+   installed (ahead-only, game-day and mixed pages). Not looked at in a real browser. The site plist does
+   not pass `--gameday-dir`; add it when the gameday and gamedaywatch plists are installed (catalog Part S;
+   README, "Game-day forecast").
 
 ## Uncommitted and unreviewed (the daily forecast builder's work)
 

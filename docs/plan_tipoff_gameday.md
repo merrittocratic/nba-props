@@ -166,6 +166,21 @@ truly out of sample), then the results are recomputed from row files and one ver
 - A small daily spread and total pull for yardsticks and the market study: separate, agreed in
   principle, its cost not yet confirmed with a dry call.
 
+Status 2026-12-14 (catalog Parts R and S):
+
+- Built: the NBA report reader for 2025-26 and 2026-27 (`nbaprops.gamedayreports`; pull, parse and match
+  run on the laptop); the production fit and forecast (`nbaprops.gamedaylive`: prepare, forecast, watch;
+  dry-run on three games of 2026-12-03, described, not scored); the job and its two plists
+  (`com.merritt.nba-props.gameday` and `gamedaywatch`, written, not installed); the page change
+  (`sitepage --gameday-dir`, built in scratch, not published). The comparison with the ahead model as
+  the page shows it is in Part S.
+- Remains: a confirmed-five source 30 minutes before tip (the `conf` cut has no live input); installing
+  the jobs on the Mini and a memory check there; a nightly refresh of `data/gameday/reports_view`
+  (pull, parse and match before `prepare`); the live request path run end to end; ESPN statuses mapped to
+  report states; a test-season score (the guard is lifted only for the inputs of the production forecast,
+  nothing is scored; settings frozen only when Steve says so); the spread and total pull; Steve's
+  decision on adopting the refit for the page.
+
 ## Rules that bind this
 
 - Agents never commit or push. No Odds API request. No pull beyond section 1.
