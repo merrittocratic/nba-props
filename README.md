@@ -978,7 +978,9 @@ The pull plans slots from `games.parquet`, so it stops where that table stops (2
 It is allowed for seasons 2026 and 2027 only and only from `ak-static.cms.nba.com`. These reports are
 inputs to a forecast, never scored.
 
-The two jobs (both written, **not installed**; each needs `data/logs` to exist):
+The two jobs (installed on the Mini on 2026-12-14; the site job does not read their output yet; each needs
+`data/logs` to exist). On the Mini `prepare --refresh-reports` took 943 s and peaked at 8.9 GB, and a `watch`
+forecast of 11 games took 14 s at 6.6 GB. Seed a new machine first with `scripts/push-gameday-to-mini.sh`:
 
 - `deploy/launchd/com.merritt.nba-props.gameday.plist` runs `gamedaylive prepare --refresh-reports` at
   05:00 local, after the refresh (03:15) and `daily` (04:30). It first brings `reports_view` up to date

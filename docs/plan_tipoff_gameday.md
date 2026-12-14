@@ -171,7 +171,8 @@ Status 2026-12-14 (catalog Parts R and S):
 - Built: the NBA report reader for 2025-26 and 2026-27 (`nbaprops.gamedayreports`; pull, parse and match
   run on the laptop); the production fit and forecast (`nbaprops.gamedaylive`: prepare, forecast, watch;
   dry-run on three games of 2026-12-03, described, not scored); the job and its two plists
-  (`com.merritt.nba-props.gameday` and `gamedaywatch`, written, not installed); the page change
+  (`com.merritt.nba-props.gameday` and `gamedaywatch`, installed on the Mini on 2026-12-14; the site job
+  does not read their output yet); the page change
   (`sitepage --gameday-dir`, built in scratch, not published). The comparison with the ahead model as
   the page shows it is in Part S.
 - Remains: a confirmed-five source 30 minutes before tip (the `conf` cut has no live input); installing

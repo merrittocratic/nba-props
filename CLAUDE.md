@@ -448,7 +448,8 @@ the report's print time; ranges and chances; nothing after tip; 1,152 s and 10.4
 17 s and 6.6 to 6.8 GB for a forecast) and `nbaprops.sitepage --gameday-dir` (the page says per game
 which forecast it shows and shows no range for a player the report lists Out or Doubtful). A poison test
 on real data (the three games of the as-of day removed) gave identical forecasts. Not done: nothing is
-installed on the Mini or published, the live request path has not run end to end, no confirmed-five
+published (the jobs were installed on the Mini later the same day, see "Game-day forecast job" below, where
+the live request path first ran end to end), no confirmed-five
 source, no forecast for a game not yet played (the laptop's tables stop at 2026-12-03), and
 the dry-run forecasts were described, not scored. The nightly refresh of the reports view was added the
 same day (`gamedayreports refresh`, run first by `prepare --refresh-reports`: new files only, a slot is
@@ -465,7 +466,8 @@ covers 1 to 20 missed team games.
 Not done yet: the tip-off model refitted on game-day inputs: the measurement (catalog Part R) and the
 forecast code, two plists and page option (Part S, laptop and scratch only) are built; what remains is
 installing the jobs on the Mini (the nightly refresh of the reports view is written: `gamedayreports refresh`,
-run by `prepare --refresh-reports`), the live path run end to end,
+run by `prepare --refresh-reports`; both jobs were installed on 2026-12-14 and the live path ran end to end
+there), the site job's `--gameday-dir` option after a clean scheduled night,
 ESPN statuses mapped to report states, and a confirmed-five source before tip (Steve decided on 2026-12-14 to adopt it for the page;
 `docs/plan_tipoff_gameday.md`), the in-game plan (`docs/plan_ingame_live.md`: the full `livegame --check` tables in the
 catalog, the models scored on late lineups, a second season, in-play prices), a small daily
@@ -532,7 +534,7 @@ tracking data. The possessions table and its sequence model are done
   2026-12-13; golf and college football later), turn its card here into a link in the same
   change, and never link a card before its page answers. The other publishers write only their
   own page and share this publisher's lock (`nbaprops.sitepublish`).
-- **Game-day forecast job** (2026-12-14, catalog Part S; **written, not installed**):
+- **Game-day forecast job** (2026-12-14, catalog Part S; **installed on the Mini, not yet on the page**):
   `nbaprops.gamedaylive prepare --refresh-reports` (plist `deploy/launchd/com.merritt.nba-props.gameday.plist`, 05:00
   local, after the refresh and `daily`; it first runs `gamedayreports refresh`, which fetches only the
   report files of finished games not held yet, parses those and matches again, and if that fails the fit
@@ -544,7 +546,14 @@ tracking data. The possessions table and its sequence model are done
   `data/gameday` (2019-2025 pieces and walk files), `data/gameday/reports_view` and the report folders `data/injury_reports_nba*` (made once by
   `gamedayreports pull`, `parse`, `match`, or copied from the laptop; kept current by the job), the
   `model` and `pdf` groups, and a memory check against the 10.4 to 11.2 GB peak of `prepare` (the Mini has 16 GB).
-  The site plist gets `--gameday-dir data/gameday_live` only when these two are installed.
+  Installed on the Mini on 2026-12-14 (Steve, over SSH) after the files were seeded with
+  `scripts/push-gameday-to-mini.sh` and both steps were run once by hand there: `prepare --refresh-reports`
+  took 943 s and peaked at 8.9 GB with no swapping (85 report files fetched and parsed in 87 s), and `watch`
+  forecast all 11 games of that evening from the 6:00 PM ET report in 14 s at 6.6 GB (3 games on the last
+  fit, 8 on six). That first live forecast found a bug the dry runs could not (a live report's ids were a
+  different text type from the view's; fixed the same day). Not yet checked: a scheduled night.
+  The site plist gets `--gameday-dir data/gameday_live` after a clean scheduled night; until then the
+  page shows the ahead model.
 - **Early points trial** (2026-12-11 to 2026-12-27, `snapshots.early_kind`): points-only checks
   at US books every 2 hours from 48 to 30 hours before tip, free when no line exists, to learn
   how early any book posts. It ends by itself; read the result from the Mini's manifest after.
