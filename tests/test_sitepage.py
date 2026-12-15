@@ -312,13 +312,18 @@ def test_page_script_runs_for_ahead_gameday_and_mixed_days(tmp_path):
                    "our pick", "best bet", "wager", "bet on", "take the over", "take the under",
                    "lean over", "lean under"):  # fmt: skip
         assert banned.lower() not in words.lower(), banned
-    assert runs["ahead"]["lines"][0] == "Made days ahead from earlier games."
+    assert runs["ahead"]["lines"][0] == (
+        "Our model (days-ahead forecast): made days ahead from earlier games."
+    )
     assert "lowered slightly" in runs["ahead"]["legend"]
-    assert runs["gameday"]["lines"][0].startswith("Updated from the NBA injury report")
+    assert runs["gameday"]["lines"][0].startswith(
+        "Our model (game-day forecast): updated from the NBA injury report"
+    )
     assert "lowered slightly" not in runs["gameday"]["legend"]
-    assert "made again from the latest NBA injury report" in runs["gameday"]["legend"]
+    assert "redone today from the NBA's injury report" in runs["gameday"]["legend"]
     assert "lowered slightly" in runs["mixed"]["legend"]
-    assert "Updated" in runs["mixed"]["legend"]
+    assert "game-day forecast" in runs["mixed"]["legend"]
+    assert "game-day forecast" in runs["mixed"]["status"]
 
 
 # ---- the question box (--ask-url) and the data file its Worker reads ----

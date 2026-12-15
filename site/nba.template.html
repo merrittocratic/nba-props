@@ -94,6 +94,7 @@ button:focus-visible, summary:focus-visible { outline: 2px solid var(--range); o
 .vals small.midv { color: var(--muted); }
 .lines-note { font-size: 12.5px; color: var(--muted); }
 .lines-note strong { color: var(--market); font-weight: 600; }
+.lines-note strong.model-key { color: var(--range); }
 .mk { color: var(--market); }
 .row.away .track, .row.away .vals { opacity: .4; }
 .row.out .why { grid-column: 2 / 4; font-size: 13px; color: var(--flag); }
@@ -220,21 +221,21 @@ function hasKind(ahead) { return DATA.games.some(function (g) { return (fcOf(g).
 function anyAhead() { return hasKind(true) || !hasKind(false); }
 function fcLine(g) {
   var fc = fcOf(g);
-  if (fc.k === "ahead") return "Made days ahead from earlier games.";
+  if (fc.k === "ahead") return ["Our model (days-ahead forecast)", "made days ahead from earlier games."];
   var t = fc.ru ? (fc.c === "eve" ? etText(fc.ru) : timeOnly(fc.ru)) : "";
-  var s = fc.k === "confirmed" ? "Updated with the confirmed starting five and the NBA injury report" : "Updated from the NBA injury report";
+  var s = fc.k === "confirmed" ? "updated with the confirmed starting five and the NBA injury report" : "updated from the NBA injury report";
   s += t ? " printed " + t + "." : ".";
   if (fc.c === "eve") s += " That was the evening before, so late news is not in it.";
   if (fc.ns && fc.ns.length) s += " " + (fc.ns.length === 1 ? "This team had not turned in a report yet: " : "These teams had not turned in a report yet: ") + listText(fc.ns) + ".";
-  return s;
+  return ["Our model (game-day forecast)", s];
 }
 function legendText() {
   var out = [];
   if (anyAhead()) out.push("Made days ahead, before anyone knows who is starting or resting. Each range assumes the player plays his usual role.");
-  else out.push("Each range was made again from the latest NBA injury report. Each game says which report it read.");
+  else out.push("Every range was redone today from the NBA's injury report. Each game shows the time of the report it used.");
   out.push("Pick a day, then a game, then a stat. Tap a player for every stat and the chances. A star marks a player with a note: he has missed games, or his role is unsettled.");
   if (anyAhead()) out.push((hasKind(false) ? "In a game made days ahead, a" : "A") + " player ESPN's injury report lists as out gets no range.");
-  if (hasKind(false)) out.push("In a game marked \"Updated\", a player the NBA injury report lists as out or doubtful gets no range, and the report's word (out, doubtful, questionable) replaces ESPN's note. Where a team had not turned in a report, ESPN's note stays.");
+  if (hasKind(false)) out.push("In a game labelled \"game-day forecast\", a player the NBA injury report lists as out or doubtful gets no range, and the report's word (out, doubtful, questionable) replaces ESPN's note. Where a team had not turned in a report, ESPN's note stays.");
   out.push("A dimmed row is a player who has missed his team's last two games or more without being listed: his range only applies if he plays.");
   if (anyAhead()) out.push((hasKind(false) ? "In a game made days ahead, when" : "When") + " a regular is listed as out, his teammates' ranges are raised a little and the row says so. Every other range is lowered slightly (about a third of a point, half a minute), because the forecast averages over nights when a teammate is missing.");
   return out.join(" ");
@@ -431,7 +432,10 @@ function render() {
     head.appendChild(el("h2", null, g.away + " at " + g.home));
     head.appendChild(el("span", "muted num", tipLabel(g.tip) + " \u00b7 " + def.label));
     card.appendChild(head);
-    card.appendChild(el("p", "lines-note", fcLine(g)));
+    var fl = fcLine(g), fn = el("p", "lines-note");
+    fn.appendChild(el("strong", "model-key", fl[0]));
+    fn.appendChild(document.createTextNode(": " + fl[1]));
+    card.appendChild(fn);
     var ln = el("p", "lines-note");
     if (state.stat === "min") ln.textContent = "Books do not post a line for minutes.";
     else if (g.lines && g.lines.ts[state.stat]) {
@@ -465,7 +469,7 @@ function chips(hostId, items, onPick) {
   state.day = days[0];
   var status = "Ranges made " + dayLabel(DATA.as_of) + " from games through " + shortDay(DATA.data_through) + ".";
   if (anyAhead()) status += DATA.inj_asof ? " Injury report: ESPN's, checked " + etText(DATA.inj_asof) + (DATA.inj_stale ? " (the newest we had when the ranges were made)." : ".") : " No injury report was read.";
-  if (hasKind(false)) status += " Games marked \"Updated\" were made again from the NBA's injury report; each game says which one.";
+  if (hasKind(false)) status += " Ranges for games labelled \"game-day forecast\" were redone today from the NBA's injury report. Each of those games shows the time of the report it used.";
   status += DATA.lines_asof ? " Sportsbook lines last read " + etText(DATA.lines_asof) + "." : "";
   status += " The page is rebuilt each morning and every hour from early afternoon to late evening, Eastern time.";
   document.getElementById("status").textContent = status;
