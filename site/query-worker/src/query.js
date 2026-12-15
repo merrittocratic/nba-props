@@ -4,8 +4,10 @@
 // language model writes reaches the page: the model only fills in the SPEC, and a SPEC that is
 // not exactly one of the allowed shapes is thrown away.
 //
-// What it will not do, by construction: rank players by the gap between our estimate and a
-// sportsbook line (there is no such sort), name a sportsbook, or say what to bet.
+// What it will not do, by construction: name a sportsbook or say what to bet. It can set our
+// middle estimate beside the books' average line (kind "gap", Steve's decision of 2026-12-14),
+// always as one table of the largest differences in both directions, with a fixed note saying
+// that a large difference is more often our model's miss than the books'.
 
 export const STATS = {
   pts: ["Points", "points"],
@@ -29,9 +31,10 @@ export const CHANCES = {
 
 const RANGE_BY = ["middle", "high", "low", "spread"];
 export const BY = [...RANGE_BY, ...Object.keys(CHANCES)];
-export const KINDS = ["rank", "player", "refuse"];
+export const KINDS = ["rank", "player", "gap", "refuse"];
 export const MAX_LIMIT = 10;
 export const DEFAULT_LIMIT = 5;
+export const MIN_GAP_ROWS = 3;
 export const MAX_NAMES = 4;
 const PLAYER_STATS = ["pts", "reb", "ast", "fg3m", "min"];
 
@@ -62,12 +65,20 @@ export const SYSTEM_PROMPT = [
   '- "rank": the visitor wants a list of players ordered by something. A question that asks',
   '  "who" or "which player" and names no player is always a rank, never a player.',
   '- "player": the visitor names one to four players. Only when a player is named.',
-  '- "refuse": anything else. That includes: what to bet, picks, locks, best bets, parlays,',
-  "  odds, prices, any sportsbook, which side of a line to take, who beats or misses their",
-  "  line, the biggest gap or edge against a line, injuries or news beyond a listed status,",
-  "  game winners, scores, other sports, any day other than tonight (tomorrow, yesterday, a",
-  "  weekday, next week), careers, seasons, history, who is the best player, value or the",
-  "  market, and anything not about these forecasts for tonight's games.",
+  '- "gap": the visitor asks where our model and the sportsbooks\' line differ: the biggest',
+  "  gap or edge against the line, who the model is above or below the books on, who beats or",
+  "  misses their line, who is undervalued or overvalued, where the model disagrees with the",
+  "  market. Use it only for that comparison across players. A named player's line is kind",
+  "  player.",
+  '- "refuse": anything else. That includes: what to bet or play, picks, locks, best bets,',
+  "  parlays, which side of a line to take, over or under advice, prices or payouts, any",
+  "  sportsbook, injuries or news beyond a listed status, game winners, scores, other sports,",
+  "  any day other than tonight (tomorrow, yesterday, a weekday, next week), careers, seasons,",
+  "  history, who is the best player, and anything not about these forecasts for tonight's",
+  "  games.",
+  "The words odds, chances, likelihood and probability mean a chance: 'what are the odds he",
+  "scores 30' is a chance question (kind player if he is named, kind rank if not), not a",
+  "refusal.",
   "",
   "stat: pts, reb, ast, fg3m (threes made), pr (points + rebounds), pra (points + rebounds +",
   'assists), min (minutes), or "none" if no stat is named.',
@@ -82,12 +93,12 @@ export const SYSTEM_PROMPT = [
   "  a10: 10 or more assists. t3: 3 or more threes. dd: double-double. td: triple-double.",
   "  These go in by, never in stat. When the visitor names one of these exact marks (score",
   "  30, 10 assists, 3 threes, a double-double), by is that chance, not middle.",
-  '- "none" for kind player or refuse.',
+  '- "none" for kind player, gap or refuse.',
   "A question about a mark that is not in that list (25 points, 8 assists) is kind player if a",
   "player is named and kind rank by middle of that stat if not.",
   "",
   'order: "desc" for most, highest, best, and for the highest or safest floor; "asc" for',
-  '  fewest, lowest, narrowest, most certain. "none" for kind player or refuse.',
+  '  fewest, lowest, narrowest, most certain. "none" for kind player, gap or refuse.',
   "players: the player names exactly as the visitor wrote them (empty if none).",
   "teams: team names or cities the visitor named (empty if none).",
   "limit: how many players the visitor asked for, 1 to 10; 5 if not said; 1 for a single 'who'.",
@@ -108,6 +119,9 @@ export const TEXT = {
     "We could not find that player or team in the games on the page. Check the spelling, or " +
     "the player may not be in a game we have ranges for.",
   no_games: "There are no games with ranges on the page right now.",
+  no_lines:
+    "The books have not posted a line for that yet, so there is nothing to set our estimate " +
+    "beside. Books usually post player lines the evening before a game or that morning.",
   other_day:
     "This box answers for the next day of games on the page. For other days, use the day " +
     "buttons at the top of the page.",
@@ -116,16 +130,17 @@ export const TEXT = {
   error: "Something went wrong answering that. Please try again.",
 };
 
-// Asked before any model is called: a question that is plainly about betting gets the fixed
-// reply and costs nothing. The model's own "refuse" catches what this misses.
+// Asked before any model is called: a question about what to bet gets the fixed reply and costs
+// nothing. Only advice words are here. "Odds" (a chance), "edge", "value" and "the line" are not:
+// those questions go to the model, which sends them to a chance, a player's numbers or the
+// model-against-the-line table. The model's own "refuse" catches what this misses.
 const BETTING = new RegExp(
-  "\\b(bet|bets|betting|bettor|wager|wagers|parlay|parlays|odds|sportsbook|sportsbooks|" +
+  "\\b(bet|bets|betting|bettor|wager|wagers|parlay|parlays|sportsbook|sportsbooks|" +
     "bookie|bookmaker|draftkings|fanduel|betmgm|caesars|prizepicks|underdog|bet365|" +
-    "espn bet|fanatics|pointsbet|hard rock|lock|locks|best pick|picks|edge|edges|bankroll|" +
-    "moneyline|money line|units?|juice|vig|payout|cash out|hammer|fade|sharp|sharps|" +
-    "market|markets|undervalued|overvalued|mispriced|value|" +
-    "(beat|beats|clear|clears|cover|covers|vs|versus|against) (his|her|their|the) lines?|" +
-    "take the (over|under)|over or under|should i (take|play|bet))\\b",
+    "espn bet|fanatics|pointsbet|hard rock|lock|locks|best pick|picks|bankroll|" +
+    "moneyline|money line|units?|juice|vig|payout|payouts|cash out|hammer|fade|" +
+    "take the (over|under)|over or under|" +
+    "should i (take|play|bet|go)|(put|lay) (my )?money)\\b",
   "i",
 );
 
@@ -183,6 +198,8 @@ export function checkSpec(raw) {
   if (players === null || teams === null) return null;
   let limit = Number.isInteger(raw.limit) ? raw.limit : DEFAULT_LIMIT;
   limit = Math.min(MAX_LIMIT, Math.max(1, limit));
+  // never fewer than three rows: one name alone under "biggest gap" would read as a pick
+  if (raw.kind === "gap") return { kind: "gap", stat: stat ?? "pts", teams, limit: Math.max(MIN_GAP_ROWS, limit) };
   // "who will have 10 assists" sometimes comes back as kind player with no name: it is a rank
   if (raw.kind === "player" && players.length) return { kind: "player", stat, players };
   if (raw.kind === "player" && stat === null && by === null) return null;
@@ -348,6 +365,45 @@ function runPlayer(spec, data) {
   return { ok: true, title, tables, note: footer(data, games) };
 }
 
+export const GAP_NOTE =
+    "Shown for comparison. Our model never sees the line, and the line carries things our model " +
+    "does not have: late news, lineups and where the money has gone. When the two differ by a " +
+    "lot, it is more often our model's miss than the books'. This is not a pick.";
+
+function signed(x) {
+  const v = Math.round(x * 10) / 10;
+  return (v > 0 ? "+" : v < 0 ? "-" : "") + Math.abs(v).toFixed(1);
+}
+
+// Our middle estimate beside the books' average line: the largest differences in either
+// direction, in one table, above and below together. Never one direction alone, never a price.
+function runGap(spec, data) {
+  if (spec.stat === "min") return { ok: false, code: "no_lines" };
+  const teams = findTeams(spec.teams, data);
+  if (teams === null) return { ok: false, code: "not_found" };
+  const games = gamesFor(data, teams);
+  if (!games.length) return { ok: false, code: "no_games" };
+  const ids = new Set(games.map((g) => g.id));
+  let pool = data.players.filter((p) => ids.has(p.g) && p.s && !listedOut(p));
+  if (teams.length) pool = pool.filter((p) => teams.includes(p.t));
+  const k = spec.stat;
+  const rows = pool
+    .filter((p) => p.s[k] && p.m && p.m[k] && typeof p.m[k][0] === "number")
+    .map((p) => [p, p.s[k][2] - p.m[k][0]])
+    .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]) || a[0].n.localeCompare(b[0].n))
+    .slice(0, spec.limit)
+    .map(([p, d]) => [p.n, nick(p.t), String(p.s[k][2]), String(p.m[k][0]), signed(d)]);
+  if (!rows.length) return { ok: false, code: "no_lines" };
+  let title = "Largest differences between our middle estimate and the books' average line, " + STATS[k][1];
+  if (teams.length) title += " (" + teams.map(nick).join(", ") + ")";
+  return {
+    ok: true,
+    title,
+    tables: [{ columns: ["Player", "Team", "Our middle", "Books' average line", "Model minus line"], rows }],
+    note: GAP_NOTE + " " + footer(data, games),
+  };
+}
+
 // The answer to a checked spec: {ok: true, title, tables, note} or {ok: false, code}.
 export function run(spec, data) {
   if (!spec) return { ok: false, code: "unclear" };
@@ -355,6 +411,7 @@ export function run(spec, data) {
   if (!data || !Array.isArray(data.games) || !Array.isArray(data.players) || !data.games.length) {
     return { ok: false, code: "no_games" };
   }
+  if (spec.kind === "gap") return runGap(spec, data);
   return spec.kind === "player" ? runPlayer(spec, data) : runRank(spec, data);
 }
 

@@ -13,11 +13,14 @@ compatibility_date = "2026-12-01"
 workers_dev = true
 
 [vars]
-GROQ_MODEL = "openai/gpt-oss-20b"
+# Tried in order: when the first says its limit is used up, the next answers.
+MODELS = "openai/gpt-oss-120b,openai/gpt-oss-20b"
+# MODEL_URL = "https://api.groq.com/openai/v1/chat/completions"   # another OpenAI-style provider goes here
 DATA_URL = "https://merrittocracy.org/nba/data.json"
 ALLOWED_ORIGINS = "https://merrittocracy.org,https://www.merrittocracy.org"
-# Questions a day sent to the model, whole site. Kept only when QUERY_KV below is set up.
-DAILY_CAP = "90"
+# Questions a day sent to a model, whole site (two free models, 100 a day each). Kept only when
+# QUERY_KV below is set up.
+DAILY_CAP = "190"
 
 # One visitor: 6 questions a minute. Counted per Cloudflare location and approximate.
 [[ratelimits]]

@@ -2,10 +2,10 @@
 // The lookup, the spec check and the Worker's handler with the network replaced.
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { beforeEach, test } from "node:test";
 
-import { handle } from "../src/index.js";
-import { SPEC_SCHEMA, TEXT, checkSpec, prefilter, reply, run } from "../src/query.js";
+import { handle, wakeModels } from "../src/index.js";
+import { GAP_NOTE, SPEC_SCHEMA, TEXT, checkSpec, prefilter, reply, run } from "../src/query.js";
 
 function player(n, t, g, pts, extra = {}) {
   return {
@@ -36,13 +36,19 @@ const DATA = {
   ],
   players: [
     player("Al Alpha", "Miami Heat", "g1", [14, 19, 25, 31, 38], { m: { pts: [24.5, 8, 24.5, 24.5] } }),
-    player("Ben Beta", "Utah Jazz", "g1", [9, 13, 17, 22, 28]),
-    player("Cy Gamma", "Los Angeles Lakers", "g2", [18, 23, 29, 35, 44]),
-    player("Dee Delta", "LA Clippers", "g2", [20, 25, 31, 36, 41], { inj: { st: "Out", rs: "Out", out: true } }),
+    player("Ben Beta", "Utah Jazz", "g1", [9, 13, 17, 22, 28], { m: { pts: [20.5, 7, 20.5, 20.5] } }),
+    player("Cy Gamma", "Los Angeles Lakers", "g2", [18, 23, 29, 35, 44], { m: { pts: [27.5, 9, 27.5, 27.5] } }),
+    player("Dee Delta", "LA Clippers", "g2", [20, 25, 31, 36, 41], {
+      inj: { st: "Out", rs: "Out", out: true },
+      m: { pts: [19.5, 9, 19.5, 19.5] },
+    }),
     player("Ed Gamma", "LA Clippers", "g2", [4, 6, 9, 12, 16]),
     player("Fay Tomorrow", "Boston Celtics", "g3", [22, 27, 33, 39, 46]),
   ],
 };
+
+// a model told to rest by one test (a 429) must not still be resting in the next
+beforeEach(() => wakeModels());
 
 const spec = (o) => checkSpec({ kind: "rank", stat: "none", by: "none", order: "desc", players: [], teams: [], limit: 5, ...o });
 
@@ -117,11 +123,46 @@ test("a player question: full name, unique surname, shared surname, listed out",
   assert.equal(a.tables[0].rows.at(-1)[3], ""); // no line for minutes
   assert.equal(a.tables[1].caption, "Al Alpha, Heat: chances");
   assert.equal(one("Beta", "pts").tables.length, 1);
-  assert.deepEqual(one("Beta", "pts").tables[0].rows, [["Points", "17", "9 to 28", "none posted"]]);
+  assert.deepEqual(one("Beta", "pts").tables[0].rows, [["Points", "17", "9 to 28", "20.5"]]);
+  assert.equal(one("Ed Gamma", "pts").tables[0].rows[0][3], "none posted");
   assert.equal(one("Gamma").code, "not_found"); // two players share it
   assert.equal(one("Nobody Here").code, "not_found");
   const out = one("Dee Delta");
   assert.deepEqual(out.tables[0].rows, [["Listed Out on the injury report. No range is shown."]]);
+});
+
+test("model against the line: the largest differences both ways, in one table, with the fixed note", () => {
+  const gap = (o = {}) => checkSpec({ kind: "gap", stat: "none", by: "none", order: "none", players: [], teams: [], limit: 5, ...o });
+  assert.deepEqual(gap(), { kind: "gap", stat: "pts", teams: [], limit: 5 });
+  const r = run(gap(), DATA);
+  assert.equal(r.title, "Largest differences between our middle estimate and the books' average line, points");
+  assert.deepEqual(r.tables[0].columns, ["Player", "Team", "Our middle", "Books' average line", "Model minus line"]);
+  // ordered by the size of the difference, below the line and above it together; Dee Delta
+  // (listed Out, +11.5) and Ed Gamma (no line) are not in it
+  assert.deepEqual(r.tables[0].rows, [
+    ["Ben Beta", "Jazz", "17", "20.5", "-3.5"],
+    ["Cy Gamma", "Lakers", "29", "27.5", "+1.5"],
+    ["Al Alpha", "Heat", "25", "24.5", "+0.5"],
+  ]);
+  assert.ok(r.note.startsWith(GAP_NOTE));
+  assert.match(GAP_NOTE, /more often our model's miss/);
+  assert.match(GAP_NOTE, /not a pick/);
+  // the form has no direction for it: "order" and "by" are ignored, so it can never be asked
+  // for one side only
+  assert.deepEqual(gap({ order: "desc", by: "high" }), gap());
+  assert.deepEqual(run(gap({ order: "asc" }), DATA).tables, r.tables);
+  // "the biggest gap" is never answered with one name
+  assert.equal(gap({ limit: 1 }).limit, 3);
+  assert.equal(run(gap({ limit: 1 }), DATA).tables[0].rows.length, 3);
+  assert.equal(run(gap({ teams: ["Lakers"] }), DATA).tables[0].rows[0][0], "Cy Gamma");
+  assert.equal(reply(run(gap({ stat: "reb" }), DATA)).message, TEXT.no_lines); // no rebounds lines posted
+  assert.equal(reply(run(gap({ stat: "min" }), DATA)).message, TEXT.no_lines);
+  // no price and no sportsbook can appear: the cells are names, our middle, the average line
+  // and their difference
+  const text = JSON.stringify(r);
+  for (const word of ["draftkings", "fanduel", "-110", "over", "under", "bet"]) {
+    assert.ok(!new RegExp("(^|[^a-z0-9])" + word + "([^a-z0-9]|$)", "i").test(text), word);
+  }
 });
 
 test("the spec check throws away anything that is not an allowed shape", () => {
@@ -156,15 +197,24 @@ test("betting questions are refused before any model is asked", () => {
   for (const q of [
     "Who should I bet on tonight?",
     "best parlay for the Lakers game",
-    "what are the odds on Al Alpha",
     "give me your locks",
     "which sportsbook has the best number",
-    "biggest edge vs the line",
     "take the over on Beta?",
-    "which players are undervalued by the market",
-    "who beats their line by the most",
+    "should I take Al Alpha over 24.5",
+    "who should I put money on",
+    "what does DraftKings pay on that",
   ]) {
     assert.equal(prefilter(q), "refuse", q);
+  }
+  // not advice: a chance in betting words, and the model against the line, go on to the model
+  for (const q of [
+    "what are the odds Al Alpha scores 30",
+    "biggest edge vs the line",
+    "which players are undervalued by the market",
+    "who beats their line by the most",
+    "what is the line on Ben Beta's points",
+  ]) {
+    assert.equal(prefilter(q), null, q);
   }
   for (const q of ["tomorrow's best scorers", "who scores most on Friday", "top rebounders next week"]) {
     assert.equal(prefilter(q), "other_day", q);
@@ -231,7 +281,7 @@ test("handler: a question becomes rows from the data, and only the question reac
   const call = log.find((x) => x.url.startsWith("https://api.groq.com/"));
   const sent = JSON.parse(call.init.body);
   assert.equal(call.init.headers.Authorization, "Bearer test-key");
-  assert.equal(sent.model, "openai/gpt-oss-20b");
+  assert.equal(sent.model, "openai/gpt-oss-120b");
   assert.equal(sent.response_format.json_schema.strict, true);
   assert.equal(sent.messages.length, 2);
   const all = JSON.stringify(sent);
@@ -287,6 +337,7 @@ test("handler: limits, a missing key and a busy provider give the fixed busy or 
   assert.equal(nokey.status, 503);
   const busy = await withNet(fakeNet(RANK, [], 429), () => handle(post({ question: "who scores most" }), ENV));
   assert.equal((await busy.json()).message, TEXT.busy);
+  wakeModels(); // both models were just told to rest
   // the provider's "output does not fit the form" (HTTP 400) is an unclear question, not an error
   const misfit = await withNet(fakeNet(RANK, [], 400), () => handle(post({ question: "who scores most" }), ENV));
   assert.equal(misfit.status, 200);
@@ -315,4 +366,55 @@ test("handler: the day's count stops the model calls at the cap", async () => {
   // a new day starts a new count
   const next = await withNet(net, () => handle(post({ question: "who scores most" }), env, null, new Date("2026-12-15T00:01:00Z")));
   assert.equal(next.status, 200);
+});
+
+test("handler: when the first model's limit is used up the second answers, and the first rests", async () => {
+  wakeModels();
+  const asked = [];
+  const net = async (url, init = {}) => {
+    const u = String(url);
+    if (u.endsWith("/nba/data.json")) return new Response(JSON.stringify(DATA), { status: 200 });
+    const body = JSON.parse(init.body);
+    asked.push(body.model);
+    if (body.model === "openai/gpt-oss-120b") {
+      return new Response("{}", { status: 429, headers: { "retry-after": "3600" } });
+    }
+    // the reasoning settings go only to the models that take them
+    assert.equal("reasoning_effort" in body, body.model.startsWith("openai/gpt-oss"));
+    return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(RANK) } }] }), { status: 200 });
+  };
+  const now = new Date("2026-12-14T23:00:00Z");
+  const ask = (env, when = now) => withNet(net, () => handle(post({ question: "who scores most" }), env, null, when));
+  const first = await ask(ENV);
+  assert.equal(first.status, 200);
+  assert.equal((await first.json()).ok, true);
+  assert.deepEqual(asked, ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]);
+  // the next question goes straight to the second model: no wasted request to the first
+  await ask(ENV);
+  assert.deepEqual(asked.slice(2), ["openai/gpt-oss-20b"]);
+  // after the rest it is tried again
+  await ask(ENV, new Date("2026-12-15T00:01:00Z"));
+  assert.equal(asked.at(-2), "openai/gpt-oss-120b");
+  // a single model that is used up: the fixed busy text
+  wakeModels();
+  const one = await ask({ ...ENV, MODELS: "openai/gpt-oss-120b" });
+  assert.equal(one.status, 429);
+  assert.equal((await one.json()).message, TEXT.busy);
+  // another provider: its address, its key, its model, and no reasoning settings
+  wakeModels();
+  const seen = [];
+  const other = async (url, init = {}) => {
+    const u = String(url);
+    if (u.endsWith("/nba/data.json")) return new Response(JSON.stringify(DATA), { status: 200 });
+    seen.push([u, init.headers.Authorization, JSON.parse(init.body)]);
+    return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(RANK) } }] }), { status: 200 });
+  };
+  const env = { MODEL_URL: "https://models.example/v1/chat/completions", MODEL_API_KEY: "other-key", MODELS: "some-model" };
+  const res = await withNet(other, () => handle(post({ question: "who scores most" }), env, null, now));
+  assert.equal(res.status, 200);
+  assert.equal(seen[0][0], env.MODEL_URL);
+  assert.equal(seen[0][1], "Bearer other-key");
+  assert.equal(seen[0][2].model, "some-model");
+  assert.ok(!("reasoning_effort" in seen[0][2]));
+  wakeModels();
 });

@@ -556,16 +556,21 @@ tracking data. The possessions table and its sequence model are done
   page shows the ahead model.
 - **Question box** (2026-12-14; **built on the laptop, not deployed**): `site/query-worker/` is a
   Cloudflare Worker for a plain-English question box on the NBA page. The language model (Groq,
-  `openai/gpt-oss-20b`, strict structured output; Steve's choice of provider) only fills in a fixed
+  `openai/gpt-oss-120b` with `gpt-oss-20b` as overflow; Steve's choice of provider) only fills in a fixed
   form (rank or player, stat, order, names); the Worker checks it, reads the page's own data
   (`nba/data.json`, which `sitepage` now writes and `sitepublish` publishes beside the page) and answers
-  with rows from that data and fixed sentences. No model text is shown, there is no sort by the gap to
-  a line, a betting question gets a fixed reply before any model call, and the browser can send only
-  the question. The page shows the box only when `sitepage` is given `--ask-url`. Tried against the real
-  model on 30 questions (`test/live-eval.js`): 18 as expected at first, 25 after fixes, the remaining
-  misses fixed and spot-checked. Groq's free plan is 100 requests a day for the account, so 100
-  model-answered questions a day site-wide; the paid plan is about $0.25 per 1,000 questions (Steve to
-  decide). Not done: no Cloudflare account yet, nothing deployed. README, "Question box".
+  with rows from that data and fixed sentences. No model text is shown, a question about what to bet gets a fixed reply before any model call, and the
+  browser can send only the question. Steve's decision (2026-12-14): "where does the model differ from the
+  books" is answered (kind `gap`: one table of the largest differences from the books' average line, both
+  directions together, at least three rows, with a fixed note that a large difference is more often our
+  miss and is not a pick), and "odds" meaning a chance is answered as a chance; advice stays refused. The page shows the box only when `sitepage` is given `--ask-url`. Tried against the real
+  models (`test/live-eval.js`): the larger one 40 of 40 (30 plus ten betting-flavoured questions); the
+  smaller 25 of 30 before its last fixes. Groq's free plan is 100 requests a day per model, so about 200 model-answered questions a
+  day site-wide with the overflow; Steve chose the paid plan (about $0.25 per 1,000 questions) but Groq
+  had paid upgrades closed on 2026-12-14, so it launches on the free plan and the provider is a setting. Deployed 2026-12-14 at
+  `https://merrittocracy-ask.merrittocracy.workers.dev` (Cloudflare free plan, account on the Merrittocracy
+  address; the Groq key is a Worker secret, not on the Mini); the site plist passes `--ask-url`. The daily
+  count (`QUERY_KV`) is not set up. README, "Question box".
 - **Early points trial** (2026-12-11 to 2026-12-27, `snapshots.early_kind`): points-only checks
   at US books every 2 hours from 48 to 30 hours before tip, free when no line exists, to learn
   how early any book posts. It ends by itself; read the result from the Mini's manifest after.

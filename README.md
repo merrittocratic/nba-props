@@ -1131,30 +1131,46 @@ A plain-English question box for the NBA page: "who has the best chance of 30 po
 `sitepage` is given `--ask-url`.
 
 How it answers. The browser sends the question and nothing else to a Cloudflare Worker
-(`site/query-worker/src/index.js`). The Worker asks a language model (Groq, `openai/gpt-oss-20b`,
-strict structured output) to fill in a small fixed form: rank or player, which stat, ordered by
+(`site/query-worker/src/index.js`). The Worker asks a language model (Groq, `openai/gpt-oss-120b`,
+with `openai/gpt-oss-20b` as the overflow when the first one's daily limit is used up; structured output) to fill in a small fixed form: rank or player, which stat, ordered by
 what, which names. It checks that form field by field (`src/query.js`), reads the page's own data
 (`nba/data.json`, written by `sitepage` beside the page) and answers with rows from that data and
 fixed sentences. Nothing the model writes is shown, so it cannot state a number that is not on the
-page. There is no sort by the gap to a sportsbook line and no sportsbook is named. A betting
-question gets one fixed reply before any model is asked; so does anything the form cannot hold.
+page. No sportsbook is named and no price is shown. A question about what to bet (picks, which
+side to take, parlays, a sportsbook) gets one fixed reply before any model is asked; so does anything
+the form cannot hold.
+
+Betting-flavoured questions (Steve's decision, 2026-12-14): a chance asked in betting words ("what
+are the odds he scores 30") is answered as a chance; a named player's line is in his table; and a
+question about where our model and the books differ (kind `gap`) is answered with one table, "Largest
+differences between our middle estimate and the books' average line", ordered by the size of the
+difference with above and below together (the form has no direction for it), at least three rows,
+players listed Out left out, and a fixed note (`GAP_NOTE`): the model never sees the line, the line
+carries information the model does not have, a large difference is more often our miss than the
+books', and it is not a pick. Advice is still refused.
 
 Limits: one visitor 6 questions a minute, the whole site 9 a minute (Cloudflare rate limit
-bindings, approximate), a daily count in KV if set up (`DAILY_CAP`, default 90), and the same
+bindings, approximate), a daily count in KV if set up (`DAILY_CAP`, default 190), and the same
 question on the same build of the page is answered once. The key is a Worker secret; it is in no
 file and not on the Mini.
 
 Provider (checked 2026-12-14): the Llama models of the first draft are no longer self-serve at Groq;
-the Worker uses `openai/gpt-oss-20b`. The free plan allows 100 requests a day for the account (read
-from the response headers), so 100 model-answered questions a day for the whole site; the paid plan's
+the Worker uses `openai/gpt-oss-120b` and then `openai/gpt-oss-20b`. The free plan allows 100
+requests a day for each model (read from the response headers), so about 200 model-answered questions
+a day for the whole site with the two in turn (`MODELS`; a model that answers 429 rests for as long as
+it asks and the next is tried). Paid upgrades were closed on 2026-12-14 ("temporarily unavailable due
+to high demand"); `MODEL_URL`, `MODEL_API_KEY` and `MODELS` point the Worker at another OpenAI-style
+provider without a code change. The paid plan's
 listed price is $0.17 a million tokens in and $0.36 out, about $0.25 for 1,000 questions (a question
 is about 760 tokens in and 100 out). The provider checks the model's output against the form after it
 is written and answers 400 on a mismatch, so the form accepts the model's real slips and the Worker
 puts them right.
 
-Tried on 30 questions against the real model (`test/live-eval.js`, 2026-12-14): 18 as expected at
-first, 25 after the form and prompt fixes, and the misses then seen were fixed and three of them
-checked again (all as expected); the day's 100 requests ran out before a last full run. Misses seen:
+Tried against the real models (`test/live-eval.js`, 2026-12-14). `gpt-oss-120b`: 30 of 30 on the
+first set, and 40 of 40 after the model-against-the-line answer was added (the 30 plus ten
+betting-flavoured questions: five gap, three chance or line, four advice that must be refused). `gpt-oss-20b`: 18 at first, 25 after the form
+and prompt fixes, and the misses then seen were fixed and three of them checked again (all as
+expected); its 100 requests ran out before a last full run. Misses seen on the smaller model:
 a chance written in the stat field, "none" as the order, a "who will..." question marked as a player
 question with no name, and two off-topic questions answered as a top-scorers list (one now refused
 before the model; the other, "who is the best player in NBA history", relies on the prompt).
@@ -1174,9 +1190,11 @@ npx wrangler@latest deploy                      # prints https://merrittocracy-a
 ```
 
 Then add `--ask-url <that address>` to the `sitepage` arguments in the site plist. The daily count
-needs a KV namespace (`wrangler.toml` says how). Not done: nothing is deployed, the box has not
-been looked at in a browser with real answers, and no full 30-question run has been made since the
-last fixes. Local runs read the key through 1Password: `op run --env-file=.env.template -- node ...`.
+needs a KV namespace (`wrangler.toml` says how). Deployed on 2026-12-14 at
+`https://merrittocracy-ask.merrittocracy.workers.dev` (`npx wrangler@latest deploy` from this folder;
+the key by `op read ... | npx wrangler@latest secret put GROQ_API_KEY`), and the site plist passes that
+address as `--ask-url`. Not done: the daily count's KV namespace, and the smaller model has not had a
+full run since its last fixes. Local runs read the key through 1Password: `op run --env-file=.env.template -- node ...`.
 
 ## Feature table and baseline model
 

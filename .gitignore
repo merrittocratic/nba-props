@@ -5,3 +5,6 @@ __pycache__/
 .ruff_cache/
 eda/figures/
 .DS_Store
+
+# wrangler local state (question box)
+site/query-worker/.wrangler/
