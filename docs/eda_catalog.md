@@ -5488,6 +5488,13 @@ of going over beside our model's chance of the same thing, with a fixed note.
   paired spread of our chance at real lines was NOT observed: the laptop has no forecast and
   lines for the same day (its tables stop at 2026-12-03, its line copy has a gap from
   2026-12-02 to 2026-12-11). Read it from the Mini's first day with both.
+- **Observed, paired** (the live page's data file, 2026-12-15, lines read 20:30 UTC; 2 games,
+  both on the game-day forecast's six-hour fit from the 3:15 PM ET report; a description, not a
+  score): our chance of going over, lowest / median / highest: points 39% / 47% / 64% (24
+  players), rebounds 40% / 48% / 64% (22), assists 36% / 53% / 65% (22), threes 33% / 51% / 68%
+  (22). Absolute difference from the books' chance: median 3 to 5 points of chance, largest 10 to
+  15. Narrower than the 25% to 75% expected, and the points median is under 50% as expected.
+  One evening and two games: too few to say the expectation was wrong.
 - **The fixed note** (the page's `CHANCE_NOTE`, shown wherever the column has a number): the
   model never sees the line; the line carries late news, lineups and where the money has gone;
   when the two differ by a lot it is more often our miss (M2: stated 60% to 70% at the book's

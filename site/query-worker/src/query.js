@@ -110,7 +110,7 @@ export const SYSTEM_PROMPT = [
 export const TEXT = {
   refuse:
     "This box answers questions about our model's ranges and chances for tonight's players. " +
-    "It does not make picks or discuss betting. Try \"who has the highest points estimate " +
+    "It does not make picks or say what to bet. Try \"who has the highest points estimate " +
     "tonight\" or \"what is the range for\" and a player's name.",
   unclear:
     "We could not turn that into a question about tonight's ranges. Try \"who has the best " +
@@ -280,14 +280,15 @@ function gamesFor(data, teams) {
   return games.filter((g) => g.date === day);
 }
 
-function footer(data, games) {
+// noted: the fixed comparison note comes first and already says "not a pick".
+function footer(data, games, noted) {
   const day = games.length ? games[0].date : data.as_of;
-  return (
+  const base =
     "From our model's ranges for the games of " +
     day +
-    ". A range is where a player lands 8 times in 10. No picks: the page shows what our model " +
-    "expects, not what to do with it."
-  );
+    ". A range is where a player lands 8 times in 10.";
+  if (noted) return base;
+  return base + " No picks: the page shows what our model expects, not what to do with it.";
 }
 
 function rankTitle(spec) {
@@ -386,7 +387,7 @@ function runPlayer(spec, data) {
   }
   const played = data.games.filter((g) => found.some((p) => p.g === g.id));
   const title = found.length === 1 ? "Our ranges for " + found[0].n : "Our ranges";
-  return { ok: true, title, tables, note: (lined ? GAP_NOTE + " " : "") + footer(data, played) };
+  return { ok: true, title, tables, note: (lined ? GAP_NOTE + " " : "") + footer(data, played, lined) };
 }
 
 export const GAP_NOTE =
@@ -424,7 +425,7 @@ function runGap(spec, data) {
     ok: true,
     title,
     tables: [{ columns: ["Player", "Team", "Our middle", "Books' average line", "Model minus line"], rows }],
-    note: GAP_NOTE + " " + footer(data, games),
+    note: GAP_NOTE + " " + footer(data, games, true),
   };
 }
 
