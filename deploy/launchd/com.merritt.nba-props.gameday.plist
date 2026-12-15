@@ -61,7 +61,7 @@
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key>
-    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:__HOME__/.local/bin</string>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:__HOME__/.local/bin</string>
     <key>PYTHONUNBUFFERED</key>
     <string>1</string>
   </dict>
