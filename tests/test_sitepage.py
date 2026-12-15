@@ -319,3 +319,39 @@ def test_page_script_runs_for_ahead_gameday_and_mixed_days(tmp_path):
     assert "made again from the latest NBA injury report" in runs["gameday"]["legend"]
     assert "lowered slightly" in runs["mixed"]["legend"]
     assert "Updated" in runs["mixed"]["legend"]
+
+
+# ---- the question box (--ask-url) and the data file its Worker reads ----
+
+
+def test_the_data_file_is_the_pages_data_and_the_box_is_off_without_the_option(tmp_path):
+    make_build(tmp_path, two_teams())
+    args = ["--build-dir", str(tmp_path), "--templates", str(TEMPLATES), "--now", NOW.isoformat()]
+    assert sitepage.main(args) == 0
+    nba = (tmp_path / "public" / "nba" / "index.html").read_text(encoding="ascii")
+    page = json.loads(re.search(r"var DATA = (\{.*\});\n", nba).group(1))
+    filed = json.loads((tmp_path / "public" / "nba" / "data.json").read_text(encoding="ascii"))
+    assert filed == page and "ask" not in page
+    assert '<div class="ask" id="ask" hidden>' in nba  # in the page, not shown
+    url = "https://merrittocracy-ask.example.workers.dev"
+    assert sitepage.main([*args, "--ask-url", url]) == 0
+    nba = (tmp_path / "public" / "nba" / "index.html").read_text(encoding="ascii")
+    assert json.loads(re.search(r"var DATA = (\{.*\});\n", nba).group(1))["ask"] == url
+    assert sitepage.main([*args, "--ask-url", "http://plain.example"]) == 1
+
+
+def test_the_question_box_shows_nothing_a_reply_holds_as_markup():
+    """The box builds its answer from text nodes only: no innerHTML anywhere in the template, so
+    a reply (or a player name) can never be read as markup."""
+    text = (TEMPLATES / "nba.template.html").read_text(encoding="ascii")
+    assert "innerHTML" not in text and "insertAdjacentHTML" not in text
+    assert "document.write" not in text and "eval(" not in text
+    assert "body: JSON.stringify({question: q})" in text  # the question and nothing else
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_question_box_worker_tests_pass():
+    worker = TEMPLATES / "query-worker"
+    done = subprocess.run(["node", "--test", "test/query.test.js"], cwd=worker,
+                          capture_output=True, text=True)  # fmt: skip
+    assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-1000:]

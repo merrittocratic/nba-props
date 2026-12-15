@@ -110,6 +110,17 @@ button:focus-visible, summary:focus-visible { outline: 2px solid var(--range); o
 .chances { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 4px 14px; }
 .chance { display: flex; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--rule); }
 .flagline { color: var(--flag); }
+.ask { background: var(--card); border: 1px solid var(--rule); border-radius: 6px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.ask form { display: flex; gap: 8px; }
+.ask input { flex: 1; min-width: 0; font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--rule); border-radius: 6px; padding: 7px 10px; }
+.ask input:focus-visible { outline: 2px solid var(--range); outline-offset: 2px; }
+.ask h3 { font-size: 15px; font-weight: 600; margin: 4px 0 0; }
+.ask .scroll { overflow-x: auto; }
+.ask table { border-collapse: collapse; width: 100%; font-size: 14px; }
+.ask caption { text-align: left; font-weight: 500; padding: 6px 0 2px; }
+.ask th, .ask td { text-align: right; padding: 3px 6px; border-bottom: 1px solid var(--rule); }
+.ask th:first-child, .ask td:first-child { text-align: left; padding-left: 0; }
+.ask th { font-weight: 500; color: var(--muted); font-size: 12px; }
 .more { align-self: flex-start; background: none; border: 0; padding: 4px 0; color: var(--range); font-size: 13.5px; text-decoration: underline; }
 footer { border-top: 1px solid var(--rule); padding-top: 18px; display: flex; flex-direction: column; gap: 12px; }
 footer p { max-width: 70ch; }
@@ -164,6 +175,15 @@ footer p { max-width: 70ch; }
     </div>
     <div><div class="controls"><div class="label" id="leadlabel"></div></div><div class="leaders" id="leaders" style="margin-top:4px"></div></div>
     <div id="games" style="display:flex;flex-direction:column;gap:14px"></div>
+    <div class="ask" id="ask" hidden>
+      <label class="label" for="askq" style="font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)">Ask about these ranges</label>
+      <form id="askform" autocomplete="off">
+        <input id="askq" type="text" maxlength="200" placeholder="Who has the best chance of 30 points tonight?">
+        <button class="chip" type="submit" id="askgo">Ask</button>
+      </form>
+      <p class="small muted" style="margin:0">Answers are rows from the ranges on this page. No picks, no betting questions.</p>
+      <div id="askout" aria-live="polite"></div>
+    </div>
   </section>
 
   <footer class="small muted">
@@ -451,6 +471,39 @@ function chips(hostId, items, onPick) {
   chips("days", days.map(function (d) { return [d, (d === today ? "Today, " : "") + dayLabel(d) + " \u00b7 " + count[d] + (count[d] === 1 ? " game" : " games")]; }), function (v) { state.day = v; state.game = null; });
   chips("stats", STATS.map(function (s) { return [s.k, s.label]; }), function (v) { state.stat = v; });
   render();
+})();
+// The question box: shown only when the build was given the Worker's address (DATA.ask). It sends
+// the question and nothing else, and shows what comes back as text nodes: a title, tables of rows
+// from this page's data, and fixed sentences. Nothing returned is ever treated as HTML.
+function askShow(body) {
+  var out = document.getElementById("askout"); out.textContent = "";
+  if (!body || !body.ok) { out.appendChild(el("p", "small", (body && body.message) || "Something went wrong answering that. Please try again.")); return; }
+  out.appendChild(el("h3", null, body.title));
+  (body.tables || []).forEach(function (t) {
+    var wrap = el("div", "scroll"), table = el("table", "num"), head = el("tr");
+    if (t.caption) table.appendChild(el("caption", null, t.caption));
+    t.columns.forEach(function (c) { head.appendChild(el("th", null, c)); });
+    table.appendChild(head);
+    t.rows.forEach(function (r) { var tr = el("tr"); r.forEach(function (c) { tr.appendChild(el("td", null, c)); }); table.appendChild(tr); });
+    wrap.appendChild(table); out.appendChild(wrap);
+  });
+  if (body.note) out.appendChild(el("p", "small muted", body.note));
+}
+(function ask() {
+  if (!DATA.ask || typeof fetch !== "function") return;
+  var box = document.getElementById("ask"), form = document.getElementById("askform"), go = document.getElementById("askgo");
+  box.hidden = false;
+  form.addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var q = document.getElementById("askq").value.trim();
+    if (q.length < 3 || go.disabled) return;
+    go.disabled = true;
+    var out = document.getElementById("askout"); out.textContent = ""; out.appendChild(el("p", "small muted", "Looking that up..."));
+    fetch(DATA.ask, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({question: q})})
+      .then(function (r) { return r.json(); })
+      .then(askShow, function () { askShow(null); })
+      .then(function () { go.disabled = false; });
+  });
 })();
 </script>
 </body>

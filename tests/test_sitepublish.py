@@ -22,6 +22,7 @@ def pages(public: Path, built: str, body: str = "ranges") -> None:
     (public / "nba" / "index.html").write_text(
         f'<script>var DATA = {{"built":"{built}","x":"{body}"}};</script>'
     )
+    (public / "nba" / "data.json").write_text(f'{{"built":"{built}","x":"{body}"}}')
 
 
 @pytest.fixture
@@ -53,7 +54,7 @@ def test_publish_commits_pushes_and_keeps_cname(site):
     assert commits(bare) == 2
     assert (clone / "CNAME").read_text() == "example.invalid\n"
     names = run(bare, "show", "--name-only", "--format=", "main").split()
-    assert sorted(names) == ["index.html", "nba/index.html"]
+    assert sorted(names) == ["index.html", "nba/data.json", "nba/index.html"]
 
 
 def test_only_the_build_time_changed_makes_no_commit(site):

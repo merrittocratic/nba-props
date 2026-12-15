@@ -1124,6 +1124,60 @@ are not in yet (catalog Part E9). To use the tuned settings:
 uv run --group model python -m nbaprops.statmodel --tidy-dir data/tidy_long --validation-only --kept --tuned data/tidy_long/tuned_settings.json
 ```
 
+## Question box (`site/query-worker`)
+
+A plain-English question box for the NBA page: "who has the best chance of 30 points tonight?",
+"what is the range for Anthony Davis?". Built 2026-12-14, **not deployed**; the page has no box until
+`sitepage` is given `--ask-url`.
+
+How it answers. The browser sends the question and nothing else to a Cloudflare Worker
+(`site/query-worker/src/index.js`). The Worker asks a language model (Groq, `openai/gpt-oss-20b`,
+strict structured output) to fill in a small fixed form: rank or player, which stat, ordered by
+what, which names. It checks that form field by field (`src/query.js`), reads the page's own data
+(`nba/data.json`, written by `sitepage` beside the page) and answers with rows from that data and
+fixed sentences. Nothing the model writes is shown, so it cannot state a number that is not on the
+page. There is no sort by the gap to a sportsbook line and no sportsbook is named. A betting
+question gets one fixed reply before any model is asked; so does anything the form cannot hold.
+
+Limits: one visitor 6 questions a minute, the whole site 9 a minute (Cloudflare rate limit
+bindings, approximate), a daily count in KV if set up (`DAILY_CAP`, default 90), and the same
+question on the same build of the page is answered once. The key is a Worker secret; it is in no
+file and not on the Mini.
+
+Provider (checked 2026-12-14): the Llama models of the first draft are no longer self-serve at Groq;
+the Worker uses `openai/gpt-oss-20b`. The free plan allows 100 requests a day for the account (read
+from the response headers), so 100 model-answered questions a day for the whole site; the paid plan's
+listed price is $0.17 a million tokens in and $0.36 out, about $0.25 for 1,000 questions (a question
+is about 760 tokens in and 100 out). The provider checks the model's output against the form after it
+is written and answers 400 on a mismatch, so the form accepts the model's real slips and the Worker
+puts them right.
+
+Tried on 30 questions against the real model (`test/live-eval.js`, 2026-12-14): 18 as expected at
+first, 25 after the form and prompt fixes, and the misses then seen were fixed and three of them
+checked again (all as expected); the day's 100 requests ran out before a last full run. Misses seen:
+a chance written in the stat field, "none" as the order, a "who will..." question marked as a player
+question with no name, and two off-topic questions answered as a top-scorers list (one now refused
+before the model; the other, "who is the best player in NBA history", relies on the prompt).
+
+```sh
+node --test site/query-worker/test/query.test.js              # the lookup, the form check and the handler, no network
+op run --env-file=.env.template -- node site/query-worker/test/live-eval.js   # 30 questions against the real model (a report, about 4 minutes, 28 of the day's 100 requests; ONLY="text|text" runs some)
+op run --env-file=.env.template -- node site/query-worker/dev.js DIR/public   # the box on http://localhost:8787/nba/ (build DIR with --ask-url http://localhost:8787/ask)
+```
+
+Deploy (once, from `site/query-worker`; needs a Cloudflare account and a Groq key):
+
+```sh
+npx wrangler@latest login
+npx wrangler@latest secret put GROQ_API_KEY     # paste the key; stored only at Cloudflare
+npx wrangler@latest deploy                      # prints https://merrittocracy-ask.<account>.workers.dev
+```
+
+Then add `--ask-url <that address>` to the `sitepage` arguments in the site plist. The daily count
+needs a KV namespace (`wrangler.toml` says how). Not done: nothing is deployed, the box has not
+been looked at in a browser with real answers, and no full 30-question run has been made since the
+last fixes. Local runs read the key through 1Password: `op run --env-file=.env.template -- node ...`.
+
 ## Feature table and baseline model
 
 `python -m nbaprops.features` builds `features_close.parquet` in the tidy dir: one row per

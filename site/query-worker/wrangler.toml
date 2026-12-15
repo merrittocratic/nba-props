@@ -1,0 +1,44 @@
+# Cloudflare Worker behind the question box on merrittocracy.org/nba (see src/index.js).
+# Deploy from this folder (README, "Question box"):
+#   npx wrangler@latest login
+#   npx wrangler@latest secret put GROQ_API_KEY     # paste the key; it is stored only at Cloudflare
+#   npx wrangler@latest deploy
+# The address it prints (https://merrittocracy-ask.<account>.workers.dev) goes to the page build:
+#   python -m nbaprops.sitepage ... --ask-url https://merrittocracy-ask.<account>.workers.dev
+# Rate limiting bindings need wrangler 4.36.0 or later.
+
+name = "merrittocracy-ask"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+GROQ_MODEL = "openai/gpt-oss-20b"
+DATA_URL = "https://merrittocracy.org/nba/data.json"
+ALLOWED_ORIGINS = "https://merrittocracy.org,https://www.merrittocracy.org"
+# Questions a day sent to the model, whole site. Kept only when QUERY_KV below is set up.
+DAILY_CAP = "90"
+
+# One visitor: 6 questions a minute. Counted per Cloudflare location and approximate.
+[[ratelimits]]
+name = "PER_VISITOR"
+namespace_id = "1001"
+
+  [ratelimits.simple]
+  limit = 6
+  period = 60
+
+# The whole site: 9 questions a minute reach the model (the provider allows 10).
+[[ratelimits]]
+name = "ALL_VISITORS"
+namespace_id = "1002"
+
+  [ratelimits.simple]
+  limit = 9
+  period = 60
+
+# The day's count. Make the namespace once, then put its id here and uncomment:
+#   npx wrangler@latest kv namespace create QUERY_KV
+# [[kv_namespaces]]
+# binding = "QUERY_KV"
+# id = "PUT_THE_ID_HERE"

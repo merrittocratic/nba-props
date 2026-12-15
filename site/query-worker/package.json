@@ -1,0 +1,8 @@
+{
+  "name": "merrittocracy-ask",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/query.test.js"
+  }
+}

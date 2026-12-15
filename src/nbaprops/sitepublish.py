@@ -11,7 +11,8 @@ What it does, in order:
 1. Stops (exit 1) when a built page is missing or still holds the template's empty data
    marker, when --site-repo is not a git clone, or when that clone has uncommitted changes.
 2. `git pull --ff-only`, so a change made to the site repo elsewhere is kept.
-3. Copies only the pages it owns (PAGES below). Nothing else in the site repo is touched or
+3. Copies only the files it owns (PAGES below: the two pages and nba/data.json, the page's
+   data as a file for the question box's Worker). Nothing else in the site repo is touched or
    deleted: CNAME (the custom domain), README and any hand-made page stay as they are.
 4. When the pages differ from the committed ones only by the "built" time stamp, it restores
    them and stops with exit 0: nothing new to show, no commit. Hourly builds on a day without
@@ -57,7 +58,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-PAGES = ("index.html", "nba/index.html")
+PAGES = ("index.html", "nba/index.html", "nba/data.json")
 EMPTY_DATA = "/*DATA*/null"
 BUILT_STAMP = re.compile(r'"built":"[^"]*"')
 GIT_TIMEOUT = 180

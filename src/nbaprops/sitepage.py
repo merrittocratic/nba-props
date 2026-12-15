@@ -12,6 +12,7 @@ days' forecasts under <build-dir>/archive, fills the two templates in --template
 
     <out-dir>/index.html        the brand landing page (site/index.template.html)
     <out-dir>/nba/index.html    the NBA ranges page (site/nba.template.html)
+    <out-dir>/nba/data.json     the page's data as a file, read by the question box's Worker
 
 each to a temp file, then renamed. A later publish step copies <out-dir> into the site repo
 (merrittocratic/merrittocratic.github.io; its CNAME file is not written here and must be kept).
@@ -395,6 +396,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--now", help="build as if at this UTC time (ISO 8601)")
     ap.add_argument("--per-team", type=int, default=10)
     ap.add_argument("--gameday-dir", type=Path, help="lay the game-day rows over the ahead rows")
+    ap.add_argument("--ask-url", help="address of the question box's Worker (site/query-worker); "
+                    "without it the page has no question box")  # fmt: skip
     ap.add_argument("--publish-repo", type=Path, help="clone of the site repo: publish after")
     args = ap.parse_args(argv)
     out_dir = args.out_dir or args.build_dir / "public"
@@ -430,6 +433,12 @@ def main(argv: list[str] | None = None) -> int:
     if DATA_MARK not in nba or NOTE_MARK not in home:
         print("FAIL: a template has lost its marker", file=sys.stderr)
         return 1
+    if args.ask_url:
+        if not args.ask_url.startswith(("https://", "http://localhost:")):
+            print("FAIL: --ask-url must be an https address (or http://localhost for a try-out)",
+                  file=sys.stderr)  # fmt: skip
+            return 1
+        data["ask"] = args.ask_url
     # "</" must not appear inside the script block (a name cannot hold it, but be safe)
     blob = json.dumps(data, ensure_ascii=True, separators=(",", ":")).replace("</", "<\\/")
     nba = nba.replace(DATA_MARK, blob)
@@ -439,6 +448,10 @@ def main(argv: list[str] | None = None) -> int:
     for page in (nba, home):
         page.encode("ascii")  # the repo is ASCII only; fail loudly if a name is not
     _write(out_dir / "nba" / "index.html", nba)
+    # the same data as a file: the question box's Worker reads it (it takes no data from a visitor)
+    _write(
+        out_dir / "nba" / "data.json", json.dumps(data, ensure_ascii=True, separators=(",", ":"))
+    )
     _write(out_dir / "index.html", home)
     with_line = sum(1 for p in data["players"] if "m" in p)
     site_info = {

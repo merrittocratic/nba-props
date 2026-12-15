@@ -13,6 +13,13 @@ Steve wants a plain-English question box on the site. It is not being built yet:
 tip-off model refitted on game-day inputs (`docs/plan_tipoff_gameday.md`) comes first.
 Nothing in this file has been built or deployed.
 
+**Update, 2026-12-14:** built on the laptop to "the design to build instead" below, not deployed:
+`site/query-worker/` (the Worker, its tests, a local runner and a live evaluation script),
+`sitepage --ask-url` and `nba/data.json`. Steve chose Groq. The Llama models named in the draft
+are no longer self-serve there; the Worker uses `openai/gpt-oss-20b`. README, "Question box", has
+how it works, the limits, the cost and the deploy steps. Still open from the list below: which
+pages carry the box (NBA only for now), and questions about what changed through the day.
+
 **Do not build the design below as written.** Everything under "Original draft (Earnest)"
 is kept for reference. Three problems were found in it:
 

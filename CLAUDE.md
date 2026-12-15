@@ -554,6 +554,18 @@ tracking data. The possessions table and its sequence model are done
   different text type from the view's; fixed the same day). Not yet checked: a scheduled night.
   The site plist gets `--gameday-dir data/gameday_live` after a clean scheduled night; until then the
   page shows the ahead model.
+- **Question box** (2026-12-14; **built on the laptop, not deployed**): `site/query-worker/` is a
+  Cloudflare Worker for a plain-English question box on the NBA page. The language model (Groq,
+  `openai/gpt-oss-20b`, strict structured output; Steve's choice of provider) only fills in a fixed
+  form (rank or player, stat, order, names); the Worker checks it, reads the page's own data
+  (`nba/data.json`, which `sitepage` now writes and `sitepublish` publishes beside the page) and answers
+  with rows from that data and fixed sentences. No model text is shown, there is no sort by the gap to
+  a line, a betting question gets a fixed reply before any model call, and the browser can send only
+  the question. The page shows the box only when `sitepage` is given `--ask-url`. Tried against the real
+  model on 30 questions (`test/live-eval.js`): 18 as expected at first, 25 after fixes, the remaining
+  misses fixed and spot-checked. Groq's free plan is 100 requests a day for the account, so 100
+  model-answered questions a day site-wide; the paid plan is about $0.25 per 1,000 questions (Steve to
+  decide). Not done: no Cloudflare account yet, nothing deployed. README, "Question box".
 - **Early points trial** (2026-12-11 to 2026-12-27, `snapshots.early_kind`): points-only checks
   at US books every 2 hours from 48 to 30 hours before tip, free when no line exists, to learn
   how early any book posts. It ends by itself; read the result from the Mini's manifest after.
@@ -632,6 +644,7 @@ uv run --group model python -m nbaprops.boxbayes run --fold main --versions A S 
 uv run --group model python -m nbaprops.starters --tidy-dir data/tidy_long --view-dir data/sameday/tidy_view --out-dir data/gameday   # starters chances at three cuts, 2019 to 2025, walk-forward (about 32 s, 1.8 GB; --rescore makes starters_scores.csv again from the stored files, seconds, no fit)
 uv run --group model python -m nbaprops.gameday appear --tidy-dir data/tidy_long      # game-day chance of appearing (about 13 s); then `features` (about 1 minute, 5.1 GB) and `check` (about 20 s, rebuilt = stored on true inputs)
 uv run --group model python -m nbaprops.gamedayfit fit --design percut_six6           # tip-off model refitted on game-day inputs, four cuts (about 39 minutes, 6.4 GB; the any-time designs 14.9 and 12.1 GB, run alone); then `winner`, `prune --design D --cut C` (35 to 42 minutes a cut), `walk` (39 minutes), `ranges` (23 minutes), `ladder` (13 s, 2.1 GB, reads row files only; its ladder.md opens with a key)
+node --test site/query-worker/test/query.test.js      # question box: the lookup, the form check and the Worker's handler, no network (also run by pytest when node is installed)
 scripts/archive-to-icloud.sh [--dry-run] [--only raw|inplay|mini] [--force]   # laptop, after scripts/pull-from-mini.sh: dated archives of data/raw, data/inplay and data/mini into iCloud Drive/nba-props-archive (restore command in the script header)
 uv run python -m nbaprops.injuries [--dry-run]        # ESPN injury report, one fetch
 uv run --group model --group torch python -m nbaprops.gamenet prepare --fold main   # learned game simulator: steps and rosters (17 s; also --fold dev)
