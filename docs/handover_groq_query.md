@@ -195,6 +195,7 @@ Add a helper like:
 def build_query_context(forecast_path, lines_path, max_players=80):
     """Return a compact JSON string for the Groq query widget context."""
     import pandas as pd, json
+
     forecast = pd.read_parquet(forecast_path)
     # select tonight's players, key columns only
     # ... shape into a list of dicts ...
