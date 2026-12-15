@@ -43,6 +43,8 @@
     <string>site</string>
     <string>--publish-repo</string>
     <string>__HOME__/merrittocratic.github.io</string>
+    <string>--ask-url</string>
+    <string>https://merrittocracy-ask.merrittocracy.workers.dev</string>
   </array>
 
   <key>WorkingDirectory</key>
