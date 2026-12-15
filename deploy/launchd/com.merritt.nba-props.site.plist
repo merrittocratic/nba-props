@@ -45,6 +45,8 @@
     <string>__HOME__/merrittocratic.github.io</string>
     <string>--ask-url</string>
     <string>https://merrittocracy-ask.merrittocracy.workers.dev</string>
+    <string>--gameday-dir</string>
+    <string>data/gameday_live</string>
   </array>
 
   <key>WorkingDirectory</key>

@@ -1025,8 +1025,8 @@ The page: `nbaprops.sitepage --gameday-dir data/gameday_live` lays the game-day 
 equals the ahead forecast's and it was made today (Eastern), not after the build's clock and not marked
 stale. Otherwise a warning is written and the ahead forecast is shown alone. Each game's line says which
 forecast it shows. Without the option the page is built as before (plus the one line per game). The site
-plist (`com.merritt.nba-props.site.plist`) does not pass the option yet: add `--gameday-dir` and
-`__REPO__/data/gameday_live` to its ProgramArguments when the two jobs above are installed, not before. If
+plist (`com.merritt.nba-props.site.plist`) passes the option since 2026-12-15, after the two jobs above ran
+a clean scheduled night on the Mini (the 05:00 fit: 846 s, peak 9.16 GB, exit 0). If
 the option points at a missing directory or file, the page still builds and a warning is written.
 
 The comparison with the ahead model as the page shows it today is `eda/gameday_vs_absent.py` (245 s,

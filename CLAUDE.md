@@ -539,7 +539,7 @@ tracking data. The possessions table and its sequence model are done
   2026-12-13; golf and college football later), turn its card here into a link in the same
   change, and never link a card before its page answers. The other publishers write only their
   own page and share this publisher's lock (`nbaprops.sitepublish`).
-- **Game-day forecast job** (2026-12-14, catalog Part S; **installed on the Mini, not yet on the page**):
+- **Game-day forecast job** (2026-12-14, catalog Part S; **installed on the Mini; on the page since 2026-12-15**):
   `nbaprops.gamedaylive prepare --refresh-reports` (plist `deploy/launchd/com.merritt.nba-props.gameday.plist`, 05:00
   local, after the refresh and `daily`; it first runs `gamedayreports refresh`, which fetches only the
   report files of finished games not held yet, parses those and matches again, and if that fails the fit
@@ -556,9 +556,9 @@ tracking data. The possessions table and its sequence model are done
   took 943 s and peaked at 8.9 GB with no swapping (85 report files fetched and parsed in 87 s), and `watch`
   forecast all 11 games of that evening from the 6:00 PM ET report in 14 s at 6.6 GB (3 games on the last
   fit, 8 on six). That first live forecast found a bug the dry runs could not (a live report's ids were a
-  different text type from the view's; fixed the same day). Not yet checked: a scheduled night.
-  The site plist gets `--gameday-dir data/gameday_live` after a clean scheduled night; until then the
-  page shows the ahead model.
+  different text type from the view's; fixed the same day). The first scheduled night was clean (2026-12-15: the 05:00 fit took 846 s, peak 9.16 GB, exit 0; 8 new
+  report files, no parse errors; `watch` forecasting through the day), so the site plist passes
+  `--gameday-dir data/gameday_live` since 2026-12-15.
 - **Question box** (2026-12-14; **built on the laptop, not deployed**): `site/query-worker/` is a
   Cloudflare Worker for a plain-English question box on the NBA page. The language model (Groq,
   `openai/gpt-oss-120b` with `gpt-oss-20b` as overflow; Steve's choice of provider) only fills in a fixed
