@@ -170,6 +170,12 @@ LOCAL_TZ = "America/New_York"
 LADDERS = {"pts": [20, 30], "reb": [10], "ast": [10], "fg3m": [3]}
 CHANCES = [("pts", 20), ("pts", 30), ("reb", 10), ("ast", 10), ("fg3m", 3)]
 EVENT_NAMES = ["double_double", "triple_double"]
+# The whole curve, for reading our chance at whatever line a sportsbook posts (step 2 work, used
+# by nbaprops.sitepage): curve_<key> holds the chance of k or more for k = 1 .. CURVE_TOP, as
+# whole thousandths joined by commas ("998,990,...", zeros at the end left off; "" when the
+# chance of 1 or more rounds to nothing). Same draws as the chance_ columns, so
+# chance_pts_20plus equals the 20th number of curve_pts.
+CURVE_TOP = {"pts": 70, "reb": 30, "ast": 25, "fg3m": 12, "pts+reb": 90, "pts+reb+ast": 110}
 SERIES = forecast.SERIES  # minutes, pts, reb, ast, fg3m, pts+reb, pts+reb+ast
 SERIES_KEY = {"pts+reb": "ptsreb", "pts+reb+ast": "ptsrebast"}
 SCENARIO_SERIES = ["minutes", "pts", "pts+reb+ast"]
@@ -392,17 +398,51 @@ def wide_by_series(fc: pd.DataFrame, rows: pd.DataFrame) -> pd.DataFrame:
     )
 
 
-def chance_columns(params, preds: pd.DataFrame, n_draws: int, version: str = "B") -> pd.DataFrame:
-    """chance_<stat>_<k>plus columns and chance_double_double / chance_triple_double."""
+def curve_text(chances: np.ndarray) -> list[str]:
+    """Rows of (n, K) chances of 1.., K or more as the text form of a curve_ column."""
+    out = []
+    for row in np.round(np.asarray(chances, float) * 1000).astype(int):
+        keep = len(row) - int(np.argmax(row[::-1] > 0)) if (row > 0).any() else 0
+        out.append(",".join(str(v) for v in row[:keep]))
+    return out
+
+
+def curve_chance(text, line: float) -> float | None:
+    """Chance of more than `line` (24.5 -> 25 or more; 25 -> 26 or more) from a curve_ column's
+    text. None when there is no curve (an old forecast file, a blank cell)."""
+    if not isinstance(text, str):
+        return None
+    need = int(np.floor(line)) + 1
+    if need < 1:
+        return 1.0
+    vals = text.split(",") if text else []
+    return int(vals[need - 1]) / 1000 if need <= len(vals) else 0.0
+
+
+def chance_columns(
+    params, preds: pd.DataFrame, n_draws: int, version: str = "B", curves: bool = False
+) -> pd.DataFrame:
+    """chance_<stat>_<k>plus columns and chance_double_double / chance_triple_double; with
+    curves=True also the curve_<key> columns (CURVE_TOP), from the same draws."""
     rate = preds[[f"pred_rate36_{s}" for s in STATS]].to_numpy(float)
+    ladders = LADDERS
+    if curves:
+        ladders = {
+            s: sorted(set(LADDERS.get(s, [])) | set(range(1, top + 1)))
+            for s, top in CURVE_TOP.items()
+        }
     got = likelihoods.ladder_chances(
-        params, preds.pred_minutes.to_numpy(float), rate, LADDERS, n_draws, version
+        params, preds.pred_minutes.to_numpy(float), rate, ladders, n_draws, version
     )
     out = pd.DataFrame(index=range(len(preds)))
     for stat, k in CHANCES:
         out[f"chance_{stat}_{k}plus"] = got[(stat, k)]
     for ev in EVENT_NAMES:
         out[f"chance_{ev}"] = got[(ev, 1)]
+    if curves:
+        for s, top in CURVE_TOP.items():
+            block = np.column_stack([got[(s, k)] for k in range(1, top + 1)])
+            out[f"curve_{skey(s)}"] = curve_text(block)
     return out
 
 
@@ -1160,6 +1200,7 @@ def build_sheet(
     allow_after_2025: bool = False,
     with_reasons: bool = True,
     lap=None,
+    curves: bool = False,
 ) -> Built | None:
     """Steps 2 to 6 of the week-ahead track in one process (what main runs), returned instead
     of written. None when there is no scheduled game in the window. Raises Stopped for a
@@ -1245,7 +1286,13 @@ def build_sheet(
     season = int(rows.season.min())
     oos = forecast.oos_rows(walk, as_of, season)
     params = simulate.fit_params(oos.assign(fold="walk"))
-    chances = chance_columns(params, preds, draws)
+    # curves=True (the daily forecast for the page) adds the curve_ columns; the weekly sheet
+    # leaves them out
+    chances = (
+        chance_columns(params, preds, draws, curves=True)
+        if curves
+        else chance_columns(params, preds, draws)
+    )
     mark("likelihoods")
 
     hist = history_table(wide_rows, as_of)

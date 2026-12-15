@@ -167,3 +167,43 @@ def test_check_table_layout_and_base_rate():
     assert set(t.happened.unique()) <= {0, 1}
     row = t[(t.series == "pts") & (t.at_least == 20)].iloc[0]
     assert row.base_rate == pytest.approx((walk.pts >= 20).mean())
+
+
+def test_curve_columns_come_from_the_same_draws_as_the_chances(setup):
+    from nbaprops import weeksheet as ws
+
+    params, pm, rate = setup
+    preds = pd.DataFrame({"pred_minutes": pm})
+    for i, s in enumerate(STATS):
+        preds[f"pred_rate36_{s}"] = rate[:, i]
+    plain = ws.chance_columns(params, preds, 400)
+    both = ws.chance_columns(params, preds, 400, curves=True)
+    # the chances are unchanged by asking for the curves
+    assert both[plain.columns].equals(plain)
+    assert [c for c in both if c.startswith("curve_")] == [
+        "curve_pts", "curve_reb", "curve_ast", "curve_fg3m", "curve_ptsreb", "curve_ptsrebast"
+    ]  # fmt: skip
+    for i in range(len(preds)):
+        row = both.iloc[i]
+        # "20 or more" is "more than 19.5", and the curve gives the same number
+        assert ws.curve_chance(row.curve_pts, 19.5) == round(row.chance_pts_20plus, 3)
+        assert ws.curve_chance(row.curve_reb, 9.5) == round(row.chance_reb_10plus, 3)
+        assert ws.curve_chance(row.curve_fg3m, 2.5) == round(row.chance_fg3m_3plus, 3)
+        # a whole-number line: more than 20 is 21 or more, never above the chance at 19.5
+        assert ws.curve_chance(row.curve_pts, 20) <= ws.curve_chance(row.curve_pts, 19.5)
+        # points and rebounds together are never less likely to clear a mark than points alone
+        assert ws.curve_chance(row.curve_ptsreb, 19.5) >= ws.curve_chance(row.curve_pts, 19.5)
+
+
+def test_curve_text_and_reading():
+    from nbaprops import weeksheet as ws
+
+    text = ws.curve_text(np.array([[1.0, 0.9004, 0.5, 0.0004, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0]]))
+    assert text == ["1000,900,500", ""]
+    assert ws.curve_chance(text[0], 0.5) == 1.0
+    assert ws.curve_chance(text[0], 1.5) == 0.9
+    assert ws.curve_chance(text[0], 2) == 0.5  # more than 2 is 3 or more
+    assert ws.curve_chance(text[0], 7.5) == 0.0  # past the end of the text
+    assert ws.curve_chance(text[0], -0.5) == 1.0
+    assert ws.curve_chance(text[1], 0.5) == 0.0
+    assert ws.curve_chance(None, 0.5) is None and ws.curve_chance(float("nan"), 0.5) is None

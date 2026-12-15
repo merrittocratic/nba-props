@@ -126,3 +126,24 @@ def test_ids_from_the_forecast_and_no_book_names_in_json(tmp_path):
 
 def test_missing_manifest_fails(tmp_path):
     assert sitelines.main(["--data-dir", str(tmp_path), "--out-dir", str(tmp_path / "o")]) == 1
+
+
+def test_the_books_chance_is_the_price_at_the_common_line_without_the_margin(tmp_path):
+    books = [
+        book("a", {"player_points": outcome("Jayson Tatum", 25.5, -110, -110)}),
+        book("b", {"player_points": outcome("Jayson Tatum", 25.5, -130, 100)}),
+        book("c", {"player_points": outcome("Jayson Tatum", 26.5, 150, -200)}),  # another line
+    ]
+    store(tmp_path, "e1", "morning", "2026-12-11T16:00:00+00:00", books)
+    table, _, _ = build(tmp_path)
+    pts = table.iloc[0]
+    a = 0.5  # -110 and -110: 52.4% each, scaled to add to 1
+    b = (130 / 230) / (130 / 230 + 0.5)  # -130 and +100
+    assert (pts.line_mode, pts.fair_books) == (25.5, 2)
+    assert pts.fair_over == round((a + b) / 2, 4)
+    # the public file carries the chance and still no sportsbook's name
+    sitelines.main(["--data-dir", str(tmp_path), "--out-dir", str(tmp_path / "out"),
+                    "--now", NOW.isoformat()])  # fmt: skip
+    row = json.loads((tmp_path / "out" / "lines.json").read_text())["rows"][0]
+    assert row["fair_over"] == pts.fair_over and row["fair_books"] == 2
+    assert not any(k.endswith("_book") for k in row)

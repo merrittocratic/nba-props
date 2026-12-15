@@ -31,6 +31,10 @@ Rules.
   under price there. Prices are American odds. This is a price-shopping aid, not a model result
   (catalog Part P: an off-market line is not an edge by itself). The book's name is kept in
   lines.parquet for Steve's own use and is NOT written to lines.json, which a page may publish.
+- The books' chance: fair_over is the chance of the over at line_mode with the margin taken
+  out (each book's two prices as chances, scaled to add to 1; the average of the books whose
+  main line is line_mode), fair_books the count of those books. The page sets our model's
+  chance of the same event beside it (nbaprops.sitepage), with a fixed note.
 - Players: with --forecast (default <out-dir>/forecast.parquet when it exists) each game is
   matched to the forecast's ESPN game (home and away team, tip-off within tidy.MATCH_WINDOW)
   and each name to that game's forecast rows (tidy.match_name), giving espn_game_id and
@@ -45,7 +49,8 @@ Columns of lines.parquet: event_id, espn_game_id, commence_utc, game_date (Easte
 home_team, away_team (the odds feed's names), stat (pts, reb, ast, fg3m, ptsrebast, ptsreb),
 player_name, player_key, espn_player_id, books, line_mean, line_mode, line_low, line_high,
 over_line, over_price, over_books (books at that line), over_book, under_line, under_price,
-under_books, under_book, snapshot_utc, snapshot_kind, open_line, open_books, open_utc.
+under_books, under_book, fair_over, fair_books, snapshot_utc, snapshot_kind, open_line,
+open_books, open_utc.
 
 The opening line. open_line is the average of the books' main lines in the EARLIEST snapshot
 inside the lookback that has a line for that player and stat, open_books the count of books in
@@ -121,6 +126,8 @@ ROW_COLUMNS = [
     "under_price",
     "under_books",
     "under_book",
+    "fair_over",
+    "fair_books",
     "snapshot_utc",
     "snapshot_kind",
     "open_line",
@@ -252,6 +259,15 @@ def _friendliest(g: pd.DataFrame, side: str) -> tuple[float, int, int, str]:
     return float(line), int(best[f"{side}_price"]), len(at), str(best.book)
 
 
+def fair_over(g: pd.DataFrame) -> tuple[float, int]:
+    """(the books' chance of the over at the most common line, books at that line). Each book's
+    two prices are turned into chances and scaled to add to 1, which takes its margin out
+    (the proportional method, as nbaprops.pricecompare); the books at that line are averaged."""
+    at = g[g.point == g.point.mode().min()]
+    over, under = implied(at.over_price), implied(at.under_price)
+    return round(float((over / (over + under)).mean()), 4), len(at)
+
+
 def summarise(main: pd.DataFrame) -> pd.DataFrame:
     """One row per game, player and stat (ROW_COLUMNS, ids still blank)."""
     rows = []
@@ -259,6 +275,7 @@ def summarise(main: pd.DataFrame) -> pd.DataFrame:
     for (event_id, market, key), g in now.groupby(["event_id", "market", "player_key"], sort=True):
         g = g.sort_values("book")  # a fixed order, so ties repeat from run to run
         over, under = _friendliest(g, "over"), _friendliest(g, "under")
+        fair = fair_over(g)
         first = g.iloc[0]
         rows.append(
             {
@@ -285,6 +302,8 @@ def summarise(main: pd.DataFrame) -> pd.DataFrame:
                 "under_price": under[1],
                 "under_books": under[2],
                 "under_book": under[3],
+                "fair_over": fair[0],
+                "fair_books": fair[1],
                 "snapshot_utc": first.snapshot_ts.isoformat(),
                 "snapshot_kind": first.kind,
                 "market": market,

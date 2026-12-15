@@ -355,3 +355,70 @@ def test_the_question_box_worker_tests_pass():
     done = subprocess.run(["node", "--test", "test/query.test.js"], cwd=worker,
                           capture_output=True, text=True)  # fmt: skip
     assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-1000:]
+
+
+def test_the_books_chance_and_ours_at_the_common_line(tmp_path):
+    rows = two_teams()
+    # the chance of 1, 2, ... or more points: 26 or more is 40%
+    rows[0]["curve_pts"] = ",".join(["1000"] * 25 + ["400", "350"])
+    rows[2] |= {"teammates_out": "Devin Vassell", "curve_pts": "1000,900"}
+    fair = {"line_mode": 25.5, "fair_over": 0.5131, "fair_books": 2}
+    lines = {"now_utc": NOW.isoformat(),
+             "rows": [line_row("1") | fair, line_row("1", "reb") | fair, line_row("3") | fair,
+                      line_row("2")],  # a lines file from before the chance was added
+             "games": [{"espn_game_id": "g1", "books": 3}]}  # fmt: skip
+    make_build(tmp_path, rows, lines)
+    data, _ = sitepage.build(tmp_path, NOW, per_team=10)
+    by = {p["n"]: p for p in data["players"]}
+    # line, the books' chance, books at that line, our chance of more than 25.5
+    assert by["Jayson Tatum"]["x"]["pts"] == [25.5, 0.513, 2, 0.4]
+    # no curve for that stat (an old forecast file): the books' chance alone
+    assert by["Jayson Tatum"]["x"]["reb"] == [25.5, 0.513, 2, None]
+    # his range was moved for a teammate who is out and the chances were not: ours is left out
+    assert by["Victor Wembanyama"]["x"]["pts"] == [25.5, 0.513, 2, None]
+    assert "x" not in by["Sam Hauser"]
+    assert sitepage.weeksheet_curve("1000,400", 1) == 0.4
+    assert sitepage.weeksheet_curve("1000,400", 5.5) == 0.0
+    assert sitepage.weeksheet_curve(None, 5.5) is None
+
+
+def test_a_game_day_row_never_shows_the_ahead_models_curve(tmp_path):
+    ahead = two_teams()
+    for r in ahead:
+        r["curve_pts"] = "1000,1000"
+    gd = [gd_row(ahead[0]) | {"curve_pts": "1000,250"}, gd_row(ahead[2])]
+    data, _ = gd_build(tmp_path, ahead, gd)
+    frame = sitepage.overlay(
+        pd.DataFrame(ahead), pd.DataFrame(gd), {}, datetime(2026, 12, 11, 17, 40, tzinfo=UTC)
+    )[0].set_index("player_name")
+    assert frame.loc["Jayson Tatum", "curve_pts"] == "1000,250"  # the game-day row's own
+    assert not isinstance(frame.loc["Victor Wembanyama", "curve_pts"], str)  # game-day, none
+    assert frame.loc["Sam Hauser", "curve_pts"] == "1000,1000"  # still an ahead row
+
+
+def test_the_page_shows_the_two_chances_with_the_fixed_note(tmp_path):
+    rows = two_teams()
+    rows[0]["curve_pts"] = ",".join(["1000"] * 25 + ["400"])
+    rows[2] |= {"teammates_out": "Devin Vassell", "curve_pts": "1000,900"}
+    fair = {"line_mode": 25.5, "fair_over": 0.5131, "fair_books": 2}
+    lines = {"now_utc": NOW.isoformat(), "rows": [line_row("1") | fair, line_row("3") | fair],
+             "games": [{"espn_game_id": "g1", "books": 3}]}  # fmt: skip
+    make_build(tmp_path, rows, lines)
+    args = ["--build-dir", str(tmp_path), "--templates", str(TEMPLATES), "--now", NOW.isoformat()]
+    assert sitepage.main(args) == 0
+    res = run_dom(tmp_path / "public" / "nba" / "index.html")
+    assert res["errors"] == []
+    # both chances where ours exists; the books' alone where his range was moved for a teammate
+    assert res["over_cells"] == ["Over 25.5: books 51%", "Over 25.5: books 51%, our model 40%"]
+    # the fixed note goes wherever the column has a number, in these words
+    assert len(res["over_notes"]) == 1
+    note = res["over_notes"][0]
+    for part in ("margin taken out", "never sees the line", "more often our model's miss",
+                 "This is not a pick."):  # fmt: skip
+        assert part in note, part
+    # and a page with no line has neither
+    (tmp_path / "lines.json").unlink()
+    make_build(tmp_path, two_teams())
+    assert sitepage.main(args) == 0
+    res = run_dom(tmp_path / "public" / "nba" / "index.html")
+    assert res["over_cells"] == [] and res["over_notes"] == []

@@ -528,7 +528,12 @@ tracking data. The possessions table and its sequence model are done
   2026-12-14) shows a published build every hour on 2026-12-13 and at 11:00 UTC on 2026-12-14, so
   the site job is running on the Mini. Whether the refresh and daily jobs are installed was not
   checked from the laptop. `docs/handover_site.md` has the state. The page shows ranges, chances, the books' average
-  line and the friendliest posted number as a shopping aid: no picks, no sportsbook named.
+  line and the friendliest posted number as a shopping aid: no picks, no sportsbook named. Since
+  2026-12-15 (Steve's decision, catalog M4) a player's opened table also shows the books' chance of
+  going over at their most common line (margin taken out) beside our model's chance of the same thing,
+  always with a fixed note (the line knows things the model does not; a big difference is more often
+  our miss; not a pick). Ours is read from `curve_<key>` columns that `daily` and `gamedaylive` now
+  store (the chance of every total), and is left out where a range was moved for a teammate out.
   The landing page (`site/index.template.html`) belongs to this repo, whichever repo builds a
   section: when another repo's page goes live (NFL from `boxscore-prophet` at `/nfl`, live
   2026-12-13; golf and college football later), turn its card here into a link in the same
@@ -570,7 +575,9 @@ tracking data. The possessions table and its sequence model are done
   had paid upgrades closed on 2026-12-14, so it launches on the free plan and the provider is a setting. Deployed 2026-12-14 at
   `https://merrittocracy-ask.merrittocracy.workers.dev` (Cloudflare free plan, account on the Merrittocracy
   address; the Groq key is a Worker secret, not on the Mini); the site plist passes `--ask-url`. The daily
-  count (`QUERY_KV`) is not set up. README, "Question box".
+  count (`QUERY_KV`) is not set up. A player's answer includes the lowest and highest posted line with
+  the count of books. The Worker's `ANSWERS_VERSION` is raised with any change to the lookup or wording
+  (old answers are cached per page build). README, "Question box".
 - **Early points trial** (2026-12-11 to 2026-12-27, `snapshots.early_kind`): points-only checks
   at US books every 2 hours from 48 to 30 hours before tip, free when no line exists, to learn
   how early any book posts. It ends by itself; read the result from the Mini's manifest after.

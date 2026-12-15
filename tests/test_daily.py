@@ -209,8 +209,9 @@ def stubs(monkeypatch):
     shifts p3 (his teammate) by a known effect. Records the arguments build_sheet got."""
     calls = {}
 
-    def build(tidy, as_of, days, draws, jobs, tuned, allow, with_reasons, lap=None):
-        calls["build"] = {"allow_after_2025": allow, "with_reasons": with_reasons, "as_of": as_of}
+    def build(tidy, as_of, days, draws, jobs, tuned, allow, with_reasons, lap=None, curves=False):
+        calls["build"] = {"allow_after_2025": allow, "with_reasons": with_reasons, "as_of": as_of,
+                          "curves": curves}  # fmt: skip
         return fake_built(as_of)
 
     def scen(tidy, as_of, rows, schedule, listed, draws, last_season, tuned, walk, lap=print,

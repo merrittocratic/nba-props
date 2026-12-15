@@ -267,6 +267,8 @@ function scaleMax(k) {
   return Math.ceil(m / step) * step;
 }
 function lineText(v) { return v.toFixed(1); }
+function pctText(x) { return x < 0.005 ? "under 1%" : x > 0.995 ? "over 99%" : Math.round(x * 100) + "%"; }
+var CHANCE_NOTE = "Chance of going over: the books' chance is their prices at the most common line with their margin taken out, averaged over the books at that line. Ours is our model's chance of the same thing. Our model never sees the line, and the line carries things our model does not have: late news, lineups and where the money has gone. When the two differ by a lot, it is more often our model's miss than the books'. This is not a pick.";
 function gapText(mid, line) { var g = mid - line; return (g > 0 ? "+" : g < 0 ? "\u2212" : "") + Math.abs(g).toFixed(1); }
 function shortDay(d) { return new Date(d + "T12:00:00").toLocaleDateString("en-US", {month: "short", day: "numeric"}); }
 function missText(p) { return "missed the last " + (p.miss === 1 ? "game" : p.miss + " games"); }
@@ -314,7 +316,7 @@ function detail(p) {
     if (p.inj.out) return d;
   } else if (p.inj) d.appendChild(el("p", "flagline", "ESPN injury report: " + injText(p.inj) + ". " + p.inj.note + (p.inj.out ? " The numbers below are what the model would give if he played." : "")));
   var tbl = el("table", "num"), head = el("tr");
-  ["Stat", "8 in 10", "Middle half", "Middle estimate", "Books' average line", "Model minus line", "Friendliest posted number"].forEach(function (h) { head.appendChild(el("th", null, h)); });
+  ["Stat", "8 in 10", "Middle half", "Middle estimate", "Books' average line", "Model minus line", "Chance of going over", "Friendliest posted number"].forEach(function (h) { head.appendChild(el("th", null, h)); });
   tbl.appendChild(head);
   STATS.forEach(function (s) {
     var q = p.s[s.k], tr = el("tr");
@@ -324,12 +326,15 @@ function detail(p) {
     else cell.textContent = s.k === "min" ? "no market" : "not posted";
     tr.appendChild(cell);
     tr.appendChild(el("td", mk ? "mk" : "muted", mk ? gapText(q[2], mk[0]) : ""));
+    var x = p.x && p.x[s.k];
+    tr.appendChild(el("td", x ? "mk" : "muted", x ? "Over " + lineText(x[0]) + ": books " + pctText(x[1]) + (x[3] === null || x[3] === undefined ? "" : ", our model " + pctText(x[3])) : ""));
     var bn = p.b && p.b[s.k];
     tr.appendChild(el("td", bn ? "mk" : "muted", bn ? "Over " + lineText(bn[0]) + " at " + priceText(bn[1]) + " \u00b7 Under " + lineText(bn[2]) + " at " + priceText(bn[3]) : ""));
     tbl.appendChild(tr);
   });
   var scroll = el("div", "scroll"); scroll.appendChild(tbl); d.appendChild(scroll);
   d.appendChild(el("p", "muted small swipe", "Swipe the table sideways for the middle estimate and the sportsbooks' lines."));
+  if (p.x) d.appendChild(el("p", "muted small", CHANCE_NOTE));
   if (p.b) d.appendChild(el("p", "muted small", "Friendliest posted number: the most favourable line any sportsbook has posted for each side, with its price (American odds; -110 means risk 110 to win 100). It is a shopping aid. It does not mean that book is wrong."));
   if (p.e) d.appendChild(el("p", "muted small", "Our early number, made " + (p.e.d === 1 ? "the day" : p.e.d + " days") + " before the game: " + p.e.v + " points. Books opened at " + lineText(p.e.o) + " (" + p.e.n + (p.e.n === 1 ? " book" : " books") + ", " + etText(p.e.t) + ")."));
   var ch = el("div", "chances num");

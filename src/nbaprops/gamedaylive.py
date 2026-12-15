@@ -784,7 +784,9 @@ def ranges_and_chances(params, preds: pd.DataFrame, draws: int) -> tuple[dict, p
     from nbaprops import forecast, weeksheet
 
     q = forecast.simulate_quantiles(params, preds, draws, "B")
-    chances = weeksheet.chance_columns(params, preds, draws)
+    # with the curve_ columns (the chance of every total), which the page reads our chance at
+    # a sportsbook's line from
+    chances = weeksheet.chance_columns(params, preds, draws, curves=True)
     return {k: v[:, forecast.LEVEL_INDEX] for k, v in q.items()}, chances
 
 
@@ -840,7 +842,7 @@ def make_table(
         for i, name in enumerate(LEVELS):
             out[f"{key}_{name}"] = np.round(q[s][:, i]).astype(int)
     for c in chances.columns:
-        out[c] = chances[c].to_numpy(float)
+        out[c] = chances[c].to_numpy(object if c.startswith("curve_") else float)
     out["made_utc"] = made_utc
     return out.sort_values(["tip_utc", "espn_game_id", "team", "espn_player_id"],
                            kind="stable").reset_index(drop=True)  # fmt: skip

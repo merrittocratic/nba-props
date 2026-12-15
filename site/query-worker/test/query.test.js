@@ -119,12 +119,16 @@ test("a player question: full name, unique surname, shared surname, listed out",
     run(checkSpec({ kind: "player", stat, by: "none", order: "desc", players: [name], teams: [], limit: 1 }), DATA);
   const a = one("al alpha");
   assert.equal(a.title, "Our ranges for Al Alpha");
-  assert.deepEqual(a.tables[0].rows[0], ["Points", "25", "14 to 38", "24.5"]);
+  assert.deepEqual(a.tables[0].rows[0], ["Points", "25", "14 to 38", "24.5", "24.5 (8 books)"]);
   assert.equal(a.tables[0].rows.at(-1)[3], ""); // no line for minutes
   assert.equal(a.tables[1].caption, "Al Alpha, Heat: chances");
   assert.equal(one("Beta", "pts").tables.length, 1);
-  assert.deepEqual(one("Beta", "pts").tables[0].rows, [["Points", "17", "9 to 28", "20.5"]]);
+  assert.deepEqual(one("Beta", "pts").tables[0].rows, [["Points", "17", "9 to 28", "20.5", "20.5 (7 books)"]]);
   assert.equal(one("Ed Gamma", "pts").tables[0].rows[0][3], "none posted");
+  // the lowest and highest posted line, with the count of books and no book's name
+  const wide = { ...DATA, players: [player("Zed Omega", "Utah Jazz", "g1", [9, 13, 17, 22, 28], { m: { pts: [17.3, 6, 16.5, 17.5] } })] };
+  const z = run(spec({ kind: "player", players: ["Zed Omega"], stat: "pts", by: "none", order: "none" }), wide);
+  assert.deepEqual(z.tables[0].rows[0].slice(3), ["17.3", "16.5 to 17.5 (6 books)"]);
   assert.equal(one("Gamma").code, "not_found"); // two players share it
   assert.equal(one("Nobody Here").code, "not_found");
   const out = one("Dee Delta");

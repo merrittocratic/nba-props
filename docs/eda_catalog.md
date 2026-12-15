@@ -5463,6 +5463,39 @@ in a `data/tidy_long/pricecompare_*` file, on 2024-25 unless named.
 
 ---
 
+### M4. The books' chance beside ours on the public page (2026-12-15, step 2)
+
+Steve's decision (2026-12-15): the page shows, per player and stat with a line, the books' chance
+of going over beside our model's chance of the same thing, with a fixed note.
+
+- **Books' chance** (`sitelines.fair_over`): at the most common main line (`line_mode`), each
+  book's two prices as chances scaled to add to 1 (the proportional method of M1), averaged over
+  the books at that line. `fair_books` is the count.
+- **Our chance**: both forecast jobs (`daily`, `gamedaylive`) now store `curve_<key>` columns, the
+  chance of k or more for every k (`weeksheet.CURVE_TOP`), from the same draws as the page's
+  other chances. The page reads the chance of more than the line from it (`sitepage`). It is not
+  shifted (as the page's other chances are not), and it is left out where the row's range was
+  moved for a teammate who is out, since the chances are not redone for that.
+- **Expected before the run**: the books' chance near 45% to 55% (the main line is the most
+  evenly priced one), ours wider, about 25% to 75%, a little under 50% on points (M3: for
+  players with a line our points chances run about 2 points low).
+- **Observed, books' side** (stored lines of 2026-12-14, 269 rows, 11 games): points 5th to
+  95th percentile 47.1% to 52.3% (130 rows, 4.9 books at the line); points+rebounds and
+  points+rebounds+assists the same; rebounds, assists and threes wider, 36% to 63% (one book a
+  row, and a half-point is a bigger step on a small count).
+- **Observed, our side**: the curve gives exactly the stored chances (20 or more points equals
+  more than 19.5, on every row of a game-day forecast for 2026-12-03, and in the tests). The
+  paired spread of our chance at real lines was NOT observed: the laptop has no forecast and
+  lines for the same day (its tables stop at 2026-12-03, its line copy has a gap from
+  2026-12-02 to 2026-12-11). Read it from the Mini's first day with both.
+- **The fixed note** (the page's `CHANCE_NOTE`, shown wherever the column has a number): the
+  model never sees the line; the line carries late news, lineups and where the money has gone;
+  when the two differ by a lot it is more often our miss (M2: stated 60% to 70% at the book's
+  line happens 55.6% at the close); not a pick.
+- **Cost**: the game-day forecast on the laptop 12.9 s and 6.68 GB with the curves (13 to 17 s
+  and 6.6 to 6.8 GB before). No new pull, no Odds API credit.
+- **Decision**: include, as a comparison with the note. Not a model input, not scored here.
+
 ## Part N: a learned game simulator (2026-12-10; fitted and scored on the laptop)
 
 `nbaprops.gamenet` is a network that plays a whole game one possession at a time: the game the

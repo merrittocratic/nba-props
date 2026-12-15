@@ -1,6 +1,7 @@
 // A small DOM stand-in: runs the NBA page's script from a built page and clicks through every
 // day, game and stat and opens every player. Usage: node sitepage_dom.js <page.html>
-// Prints one JSON line: {errors, cards, details, lines, out_rows, out_with_range, legend, status}.
+// Prints one JSON line: {errors, cards, details, lines, over_cells, over_notes, out_rows,
+// out_with_range, legend, status}.
 const fs = require("fs");
 const html = fs.readFileSync(process.argv[2], "utf8");
 const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
@@ -38,6 +39,7 @@ try { api = new Function(probe)(); } catch (e) { errors.push("init2: " + e.messa
 let cards = 0, details = 0, outWithRange = 0;
 const outRows = new Set();
 const seen = new Set();
+const overCells = new Set(), overNotes = new Set();
 function allButtons(root, cls) {
   const out = [];
   root.walk((n) => { if (n.tag === "button" && n.className.split(" ").includes(cls)) out.push(n); });
@@ -55,6 +57,10 @@ if (api) {
         const rows = allButtons(byId["games"], "row");
         rows.forEach((r) => r.click());
         byId["games"].walk((n) => { if (n.className === "detail") details++; });
+        byId["games"].walk((n) => {
+          if (n.tag === "td" && /^Over .*: books /.test(n.textContent)) overCells.add(n.textContent);
+          if (n.tag === "p" && n.textContent.startsWith("Chance of going over:")) overNotes.add(n.textContent);
+        });
         // a player listed out: the row holds his name and the report's word only, and the
         // opened detail of an NBA-report out holds no table
         byId["games"].walk((n) => {
@@ -73,6 +79,7 @@ if (api) {
 const games = byId["games"];
 const lines = [...seen];
 console.log(JSON.stringify({ errors, cards, details, lines,
+  over_cells: [...overCells].sort(), over_notes: [...overNotes],
   out_rows: [...outRows], out_with_range: outWithRange,
   legend: byId["legend"] ? byId["legend"].textContent : "",
   status: byId["status"] ? byId["status"].textContent : "" }));

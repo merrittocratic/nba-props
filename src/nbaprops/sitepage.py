@@ -78,6 +78,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 from datetime import UTC, datetime
@@ -124,6 +125,9 @@ def line_maps(lines: dict | None) -> tuple[dict, dict]:
         p = per_player.setdefault((r["espn_game_id"], r["espn_player_id"]), {"m": {}, "b": {}})
         p["m"][stat] = [round(r["line_mean"], 1), r["books"], r["line_low"], r["line_high"]]
         p["b"][stat] = [r["over_line"], r["over_price"], r["under_line"], r["under_price"]]
+        if r.get("fair_over") is not None:  # absent from a lines file made before 2026-12-15
+            fair = [r["line_mode"], round(r["fair_over"], 3), int(r["fair_books"])]
+            p.setdefault("x", {})[stat] = fair
         if stat == "pts" and r.get("open_line") is not None:
             p["open"] = [round(r["open_line"], 1), int(r["open_books"]), r["open_utc"]]
         g = per_game.setdefault(r["espn_game_id"], {"n": 0, "ts": {}})
@@ -195,6 +199,7 @@ def overlay(f: pd.DataFrame, g: pd.DataFrame, info: dict, now: datetime) -> tupl
     g = g[g.espn_game_id.astype(str).isin(games_f)]
     g = g[pd.to_datetime(g.tip_utc, utc=True) > pd.Timestamp(now)]  # never a game past its tip
     cur = {f"{s}_{q}": f"{s}_cur_{q}" for s in SERIES for q in LEVELS}
+    curves = [c for c in g.columns if c.startswith("curve_")]
     num = list(cur) + list(CHANCES.values())
     recs = f.to_dict("records")
     index = {(str(r["espn_game_id"]), str(r["espn_player_id"])): i for i, r in enumerate(recs)}
@@ -245,6 +250,11 @@ def overlay(f: pd.DataFrame, g: pd.DataFrame, info: dict, now: datetime) -> tupl
                     rec[c] = v
                     if c in cur:
                         rec[cur[c]] = v
+            for c in [x for x in f.columns if x.startswith("curve_")] + curves:
+                # the game-day row's own curve, or none: never the ahead model's curve beside
+                # the game-day range
+                v = r.get(c)
+                rec[c] = v if isinstance(v, str) and not listed_out else None
             for s in SERIES:  # a listed-out player has no range: fill, so the data stays numeric
                 for q in LEVELS:
                     for c in (f"{s}_{q}", f"{s}_cur_{q}"):
@@ -269,6 +279,18 @@ def overlay(f: pd.DataFrame, g: pd.DataFrame, info: dict, now: datetime) -> tupl
     if extra:
         warnings.append(f"game-day rows for {len(extra)} games not in the forecast were ignored")
     return pd.DataFrame(recs), fc, warnings
+
+
+def weeksheet_curve(text, line: float) -> float | None:
+    """Our chance of more than `line`, read from a curve_ column (weeksheet.curve_chance, kept
+    here in a few lines so the page build needs none of the model's imports)."""
+    if not isinstance(text, str):
+        return None
+    need = math.floor(line) + 1
+    vals = text.split(",") if text else []
+    if need < 1:
+        return 1.0
+    return int(vals[need - 1]) / 1000 if need <= len(vals) else 0.0
 
 
 def player_row(r, lines: dict, early: dict, has_why: bool) -> dict:
@@ -309,6 +331,16 @@ def player_row(r, lines: dict, early: dict, has_why: bool) -> dict:
     mine = lines.get(key)
     if mine:
         out["m"], out["b"] = mine["m"], mine["b"]
+        x = {}
+        for stat, (line, fair, books) in mine.get("x", {}).items():
+            # Ours is left out where the row's range was moved for a teammate who is out: the
+            # chances are not redone for that, so the two would not describe the same forecast.
+            ours = None
+            if not r.teammates_out:
+                ours = weeksheet_curve(getattr(r, f"curve_{PAGE_STATS[stat]}", None), line)
+            x[stat] = [line, fair, books, ours]
+        if x:
+            out["x"] = x
         if "open" in mine and key in early and early[key][1] >= 1:
             o = mine["open"]
             out["e"] = {"v": early[key][0], "d": early[key][1], "o": o[0], "n": o[1], "t": o[2]}

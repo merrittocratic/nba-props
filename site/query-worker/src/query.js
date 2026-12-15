@@ -256,6 +256,13 @@ function range(q) {
   return q[0] + " to " + q[4];
 }
 
+// m = [average line, books, lowest, highest]: "16.5 to 17.5 (6 books)" or "17.5 (1 book)".
+// No sportsbook is named and no price is given.
+function spread(m) {
+  const books = " (" + m[1] + (m[1] === 1 ? " book)" : " books)");
+  return (m[2] === m[3] ? String(m[2]) : m[2] + " to " + m[3]) + books;
+}
+
 function nick(team) {
   const w = team.split(" ");
   return w[w.length - 1];
@@ -350,12 +357,13 @@ function runPlayer(spec, data) {
     const rows = stats
       .filter((k) => p.s[k])
       .map((k) => {
-        const line = p.m && p.m[k] ? String(p.m[k][0]) : "none posted";
-        return [STATS[k][0], String(p.s[k][2]), range(p.s[k]), k === "min" ? "" : line];
+        if (k === "min") return [STATS[k][0], String(p.s[k][2]), range(p.s[k]), "", ""];
+        const m = p.m && p.m[k];
+        return [STATS[k][0], String(p.s[k][2]), range(p.s[k]), m ? String(m[0]) : "none posted", m ? spread(m) : ""];
       });
     tables.push({
       caption: head,
-      columns: ["Stat", "Middle", "8 in 10 range", "Books' average line"],
+      columns: ["Stat", "Middle", "8 in 10 range", "Books' average line", "Lowest and highest line"],
       rows,
     });
     if (!spec.stat && p.c) {

@@ -95,6 +95,9 @@ reaches the level).
   chance_pts_20plus, chance_pts_30plus, chance_reb_10plus, chance_ast_10plus,
   chance_fg3m_3plus, chance_double_double, chance_triple_double
                            chances from simulation B (0 to 1), not shifted
+  curve_<key>              the chance of k or more for every k (weeksheet.CURVE_TOP; text of
+                           thousandths), same draws as the chances and not shifted; the page
+                           reads our chance at a sportsbook's line from it (step 2)
   starter_out, starter_out_text, own_out, missed_last, missed_last_text, role_change,
   role_change_text, start_share_10, role_in_question, team_rest, opp_rest, team_back_to_back,
   rest_disadvantage, rest_text     the weekly sheet's flags (nbaprops.weeksheet docstring)
@@ -637,7 +640,7 @@ def run(args, tidy: Path, out_dir: Path, as_of: date, now: datetime) -> int:
     try:
         built = weeksheet.build_sheet(
             tidy, as_of, args.days, args.draws, args.jobs, None, True, args.reasons,
-            lap=stages,
+            lap=stages, curves=True,
         )  # fmt: skip
     except (FileNotFoundError, KeyError) as e:
         raise Fail(f"week-ahead path: {type(e).__name__}: {e}") from e

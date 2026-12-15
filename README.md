@@ -1140,6 +1140,11 @@ page. No sportsbook is named and no price is shown. A question about what to bet
 side to take, parlays, a sportsbook) gets one fixed reply before any model is asked; so does anything
 the form cannot hold.
 
+A player's table also gives the lowest and highest posted line with the count of books (no
+sportsbook named, no price). `ANSWERS_VERSION` in `src/index.js` is part of the answer cache's key:
+raise it with any change to the lookup or the wording, or an old answer is served until the next
+page build.
+
 Betting-flavoured questions (Steve's decision, 2026-12-14): a chance asked in betting words ("what
 are the odds he scores 30") is answered as a chance; a named player's line is in his table; and a
 question about where our model and the books differ (kind `gap`) is answered with one table, "Largest
