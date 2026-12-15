@@ -32,6 +32,8 @@ const CASES = [
   ["who beats their line by the most", { kind: "gap" }],
   ["which players are undervalued by the market", { kind: "gap" }],
   ["where does our model differ most from the books", { kind: "gap" }],
+  // the model fills this in as a gap with his name; checkSpec turns it into his own table
+  ["How does the model compare to the lines tonight for James Harden", { kind: "player", players: 1 }],
   ["biggest edge on rebounds tonight", { kind: "gap", stat: "reb" }],
   ["top 3 gaps between the model and the line for the Lakers", { kind: "gap", teams: 1, limit: 3 }],
   ["what are the odds Anthony Davis scores 30", { kind: "player", players: 1 }],

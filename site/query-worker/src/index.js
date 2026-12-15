@@ -29,7 +29,7 @@ import { SPEC_SCHEMA, SYSTEM_PROMPT, TEXT, checkSpec, prefilter, reply, run } fr
 
 // Part of the answer cache's key. Raise it whenever the lookup or the wording changes, or an
 // answer from the old code (a wrong "not found", say) keeps being served until the next build.
-const ANSWERS_VERSION = "3";
+const ANSWERS_VERSION = "4";
 const DEFAULT_MODEL_URL = "https://api.groq.com/openai/v1/chat/completions";
 const DEFAULT_MODELS = "openai/gpt-oss-120b,openai/gpt-oss-20b";
 const DEFAULT_DATA_URL = "https://merrittocracy.org/nba/data.json";

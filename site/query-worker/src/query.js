@@ -198,6 +198,10 @@ export function checkSpec(raw) {
   if (players === null || teams === null) return null;
   let limit = Number.isInteger(raw.limit) ? raw.limit : DEFAULT_LIMIT;
   limit = Math.min(MAX_LIMIT, Math.max(1, limit));
+  // "how does the model compare to the line for <player>" comes back as kind gap with his name:
+  // the question is about him, so the answer is his own table (which has the line and the
+  // difference), never the league's largest differences with him left out
+  if (raw.kind === "gap" && players.length) return { kind: "player", stat, players };
   // never fewer than three rows: one name alone under "biggest gap" would read as a pick
   if (raw.kind === "gap") return { kind: "gap", stat: stat ?? "pts", teams, limit: Math.max(MIN_GAP_ROWS, limit) };
   // "who will have 10 assists" sometimes comes back as kind player with no name: it is a rank
@@ -343,6 +347,8 @@ function runPlayer(spec, data) {
   }
   const stats = spec.stat ? [spec.stat] : PLAYER_STATS;
   const tables = [];
+  const games = new Map(data.games.map((g) => [g.id, g.date]));
+  let lined = false;
   for (const p of found) {
     const head = p.n + ", " + nick(p.t);
     if (listedOut(p) || !p.s) {
@@ -357,13 +363,15 @@ function runPlayer(spec, data) {
     const rows = stats
       .filter((k) => p.s[k])
       .map((k) => {
-        if (k === "min") return [STATS[k][0], String(p.s[k][2]), range(p.s[k]), "", ""];
+        if (k === "min") return [STATS[k][0], String(p.s[k][2]), range(p.s[k]), "", "", ""];
         const m = p.m && p.m[k];
-        return [STATS[k][0], String(p.s[k][2]), range(p.s[k]), m ? String(m[0]) : "none posted", m ? spread(m) : ""];
+        if (!m) return [STATS[k][0], String(p.s[k][2]), range(p.s[k]), "none posted", "", ""];
+        lined = true;
+        return [STATS[k][0], String(p.s[k][2]), range(p.s[k]), String(m[0]), signed(p.s[k][2] - m[0]), spread(m)];
       });
     tables.push({
-      caption: head,
-      columns: ["Stat", "Middle", "8 in 10 range", "Books' average line", "Lowest and highest line"],
+      caption: head + (games.get(p.g) ? ", game of " + games.get(p.g) : ""),
+      columns: ["Stat", "Middle", "8 in 10 range", "Books' average line", "Model minus line", "Lowest and highest line"],
       rows,
     });
     if (!spec.stat && p.c) {
@@ -376,9 +384,9 @@ function runPlayer(spec, data) {
       });
     }
   }
-  const games = data.games.filter((g) => found.some((p) => p.g === g.id));
+  const played = data.games.filter((g) => found.some((p) => p.g === g.id));
   const title = found.length === 1 ? "Our ranges for " + found[0].n : "Our ranges";
-  return { ok: true, title, tables, note: footer(data, games) };
+  return { ok: true, title, tables, note: (lined ? GAP_NOTE + " " : "") + footer(data, played) };
 }
 
 export const GAP_NOTE =
