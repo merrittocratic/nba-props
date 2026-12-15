@@ -226,16 +226,24 @@ function findTeams(names, data) {
   return [...hit];
 }
 
-function findPlayer(name, players) {
-  const exact = players.filter((p) => fold(p.n) === name);
-  if (exact.length === 1) return exact[0];
-  if (exact.length > 1) return null;
+// The page holds one row per player per game for the week ahead, so a name matches several
+// rows. The rows of one person (same name and team) count as one match, and the answer is his
+// next game. Two different people under the same words are not guessed between.
+function findPlayer(name, data) {
+  const when = new Map(data.games.map((g) => [g.id, g.date + " " + (g.tip || "")]));
+  const next = (rows) => {
+    const people = new Set(rows.map((p) => p.n + "|" + p.t));
+    if (people.size !== 1) return null;
+    return rows.slice().sort((a, b) => (when.get(a.g) || "~").localeCompare(when.get(b.g) || "~"))[0];
+  };
+  const exact = data.players.filter((p) => fold(p.n) === name);
+  if (exact.length) return next(exact);
   const words = name.split(" ");
-  const part = players.filter((p) => {
+  const part = data.players.filter((p) => {
     const f = fold(p.n).split(" ");
     return words.every((w) => f.includes(w));
   });
-  return part.length === 1 ? part[0] : null; // a shared surname is not guessed
+  return part.length ? next(part) : null; // a shared surname is not guessed
 }
 
 function pct(x) {
@@ -322,7 +330,7 @@ function runRank(spec, data) {
 function runPlayer(spec, data) {
   const found = [];
   for (const name of spec.players) {
-    const p = findPlayer(name, data.players);
+    const p = findPlayer(name, data);
     if (!p) return { ok: false, code: "not_found" };
     if (!found.includes(p)) found.push(p);
   }

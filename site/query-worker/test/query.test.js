@@ -165,6 +165,23 @@ test("model against the line: the largest differences both ways, in one table, w
   }
 });
 
+test("a player with several games on the page (the week ahead) is found, and the answer is his next game", () => {
+  // the live page has one row per player per game; the first version found nobody
+  const week = {
+    ...DATA,
+    games: [...DATA.games, { id: "g9", date: "2026-12-18", tip: "Fri 2026-12-18 19:00", home: "Miami Heat", away: "Utah Jazz" }],
+    players: [player("Al Alpha", "Miami Heat", "g9", [30, 31, 32, 33, 34]), ...DATA.players],
+  };
+  const ask = (name) => run(checkSpec({ kind: "player", stat: "pts", by: "none", order: "none", players: [name], teams: [], limit: 5 }), week);
+  for (const name of ["Al Alpha", "alpha"]) {
+    const r = ask(name);
+    assert.equal(r.ok, true, name);
+    assert.equal(r.tables[0].rows[0][1], "25"); // tonight's row, not Friday's 32
+  }
+  // two different people under one surname are still not guessed between
+  assert.equal(ask("Gamma").ok, false);
+});
+
 test("the spec check throws away anything that is not an allowed shape", () => {
   assert.equal(checkSpec(null), null);
   assert.equal(checkSpec("rank"), null);
