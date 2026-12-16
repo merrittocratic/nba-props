@@ -57,13 +57,18 @@ Why none is live: every one uses the ten on the floor from stints rebuilt after 
 
 ## Steps
 
-1. **The live captures: judged 2026-12-11, job unloaded 2026-12-13.** Result above. Left to
+1. **The live captures: judged 2026-12-11, job unloaded 2026-12-13. Done 2026-12-16 (catalog
+   Part T: 37 games, 81.3% of snapshots with all ten right, substitutions a median 79 seconds
+   late, wrong lineups a median one snapshot long).** What this step asked for: Left to
    do: rerun `livegame --check --data-dir data/mini` on all captured nights and write
    the full result into the catalog (errors by minutes into a period, lag distribution, plays
    changed after publication), since step 2 needs the lag distribution; fix the stale notes.
    These captures are 2026-27 games: judging the feed is not scoring a model on the test
    seasons, and no model prediction is to be scored on them.
-2. **Measure what live lineups cost the models, on 2024-25.** Build the in-game inputs from
+2. **Measure what live lineups cost the models, on 2024-25. Done for the checkpoint trees
+   2026-12-16 (catalog T2: late substitutions cost 0.3% or less through minute 30; the feed
+   being half a minute behind costs 0.5% to 1.4%, and 4% to 11% at minute 42). Not done: the
+   possession GRU on live-style inputs, and a refit.** What this step asked for: Build the in-game inputs from
    `floor_now` on plays cut at each checkpoint (as `--replay` does), with the feed lag from
    step 1 applied, and score the checkpoint trees and the possession GRU on them beside their
    existing scores on after-the-game stints. Same 27,515 player-games. No refit at first; if

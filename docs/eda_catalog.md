@@ -7124,3 +7124,128 @@ game; the page uses the game-day file only if made the same Eastern day with a m
 plist runs at minutes 3, 18, 33 and 48. Steve's decision (2026-12-14, after
 reading this entry): adopt the refit for the page. It goes live when the jobs are installed on the
 Mini; until then the page shows the ahead model.
+
+## Part T: the live feed, judged on every captured night (2026-12-16)
+
+Step 1 of `docs/plan_ingame_live.md`. `python -m nbaprops.livegame --check --data-dir data/mini`
+rerun on every captured game that has a final snapshot: 37 games played from 2026-12-05 to
+2026-12-12 (the 2026-12-11 look had 28), 3,761 live snapshots, stored files only, no request (39 s,
+0.2 GB). These are 2026-27 games: the feed is judged, no model prediction is scored on them.
+
+**What is compared.** At each snapshot the ten on the floor are rebuilt from the plays the feed has
+shown so far (`floor_now`) and set beside the after-the-game rebuild at the same game clock (the
+clock of the newest play in the snapshot). So a wrong lineup here is not "the snapshot is a minute
+old": it is a substitution missing from the feed although later plays are already in it.
+
+**Expected** (2026-12-13, in the plan): nothing new, the 2026-12-11 figures (80.9% of snapshots with
+all ten right, substitutions a median 82 seconds late).
+
+**Observed.**
+
+- All ten right in 81.3% of snapshots; 9.65 of ten on average. Wrong by one player in 10.1% of
+  snapshots, two in 3.9%, three or more in 4.7%. By game: 66% to 92%, median 82%.
+- Feed lag (fetch time minus the newest play's stamp), seconds: 5th 26, 10th 29, 25th 36, median 48,
+  75th 62, 90th 83, 95th 113, 99th 231.
+- Substitution lag (first snapshot holding it minus its stamp), seconds, 2,527 substitutions: 5th 35,
+  10th 43, 25th 57, median 79, 75th 106, 90th 202, 95th 242, 99th 289. 18% are over two minutes, 0.7%
+  over five. A substitution reaches the feed about half a minute later than the plays around it,
+  which is what makes the lineup wrong at a clock the feed has already reached. 19 were never seen
+  live, all in the last minute of their game, after the capture had stopped. (Snapshots are 60 seconds apart, 123 seconds at the 90th percentile, so part of each figure
+  is our own polling.)
+- The errors are short. 543 runs of wrong snapshots: the median run is one snapshot, the 90th
+  percentile two, the 99th five; 7% of the wrong snapshots are in runs of five or more.
+- By minutes into a period (all periods): 0 to 1 minute 93.3% all ten right, 1 to 2 90.5%, 2 to 4
+  82.3%, 4 to 6 74.8%, 6 to 12 80.3%. The weak stretch is where the first substitutions of a period
+  come. The table by period is the module's printed output; the second period's minutes 4 to 6 are
+  the lowest cell (66.9%), the fourth's 2 to 4 next (68.7%).
+- By feed lag at the snapshot: under 40 seconds 88.1%, 40 to 60 81.7%, 60 to 90 73.5%, 90 or more
+  71.4%.
+- Plays after publication, per game (about 490 plays): a median 72 had their text changed later
+  (34 to 121), a median 4 final plays were never seen live (at most 14; all 166 are in the last minute of
+  their game, when the capture had stopped, so nothing was found that never reaches the feed), and
+  a median 4 live plays are not in the final log (at most 20).
+
+**Against expectation.** As expected: the nine more games move nothing (81.3% against 80.9%, 79
+seconds against 82).
+
+**What follows for step 2.** A live reader has two separate handicaps: everything it knows is 30 to
+80 seconds old, and the lineup at the clock it has reached is wrong in about one snapshot in five,
+nearly always for a minute or two. Counts that build up (minutes so far, points so far) are barely
+touched by the second; "is on the floor now" is.
+
+**Limits.** One source, nine nights. The yardstick is the same rebuild on the final log, so an error
+both share does not show. One snapshot a minute: a faster reader would see a substitution sooner, by
+at most the polling share of the lag.
+
+### T2: what the live feed costs the checkpoint trees (2026-12-16)
+
+Step 2 of the plan, for the checkpoint trees only (`eda/ingame_live_inputs.py`). The published
+trees (`nbaprops.ingamemodel`, ahead-model pre-game forecasts) are fitted as before and not
+refitted; the 2024-25 rows they are scored on are rebuilt from the plays a live reader would have
+had. Same 27,515 player-games at each checkpoint, scored on the final total (what the reader has so
+far plus the forecast of the rest). No line. 2024-25 is the season the ahead model's kept lists
+were chosen on. One seed (42) for the feed's delays.
+
+**The simulated feed.** Each play of a 2024-25 game reaches the feed at its stamp plus a delay drawn
+from a shifted lognormal fitted to the captures of Part T, where each play's arrival is known only
+to lie between two snapshots a minute apart (interval likelihood; 13,977 other plays, 1,645
+substitutions). Fitted delay, seconds: other plays 5th 19, median 29, 90th 55, 99th 111;
+substitutions 27, 43, 80, 152. Read once a minute it reproduces the observed first-seen times
+(median 63 against 64 seconds; substitutions 77 against 78). Judged as Part T judged the real feed
+(150 games, 20,474 snapshots): all ten right 79.6%, 9.59 of ten, against the real 81.3% and 9.65, so
+the simulated feed is slightly harsher than the real one.
+
+**Versions.** stored: the published rows. cut: every play up to the checkpoint clock is in, and the
+lineups are rebuilt from those plays alone. late: the moment the feed first shows a play past the
+checkpoint clock; plays up to the clock that have not arrived are missing. stale (minutes 6, 18, 30,
+42): the real moment the clock passes the checkpoint; the reader has what has arrived, believes the
+clock is at its newest play (25 seconds of game clock earlier on average) and forecasts from there,
+with that earlier clock given to the trees as the checkpoint.
+
+**Expected** (in the script, before the first run): cut level with stored; late within 0.2% at the
+quarter ends, minutes 0.5% to 2% worse and the stats under 0.5% worse at the mid-quarter
+checkpoints; stale 1% to 3% worse on every target, most at 42.
+
+**Observed.** Mean miss of the final total against stored, percent worse:
+
+| Checkpoint | late: minutes | late: points | stale: minutes | stale: points |
+|---|---|---|---|---|
+| 6 | 0.09 | 0.04 | 0.70 | 0.49 |
+| 12 | 0.00 | 0.00 | | |
+| 18 | 0.28 | 0.09 | 2.20 | 0.84 |
+| 24 | 0.00 | 0.00 | | |
+| 30 | 0.14 | 0.11 | 0.79 | 1.07 |
+| 36 | 0.02 | 0.00 | | |
+| 42 | 1.35 | 0.49 | 10.60 | 4.65 |
+
+- cut equals stored exactly (0.00% on every target and checkpoint; every on-floor flag equal in
+  every game). The rebuild from the plays so far is not the problem.
+- late: nothing at the quarter ends, where the break lets the feed catch up. Mid-quarter 0.04% to
+  0.28% on mean miss through minute 30, and 0.4% to 0.6% on the stats and 1.35% on minutes at 42.
+  Pinball: 0.07% to 0.36% through 30; at 42 0.7% to 0.9% on the stats and 1.5% on minutes. Every
+  on-floor flag of a game equals stored in 93% to 95% of games at the mid-quarter checkpoints.
+- stale: rebounds, assists and threes move as points does (0.4% to 0.6% at 6, 0.8% to 0.9% at 18,
+  1.0% to 1.4% at 30, 4.4% to 4.6% at 42). Pinball: points 0.5%, 0.9%, 1.3% and 5.4%; minutes
+  1.1%, 2.0%, 0.8% and 12.8%. The minutes range at 42 is too narrow on stale inputs (73% inside
+  10-90 against 80%); the other ranges hold (within 1 point of stored).
+- In absolute terms the largest loss is small: at 42 the points miss goes from 1.338 to 1.401 and
+  the minutes miss from 1.280 to 1.415.
+
+**Against expectation.** cut as expected. late is smaller than expected on minutes (0.1% to 0.3%
+where I expected 0.5% to 2%, except 1.35% at 42). stale is smaller than expected through minute 30
+(0.5% to 1.4%, and 2.2% on minutes at 18) and larger at 42 (4.4% to 10.6%), where 25 seconds is 7%
+of the six minutes left and the minutes model leans hardest on who is on the floor.
+
+**Reading it.** Late substitutions cost the trees almost nothing. What costs is that the whole feed
+is about half a minute behind the game, and only near the end of a game is that a large share of
+what is left. A forecast shown at a quarter break loses nothing.
+
+**Limits.** Trees only: the possession network, which reads the lineup at every possession, is not
+scored on live-style inputs yet and should be hurt more. One seed. Delays are drawn independently
+by play (substitutions at one clock together), from nine nights of one source, with a snapshot a
+minute. stale also asks the trees to work at a clock between the seven they were fitted on; a refit
+on live-style rows at any clock is the plan's remedy and was not run. A first run took the 166
+plays "never seen live" for plays that never arrive and showed losses of 2% to 10% at late
+checkpoints; those plays are the last minute of each captured game, the run was wrong and is not
+reported. Text of plays changed after publication (a median 72 a game) is not simulated.
+

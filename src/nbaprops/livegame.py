@@ -78,6 +78,10 @@ docs/handover_site.md, the full tables were not kept): all ten right in 80.9% of
 expected 20 to 60 seconds. The rebuild is right when the plays are there (the replay above);
 the live feed is late. The plist was unloaded on the Mini on 2026-12-13; what follows is in
 docs/plan_ingame_live.md.
+Observed, --check again (2026-12-16, all 37 captured games, 3,761 snapshots; full tables in
+docs/eda_catalog.md, Part T): all ten right in 81.3% of snapshots, 9.65 of ten on average; feed
+lag a median 48 seconds, substitutions a median 79 seconds (90th percentile 202). The wrong
+lineups are short: the median run is one snapshot.
 """
 
 from __future__ import annotations

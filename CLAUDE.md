@@ -463,6 +463,15 @@ forecast a little (points 0.35, minutes 0.45) and adds a share of the teammate-o
 the day before only; the reader page mockup applies it. The weekly sheet's absence flag now
 covers 1 to 20 missed team games.
 
+The live feed and what it costs (2026-12-16, catalog Part T): `livegame --check` on all 37 captured
+games (all ten on the floor right in 81.3% of snapshots; ordinary plays reach the feed a median 29
+seconds after their stamp and substitutions 43; a wrong lineup lasts a median one snapshot), and
+`eda/ingame_live_inputs.py`, which scores the published checkpoint trees on 2024-25 rows rebuilt from
+a simulated live feed, no refit. Late substitutions cost 0.3% or less on mean miss through minute 30
+and nothing at quarter ends; the feed being about 25 seconds of game clock behind costs 0.5% to 1.4%
+through minute 30 and 4% to 11% at minute 42. The possession GRU is not scored on live-style inputs
+yet, and nothing was refitted.
+
 Not done yet: the tip-off model refitted on game-day inputs: the measurement (catalog Part R) and the
 forecast code, two plists and page option (Part S, laptop and scratch only) are built; what remains is
 installing the jobs on the Mini (the nightly refresh of the reports view is written: `gamedayreports refresh`,
@@ -679,6 +688,7 @@ uv run python -m nbaprops.livegame [--dry-run] [--for 285]   # live game summari
 uv run python -m nbaprops.startfive [--dry-run] [--for 285]  # starting-five probe: ESPN game rosters before tip; --check reads the log (no fetch)
 uv run python -m nbaprops.livegame --replay           # rebuild lineups from plays so far, past games, no fetch
 uv run python -m nbaprops.livegame --check --data-dir data/mini   # judge captured live games
+uv run --group model python eda/ingame_live_inputs.py --fit-delays --build --score   # checkpoint trees on live-style inputs, 2024-25 (catalog T2; build 4 minutes on 6 workers, the first score fits the trees, about 7 minutes and 5 GB; --calibrate checks the simulated feed)
 uv run python -m nbaprops.injuries --data-dir data/mini --tidy data/tidy_long   # injuries.parquet
 uv run --group model python -m nbaprops.absent --tidy-dir data/tidy_long --as-of 2025-01-06   # teammates' ranges redone for players the injury list has out
 uv run --group model python eda/reader_page_mockup.py # reader page mockup (lines, injuries)
