@@ -9,6 +9,8 @@
 // always as one table of the largest differences in both directions, with a fixed note saying
 // that a large difference is more often our model's miss than the books'.
 
+import { NICKNAMES } from "./nicknames.js";
+
 export const STATS = {
   pts: ["Points", "points"],
   reb: ["Rebounds", "rebounds"],
@@ -230,9 +232,40 @@ function findTeams(names, data) {
   return [...hit];
 }
 
+// Letters that differ between two words (insert, delete, swap one for another), stopping once
+// it is certain the count is above max.
+function distance(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    let best = i;
+    for (let j = 1; j <= b.length; j++) {
+      row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (row[j] < best) best = row[j];
+    }
+    if (best > max) return max + 1;
+    prev = row;
+  }
+  return prev[b.length];
+}
+
+// How many wrong letters a typed word may have: none in a short word, one from five letters,
+// two from eight ("wembenyama", "antetokumpo"). A four-letter word may have one when it is
+// typed with another word ("luca doncic"), never alone.
+function slack(word, alone) {
+  return word.length >= 8 ? 2 : word.length >= 5 ? 1 : word.length === 4 && !alone ? 1 : 0;
+}
+
 // The page holds one row per player per game for the week ahead, so a name matches several
 // rows. The rows of one person (same name and team) count as one match, and the answer is his
 // next game. Two different people under the same words are not guessed between.
+//
+// A name is tried in this order, and the first step that matches anyone decides: a known
+// nickname (nicknames.js), the full name, every typed word a word of the name ("curry"), every
+// typed word the start of a word of the name ("steph curry", "giann"), and last every typed
+// word within a letter or two of a word of the name (a misspelling). Each step answers only
+// when it points at one person; the answer's caption always carries his full name and team.
 function findPlayer(name, data) {
   const when = new Map(data.games.map((g) => [g.id, g.date + " " + (g.tip || "")]));
   const next = (rows) => {
@@ -240,14 +273,26 @@ function findPlayer(name, data) {
     if (people.size !== 1) return null;
     return rows.slice().sort((a, b) => (when.get(a.g) || "~").localeCompare(when.get(b.g) || "~"))[0];
   };
+  // "wemby's" folds to "wemby s"; "the joker" is the nickname "joker"
+  name = name.replace(/ s$/, "");
+  const bare = name.replace(/^the /, "");
+  if (Object.hasOwn(NICKNAMES, bare)) name = NICKNAMES[bare];
   const exact = data.players.filter((p) => fold(p.n) === name);
   if (exact.length) return next(exact);
   const words = name.split(" ");
-  const part = data.players.filter((p) => {
-    const f = fold(p.n).split(" ");
-    return words.every((w) => f.includes(w));
-  });
-  return part.length ? next(part) : null; // a shared surname is not guessed
+  const alone = words.length === 1;
+  const folded = data.players.map((p) => [p, fold(p.n).split(" ")]);
+  const pick = (ok) => folded.filter(([, f]) => words.every((w) => f.some((x) => ok(w, x)))).map(([p]) => p);
+  const steps = [
+    (w, x) => w === x, // a shared surname is not guessed
+    (w, x) => w.length >= 3 && x.startsWith(w),
+    (w, x) => slack(w, alone) > 0 && distance(w, x, slack(w, alone)) <= slack(w, alone),
+  ];
+  for (const ok of steps) {
+    const rows = pick(ok);
+    if (rows.length) return next(rows);
+  }
+  return null;
 }
 
 function pct(x) {

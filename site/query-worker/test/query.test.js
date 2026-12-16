@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 
 import { handle, wakeModels } from "../src/index.js";
+import { NICKNAMES } from "../src/nicknames.js";
 import { GAP_NOTE, SPEC_SCHEMA, TEXT, checkSpec, prefilter, reply, run } from "../src/query.js";
 
 function player(n, t, g, pts, extra = {}) {
@@ -145,6 +146,49 @@ test("a player question: full name, unique surname, shared surname, listed out",
   assert.equal(one("Nobody Here").code, "not_found");
   const out = one("Dee Delta");
   assert.deepEqual(out.tables[0].rows, [["Listed Out on the injury report. No range is shown."]]);
+});
+
+test("a player question: nicknames, a possessive, the start of a name and a misspelling", () => {
+  const data = {
+    ...DATA,
+    players: [
+      player("Victor Wembanyama", "Miami Heat", "g1", [14, 19, 25, 31, 38]),
+      player("Stephen Curry", "Utah Jazz", "g1", [9, 13, 17, 22, 28]),
+      player("Seth Curry", "Miami Heat", "g1", [2, 4, 6, 9, 12]),
+      player("Stephon Castle", "Utah Jazz", "g1", [8, 11, 15, 19, 24]),
+      player("Giannis Antetokounmpo", "Los Angeles Lakers", "g2", [18, 23, 29, 35, 44]),
+      player("Luka Doncic", "LA Clippers", "g2", [20, 25, 31, 36, 41]),
+      player("Luka Garza", "Boston Celtics", "g3", [2, 4, 6, 9, 12]),
+    ],
+  };
+  const who = (name) => {
+    const r = run(checkSpec({ kind: "player", stat: "pts", by: "none", order: "none", players: [name], teams: [], limit: 1 }), data);
+    return r.ok === false ? r.code : r.tables[0].caption.split(",")[0];
+  };
+  for (const n of ["Wemby", "wemby's", "Wimby", "Vic", "the alien"]) assert.equal(who(n), "Victor Wembanyama", n);
+  for (const n of ["Steph", "Steph Curry", "chef curry", "Steph's"]) assert.equal(who(n), "Stephen Curry", n);
+  assert.equal(who("The Greek Freak"), "Giannis Antetokounmpo");
+  assert.equal(who("Luka"), "Luka Doncic"); // the nickname decides between the two Lukas
+  assert.equal(who("Luka Garza"), "Luka Garza");
+  // the start of a name, when it points at one person
+  assert.equal(who("Giann"), "Giannis Antetokounmpo");
+  assert.equal(who("Vic Wemb"), "Victor Wembanyama");
+  assert.equal(who("Curry"), "not_found"); // two players share it
+  assert.equal(who("Ste"), "not_found"); // Stephen and Stephon
+  // a misspelling of a long name, and none allowed in a short one
+  assert.equal(who("Wembenyama"), "Victor Wembanyama");
+  assert.equal(who("Giannis Antetokumpo"), "Giannis Antetokounmpo");
+  assert.equal(who("Stephen Cury"), "Stephen Curry"); // a four-letter word, with another word
+  assert.equal(who("Cury"), "not_found"); // but never alone
+  assert.equal(who("Nobody Here"), "not_found");
+  // a nickname for someone with no game on the page is not turned into somebody else
+  assert.equal(who("SGA"), "not_found");
+  // every nickname and every name it stands for is in the folded form the lookup compares
+  for (const [k, v] of Object.entries(NICKNAMES)) {
+    assert.match(k, /^[a-z0-9]+( [a-z0-9]+)*$/);
+    assert.match(v, /^[a-z0-9]+( [a-z0-9]+)+$/);
+    assert.ok(!k.startsWith("the "), k);
+  }
 });
 
 test("model against the line: the largest differences both ways, in one table, with the fixed note", () => {

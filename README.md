@@ -1175,6 +1175,14 @@ sportsbook named, no price). `ANSWERS_VERSION` in `src/index.js` is part of the 
 raise it with any change to the lookup or the wording, or an old answer is served until the next
 page build.
 
+A player is found from what the visitor typed, in this order (2026-12-16): a nickname or initials
+from the fixed list in `src/nicknames.js` ("Wemby", "Steph", "SGA", "the Greek Freak"; about 125
+entries, checked against the players of 2026-27), the full name, a surname or first name that only
+one player has, the start of a name ("Steph Curry", "Giann"), and last a misspelling (one wrong
+letter from five letters, two from eight). Each step answers only when it points at one player, and
+the answer's caption carries his full name and team. Add a nickname to that file in folded form
+(lower case, no accents or punctuation, no leading "the") and raise `ANSWERS_VERSION`.
+
 Betting-flavoured questions (Steve's decision, 2026-12-14): a chance asked in betting words ("what
 are the odds he scores 30") is answered as a chance; a named player's line is in his table; and a
 question about where our model and the books differ (kind `gap`) is answered with one table, "Largest
