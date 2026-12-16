@@ -158,6 +158,36 @@ uv run python -m nbaprops.livegame --check --data-dir data/mini
 uv run python -m nbaprops.livegame --replay --tidy-dir data/tidy_long
 ```
 
+**Starting-five probe (launchd; built 2026-12-16, a measurement):**
+`deploy/launchd/com.merritt.nba-props.startfive.plist` starts
+`python -m nbaprops.startfive --for 285` at :00, :05, ... :55. Each start reads ESPN's
+scoreboard once (free, no key) and, for each game within 100 minutes of its scheduled tip,
+reads each team's game roster about every 2 minutes, storing it under
+`data/raw/espn_startfive/` only when its players or starters changed (one line per change in
+`log.jsonl` there). A followed game that has started gets one read of its box score's
+starters. With no game near its tip it ends after the one request. About 100 requests a game,
+a second apart; a few small files per team per game. It answers when ESPN posts the five and
+how often it is right or changes (first look, 2026-12-15, two games: 24 and 27 minutes before
+tip, right for all four teams, one changed 14 minutes before tip). Install from the repo root
+on the Mini:
+
+```sh
+mkdir -p data/logs
+sed -e "s|__REPO__|$PWD|g" -e "s|__HOME__|$HOME|g" \
+    deploy/launchd/com.merritt.nba-props.startfive.plist \
+    > ~/Library/LaunchAgents/com.merritt.nba-props.startfive.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.merritt.nba-props.startfive.plist
+```
+
+Check, run now and unload as for the other jobs (label `com.merritt.nba-props.startfive`).
+Output goes to `data/logs/startfive.log`. Read the result (no fetch) on the Mini, or on the
+laptop after `scripts/pull-from-mini.sh`:
+
+```sh
+uv run python -m nbaprops.startfive --check                       # Mini
+uv run python -m nbaprops.startfive --check --data-dir data/mini  # laptop
+```
+
 **Live in-game (launchd):** `deploy/launchd/com.merritt.nba-props.live.plist` runs
 `python -m nbaprops.live` at :00, :05, ... :55 (`StartCalendarInterval`). Each run lists
 games that tipped off in the last 4 hours (free) and takes one `player_points` snapshot

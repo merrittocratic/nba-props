@@ -492,7 +492,7 @@ tracking data. The possessions table and its sequence model are done
 - **Earnest runs capture on the Mac Mini** through launchd (`deploy/launchd/`):
   `nbaprops.capture` every 15 minutes and `nbaprops.live` every 5 minutes during games.
   Anything changed in the capture path (`capture`, `live`, `snapshots`, `odds_api`,
-  `kalshi`, `polymarket`, `budget`, `recorder`, `storage`, `http`, `injuries`, `livegame`) must keep
+  `kalshi`, `polymarket`, `budget`, `recorder`, `storage`, `http`, `injuries`, `livegame`, `startfive`) must keep
   working there. Pull before starting work.
 - **Injury report** (`nbaprops.injuries`, 2026-12-05): ESPN's public injuries page, one free
   request every 30 minutes, stored only when the list changed. Its plist
@@ -578,6 +578,16 @@ tracking data. The possessions table and its sequence model are done
   count (`QUERY_KV`) is not set up. A player's answer includes the lowest and highest posted line with
   the count of books. The Worker's `ANSWERS_VERSION` is raised with any change to the lookup or wording
   (old answers are cached per page build). README, "Question box".
+- **Starting-five probe** (2026-12-16; `nbaprops.startfive`, plist
+  `deploy/launchd/com.merritt.nba-props.startfive.plist`, every 5 minutes; **built, not installed on
+  the Mini yet**): a measurement of when ESPN's per-team game roster shows the starting five before
+  tip and whether it matches the box score. Free requests, stored only on a change
+  (`data/raw/espn_startfive/`, `log.jsonl`); read with `--check`. First look from the laptop on
+  2026-12-15 (two games): the five was up 24 and 27 minutes before the scheduled tip, right for all
+  four teams, and one team's five changed 14 minutes before tip, so a reader must keep looking until
+  tip. ESPN's game summary has no players before tip; the NBA's live files refuse automated requests
+  (403, not worked around). It is the candidate source for the game-day forecast's confirmed-five
+  fit; nothing uses it yet.
 - **Early points trial** (2026-12-11 to 2026-12-27, `snapshots.early_kind`): points-only checks
   at US books every 2 hours from 48 to 30 hours before tip, free when no line exists, to learn
   how early any book posts. It ends by itself; read the result from the Mini's manifest after.
@@ -666,6 +676,7 @@ uv run --group model --group torch python -m nbaprops.gamenet level --fold main 
 uv run --group model --group torch python -m nbaprops.gamenet sample --fold main --seed 42 --device mps   # 400 games per matchup, nine runs (about 70 minutes); dev: --starts 0; --rosters fair for some only
 uv run --group model --group torch python -m nbaprops.gamenet score --fold main --seed 42   # scores beside the yardsticks, on the laptop (20 s)
 uv run python -m nbaprops.livegame [--dry-run] [--for 285]   # live game summaries from ESPN (lineups test)
+uv run python -m nbaprops.startfive [--dry-run] [--for 285]  # starting-five probe: ESPN game rosters before tip; --check reads the log (no fetch)
 uv run python -m nbaprops.livegame --replay           # rebuild lineups from plays so far, past games, no fetch
 uv run python -m nbaprops.livegame --check --data-dir data/mini   # judge captured live games
 uv run python -m nbaprops.injuries --data-dir data/mini --tidy data/tidy_long   # injuries.parquet
