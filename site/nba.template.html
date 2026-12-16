@@ -467,7 +467,7 @@ function chips(hostId, items, onPick) {
   var days = [], count = {};
   DATA.games.forEach(function (g) { if (!count[g.date]) { count[g.date] = 0; days.push(g.date); } count[g.date]++; });
   state.day = days[0];
-  var status = "Ranges made " + dayLabel(DATA.as_of) + " from games through " + shortDay(DATA.data_through) + ".";
+  var status = "Updated " + dayLabel(DATA.as_of) + ". Based on every game played through " + shortDay(DATA.data_through) + ".";
   if (anyAhead()) status += DATA.inj_asof ? " Injury report: ESPN's, checked " + etText(DATA.inj_asof) + (DATA.inj_stale ? " (the newest we had when the ranges were made)." : ".") : " No injury report was read.";
   if (hasKind(false)) status += " Ranges for games labelled \"game-day forecast\" were redone today from the NBA's injury report. Each of those games shows the time of the report it used.";
   status += DATA.lines_asof ? " Sportsbook lines last read " + etText(DATA.lines_asof) + "." : "";
