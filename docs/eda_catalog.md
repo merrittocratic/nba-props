@@ -7249,3 +7249,858 @@ plays "never seen live" for plays that never arrive and showed losses of 2% to 1
 checkpoints; those plays are the last minute of each captured game, the run was wrong and is not
 reported. Text of plays changed after publication (a median 72 a game) is not simulated.
 
+### T3: what the live feed costs the possession GRU (2026-12-16)
+
+Step 2b of `docs/plan_ingame_live.md` (`eda/possession_live_inputs.py`). The possession GRUs of
+Part H (`nbaprops.possnet` gru_s42, gru_s43, gru_s44, round 2 with the clock steps of H7) are
+fitted as before and not refitted. The 2024-25 sequences they read are rebuilt from the plays a
+live reader would have had, with the same simulated feed as T2 (`publish_times`,
+`data/ingame_live/delays.json`, seed 42) and the same three versions (cut, late, stale; see T2).
+Same 27,515 player-games at each checkpoint, scored on the final total (what the reader has so
+far plus the forecast of the rest). No line. 2024-25 is the season the ahead model's kept lists
+were chosen on. The roster and the per-player statics (pre-game forecasts, home, started) are
+the stored ones, as in T2. "Miss" here is the average gap from the 50% quantile (the network has
+no mean), so its stored values are the `median_miss` column of Part H, not T2's mean miss.
+
+What is rebuilt: stints from the visible plays alone (`lineups.game_stints`), possessions
+(`possessions.build`), and the steps (`possseq.build_game`, with a clock step at every third
+minute up to the read). A mid-quarter cut leaves the last possession open: the builder closes it
+as "end of period" because the plays stop, so it is held open (its end set to the end of its
+period) and the clock step takes its plays so far; where the last possession had ended and the
+next has no action yet, a possession for the other side is started at the previous end (the
+builder drops a possession with no action). stale places a clock step at the reader's believed
+clock (the network reads at any clock), after the steps at every third minute before it.
+
+**Expected** (in the script docstring, before the first scored run). cut equal to stored: within
+0.1% on every target and checkpoint, quarter-end checkpoints identical, most mid-quarter step
+inputs identical. late: the quarter ends (12, 24, 36) within 0.2% of stored; minutes 6, 18, 30
+and 42 0.3% to 1% worse on miss through 30 and 1% to 2% at 42. stale: 1% to 2.5% worse through
+minute 30 and 5% to 12% at 42, somewhat more than the trees on minutes. The network's lead over
+the trees on minutes at 30 and 36 (about 1% to 1.7% for the seed mean, H7) does not survive
+live inputs at 30. One stated doubt: the network already reads at any clock, so its stale loss
+could be below the trees'.
+
+**Cost** (laptop): rebuild and network reads for 1,300 games and 18 version-checkpoint reads
+each, a few minutes on 6 workers; under 8 GB.
+
+**Correctness check of the rebuild** (`--check-games 100`, 100 random 2024-25 games, 7 s): the
+steps rebuilt from the cut plays equal the stored steps exactly for every player-game at 12, 24
+and 36 minutes (100%), and for 95.3%, 93.2%, 93.8% and 93.6% at 6, 18, 30 and 42. The rest
+differ in one or two inputs of the last two steps: a foul or free throw after a turnover is filed
+with the turnover's possession when nothing later is visible yet (the stored build sees the next
+play and files it with the next possession), so the time of that step differs by seconds.
+This is how a live reader's rebuild behaves, not an error of the rebuild.
+
+**Run.** `--build`: 1,315 games, 495,270 sequences (27,515 player-games x 18 version-checkpoint
+reads), three GRU seeds read, 196 s on 6 workers, peak 8.3 GB (the cost line above guessed under
+8 GB and a few minutes); `--score` 7 s. Outputs `data/ingame_live/poss_live_rows_s42.parquet`,
+`poss_live_rows_s42_gru_s4{2,3,4}_rest_q.npy`, `poss_live_scores_s42.csv` and
+`poss_live_scores_with_mean_s42.csv` (T2's files are untouched). Across the full run the cut steps
+equal the stored ones for 100% of player-games at 12, 24 and 36 and 97.1%, 95.7%, 96.2% and 95.8%
+at 6, 18, 30 and 42.
+
+**Observed.** Miss (average gap from the 50% quantile) of the final total against stored, percent
+worse, seed mean of the three GRUs; the trees' figures (T2's files, same median-miss measure) beside
+them. Pinball is within 0.1 points of miss in every cell shown except minutes at 42 on stale
+(10.5% on pinball against 11.1% on miss).
+
+| Checkpoint | target | GRU late | trees late | GRU stale | trees stale |
+|---|---|---|---|---|---|
+| 6 | minutes | 0.12 | 0.10 | 0.91 | 1.09 |
+| 6 | points | 0.10 | 0.08 | 0.46 | 0.52 |
+| 18 | minutes | 0.23 | 0.27 | 1.84 | 2.11 |
+| 18 | points | 0.13 | 0.14 | 0.88 | 0.90 |
+| 30 | minutes | 0.15 | 0.15 | 0.92 | 0.75 |
+| 30 | points | 0.25 | 0.21 | 1.23 | 1.22 |
+| 42 | minutes | 1.55 | 1.64 | 11.13 | 12.84 |
+| 42 | points | 0.74 | 0.69 | 5.06 | 5.44 |
+
+- cut equals stored: 0.00% to 0.01% on every target and checkpoint, miss and pinball (the one
+  0.02% is minutes at 42). The quarter-end checkpoints are bit-identical in the inputs.
+- late: at 12, 24 and 36 within 0.02% (nothing). Mid-quarter, rebounds, assists and threes 0.12% to
+  0.41% through 30 and 0.8% to 1.1% at 42, as points and minutes above.
+- stale: rebounds, assists and threes 0.5% to 0.6% at 6, 1.0% to 1.1% at 18, 1.0% to 2.1% at 30,
+  5.0% to 5.7% at 42. Pinball: points 0.43%, 0.90%, 1.31%, 5.14%; minutes 0.86%, 1.81%, 0.96%,
+  10.5%. Seeds agree within 1.1 points on pinball (the widest is minutes at 42: 10.1%, 10.3%,
+  11.2%) and within 1.4 on miss (the same cell: 10.5%, 11.1%, 11.9%).
+- The network's lead over the trees on minutes (pinball, seed mean against the T2 trees on the
+  same version): stored 1.22% at 30 and 1.71% at 36 (the H7 figures); late 1.21% and 1.73%; stale
+  at 30 1.11%. At 42 the network is 0.6% behind the trees on stored inputs and 1.4% ahead on stale
+  inputs, because it loses less. Each seed alone is ahead at 30 and 36 (0.75% to 1.93%) on
+  stored, late and (at 30) stale alike. At 42 the seeds do not agree on stored inputs (0.5%
+  ahead, 2.0% behind, 0.4% behind); on stale inputs all three are ahead (0.5% to 2.0%).
+- Ranges (seed mean, share inside 10-90; figures after the review's scoring fix below): within
+  0.5 points of stored for every stat on cut, late and stale. Minutes: cut equals stored at
+  every checkpoint (0.779 at 36, 0.826 at 42); at 42 late is 0.820 and stale 0.814 against
+  0.826, so the network's minutes range holds on stale inputs where the trees' does not (0.733
+  against 0.804, T2).
+
+**Against expectation.** cut, and late at the quarter ends, as expected. late mid-quarter was
+smaller than expected for minutes and points (0.1% to 0.3% through 30 where 0.3% to 1% was
+expected; 1.5% at 42 on minutes, in the 1% to 2% expected). stale as expected through 30 on
+points (0.5% to 1.3%) and a little below on minutes (0.9% to 1.8%, 2.5% was the top of the guess);
+at 42 5% on the stats and 11% on minutes, inside the 5% to 12% expected. Wrong: the network does
+not lose more than the trees to late substitutions or to the stale clock (0.0 to 0.4 points
+apart on mean miss; below the trees by 1.7 points on stale minutes at 42, and above by 0.2 at
+30), so the guess that reading the lineup at every possession makes it more fragile did not
+hold. Wrong: the minutes lead over the trees at 30 and 36 survives live inputs (1.1% to 1.7%).
+The stated doubt holds a little at 42 minutes.
+
+**Reading it.** Rebuilding the possessions from what a live reader has costs the network what it
+costs the trees: nothing at a quarter break, 0.1% to 0.4% mid-quarter through minute 30 from
+late substitutions, and what the feed's 25 seconds of clock lag costs, which is large only at 42.
+The network's gain over the trees on minutes at 30 and 36 is not a lineup-timing artefact.
+
+**Limits.** One seed of delays (42) and one fitted feed (T2's limits apply). The roster, who
+started and the pre-game forecasts are the stored ones, as in T2, so the roster is the list of
+players who appeared in the game; the live-style version of "who is in the game" is not tested.
+Final totals are the real finals (the same for every version). stale places a clock step at the
+believed clock b; a reader that read at the last third-minute step instead would lose more, not
+tried. A mid-quarter cut treats the last possession as open and starts an empty one for the other
+side where the previous possession had ended; the other rebuild choices (a foul after a turnover
+filed with the turnover) account for the 3% to 5% of player-games whose steps differ from stored.
+Plays whose text changes after publication are not simulated. Trees' figures use T2's feed and
+rows, so the table compares like with like. No refit; 2c (a refit on rows at any clock) is left
+undone.
+
+**Review (2026-12-16).** Read for leaks and rerun by a second agent.
+
+- Leaks: none found. The rebuild is handed only the visible plays, the box score with minutes
+  set to 0 (it uses who appeared, the side and the starter flag) and the stored roster; the
+  GRUs were fitted on 2020-21 to 2023-24; every one of the 1,315 scored games is a 2024-25 game;
+  no line is read. On 200 games every late and stale sequence was opened: the last step is a
+  clock step at the believed clock in all of them, no step has a time after it, time never
+  runs backwards, and the step's points and floor minutes equal the so-far values scored.
+- The same feed as T2: for all 495,270 rows the believed clock and the so-far points, rebounds,
+  assists and threes equal those of T2's row file (`live_rows_s42.parquet`) exactly, and so-far
+  minutes within 0.000002. The 27,515 player-games are the same set in every version and
+  checkpoint, with no duplicate. The trees' file has 27,515 rows in every cell too.
+- Numbers: miss and pinball of all 270 version, seed, target and checkpoint cells recomputed
+  from the row file and the stored quantiles with separate code: equal to the score file. The
+  stored column equals the published scores of H7 (`possession_scores.parquet`) in every cell.
+  `--check-games 100` repeated (95.3%, 93.2%, 93.8%, 93.6%), and a 60-game `--build` in a
+  scratch folder gave rows and quantiles identical to the full run's for those games.
+- Changed, scoring: the share inside 10-90 was computed with the final in float64 and the
+  quantiles in float32. A player whose night is over has low rest quantiles of exactly 0, so
+  his final equals them, and rounding noise then put him outside the range. Both are float32
+  now, as in H7's file. Minutes, stored: 0.740 and 0.697 at 36 and 42 became 0.779 and 0.826
+  (H7's published figures), cut 0.766 and 0.785 became 0.779 and 0.826. The first text here
+  put the gap down to so-far minutes kept to 0.01; that was not the cause. Miss and pinball did
+  not move (8th decimal). `--score` rerun (7 s, 1.4 GB); the two score files were rewritten.
+- Changed, text: the per-seed lead at 30 and 36 is 0.75% to 1.93% (0.88% to 1.92% left out the
+  stale read at 30); the seed spread is 1.1 points on pinball and 1.4 on miss; the pinball
+  sentence under the table named cells that were within 0.1 points; the seeds' disagreement at
+  42 on stored inputs is now stated.
+- One doubt tried: at a stale read the reader's newest play has often just ended a possession,
+  so the read step says neither side has the ball in 55% to 62% of game reads, against 6% of
+  the stored mid-quarter clock steps (100% at a quarter end). Giving the other side the ball
+  instead (200 games, gru_s42, scratch only) moves the stale scores by 0.2% of the miss or
+  less (minutes at 42 0.20% better, points 0.16% better), so it does not explain the stale
+  loss.
+- What stands: the table, cut equal to stored, nothing lost at quarter ends, the network losing
+  about what the trees lose, and its minutes lead at 30 and 36 surviving live inputs. The 0.6%
+  behind at 42 on stored inputs is inside the seeds' spread; that all three seeds are ahead of
+  the trees on stale inputs at 42 is the firmer statement.
+
+### T4: the in-game models on a second season, 2023-24 (2026-12-16)
+
+Step 3 of `docs/plan_ingame_live.md`. The checkpoint models (`nbaprops.ingamemodel`: straight
+line, pre-game rule, boosted trees; `nbaprops.ingameseq`: the checkpoint GRU) are refitted with
+the new option `--dev` (train through 2022-23, score 2023-24; defaults unchanged; outputs
+`data/ingame_dev/ingame_{predictions,scores,importance}_dev.parquet`, the 2024-25 files in
+`data/tidy_long` untouched). The possession GRU is not refitted: it is possjoint's dev refit
+(`data/tidy_long/possjoint_work/gru_dev_s42` and `_s43`, fitted on 2020-21 to 2022-23, Part K),
+read at the clock steps of the seven checkpoints by `eda/ingame_second_season.py gru`. Scores
+and the side-by-side tables by `eda/ingame_second_season.py score`. No line, nothing live, no
+row of 2024-25 or later in any 2023-24 fit or score. Which model and inputs: ahead-model
+pre-game forecasts (below), the stints rebuilt after the game, as in Parts G and H.
+
+**What `--dev` changes.** `set_dev_fold()` sets `TRAIN_THROUGH` 2023, `VALIDATION` 2024 and
+`MAX_SEASON` 2024 in `ingamemodel` (`ingameseq` reads these names, so it follows). Every use
+follows from that: the parquet reads (checkpoint table and walk-forward file) are filtered to
+season <= 2024, so no 2024-25 row is read; the fit, early-stopping and calibration games are
+drawn from games of 2018-19 to 2022-23 only (`split_games`, seed 42; the possjoint dev fold drew
+this split over games through 2023-24 instead, which changes which training games are fit, stop
+and calibration, not which results are seen); the straight line, the trees, the ranges (from the
+calibration games) and the GRU's scaler and early stopping use training seasons only; the
+"usual" is the mean of earlier games only. Tests: `tests/test_ingamemodel.py` and
+`tests/test_ingameseq.py` (constants move only when called, nothing later than 2023-24 is
+read, the dev files are separate names).
+
+**The pre-game forecasts the models take.** Both fits read `walkforward_ahead.parquet` (the
+ahead model, no night-of-game inputs): for each season S the model is fitted on seasons before S
+and predicts S, so every forecast, in the training rows (2020-21 to 2022-23, which are the
+trees' training rows) and in 2023-24, comes from a model that had not seen that game. For
+2023-24 the forecast comes from a model fitted on seasons through 2022-23. Limits that remain:
+the ahead model's kept lists and tuned settings were chosen on 2024-25, so 2023-24 is not a
+clean test of that part (the walk-forward file is the same used in Parts F to R); and the
+walk-forward models of 2021 to 2023 have no usable game-market signal (see `walkforward`), as
+the 2024-25 fit's early seasons did not either. The dev trees have three seasons of training
+rows (450,800 fit rows) against four for 2024-25.
+
+**Rows.** The same rule as 2024-25, from `ingamemodel`: season types 2 and 3, not game
+401838140, players with stint time, a pre-game prediction and a usual (five earlier games), all
+seven checkpoints; the possession GRU reads the same player-games and none was dropped. 2024-25:
+27,515 player-games in 1,315 games (192,605 rows). 2023-24: 27,489 player-games in 1,313 games
+(192,423 rows). Same set for every model in a season.
+
+**Runs.** `ingamemodel --dev`: 274 s, 4.5 GB (trees: minutes 1,448, points 949, rebounds 719,
+assists 703, threes 343); `ingameseq --dev`: 50 s, 3.9 GB (best epoch 45 of 51, 41 s of training
+on MPS, 64,400 fit and 7,947 stop sequences); possession GRU reads, two seeds each season: 19 s,
+6.8 GB; `score`: 9 s, 10.5 GB. The reads of the main fold equal `possession_predictions.parquet`
+(H7) in points exactly and in minutes within 0.005 (so-far minutes there are the sequence's,
+here the checkpoint table's).
+
+**Expected** (written before the run, in the script): the same order of models on 2023-24 (line
+and pre-game rule behind; trees, checkpoint GRU and possession GRU close together); each model's
+standing against the trees within 1 percentage point of its 2024-25 standing on pinball at every
+target and checkpoint, up to 2 points on minutes at 42 and for the possession GRU on threes (two
+seeds only); trees about 0.5% to 1.5% worse on their own scores with one fewer training season.
+
+**Observed.** Pinball of the final total, trees (the yardstick), then every model as % against
+the trees (negative = better), 2024-25 then 2023-24:
+
+| Target, checkpoint | trees 24-25 | trees 23-24 | line | pre-game rule | checkpoint GRU | possession GRU |
+|---|---|---|---|---|---|---|
+| minutes, all | 1.157 | 1.174 | +14.5, +13.3 | +13.2, +12.4 | -0.6, -0.1 | -0.4, +0.1 |
+| minutes, 30 | | | +18.5, +16.7 | +18.5, +17.1 | -1.1, -1.1 | -1.4, -1.1 |
+| minutes, 36 | | | +19.0, +19.1 | +19.6, +19.8 | -1.8, -1.6 | -1.8, -1.2 |
+| minutes, 42 | 0.453 | 0.443 | +57.5, +60.3 | +62.4, +66.2 | +1.3, +7.1 | +0.7, +7.1 |
+| points, all | 1.086 | 1.075 | +5.2, +5.0 | +3.8, +3.5 | -0.2, -0.5 | -0.3, -0.4 |
+| points, 24 | 1.130 | 1.116 | +3.3, +3.1 | +2.9, +2.5 | -0.5, -0.4 | -0.2, -0.3 |
+| points, 36 | 0.764 | 0.759 | +7.1, +7.6 | +7.3, +7.8 | -0.9, -1.0 | -0.8, -1.0 |
+| points, 42 | 0.448 | 0.441 | +16.6, +17.5 | +16.9, +17.9 | +1.3, -1.0 | -0.4, -0.5 |
+| rebounds, all | | | +4.6, +4.1 | +3.6, +3.2 | -0.4, -0.2 | -0.2, -0.1 |
+| assists, all | | | +4.2, +3.4 | +2.7, +2.1 | +0.2, -0.2 | +0.1, 0.0 |
+| threes, all | | | +2.6, +2.5 | +1.6, +1.2 | -1.0, -1.3 | -1.0, -1.1 |
+
+The full table (every target and checkpoint, median miss and pinball, inside 10-90, and the
+standing change) is `data/ingame_dev/second_season_side_by_side.csv` (printed in
+`second_season_score.log`). Trees' own scores, 2024-25 then 2023-24, all checkpoints: pinball
+minutes 1.157 / 1.174, points 1.086 / 1.075, rebounds 0.443 / 0.440, assists 0.296 / 0.297,
+threes 0.193 / 0.185; inside 10-90 0.81 / 0.80, 0.79 / 0.79, 0.81 / 0.81, 0.81 / 0.81, 0.81 /
+0.81.
+
+- Order of models: the same. In both seasons the straight line and the pre-game rule are behind
+  the trees on pinball in every one of the 35 target-checkpoint cells (line at least 1.7% behind,
+  pre-game rule 0.1% to 0.6% at the smallest, at checkpoint 6 on threes and assists, up to 66% on
+  minutes at 42). The checkpoint and possession GRUs are within 2% of the trees in every cell
+  except minutes at 42 (7.1% behind in 2023-24, see below) and threes at 42 (the checkpoint GRU
+  3.3% ahead in 2023-24, the possession GRU 2.5% ahead in 2024-25).
+- Standing against the trees, change from 2024-25 to 2023-24, pinball, in percentage points,
+  over the 35 cells (seven checkpoints, five targets): straight line within 1 point in 28
+  (outside: minutes at 6 to 30 by -1.1 to -1.8 and at 42 by +2.8, assists at 18 by -1.1),
+  pre-game rule in 28 (minutes at 12 to 30 by -1.3 to -2.0 and at 42 by +3.8, points at 42 +1.0,
+  threes at 42 -1.0), checkpoint GRU in 32 (outside: minutes at 42 +5.9, points at 42 -2.4,
+  threes at 42 -2.5), possession GRU in 33 (outside: minutes at 42 +6.4, threes at 42 +1.4).
+  Every departure beyond 2 points is at checkpoint 42 on minutes or the two models' own cells
+  at 42.
+- Minutes at 42 is the one clear departure. In 2023-24 both GRUs are 7.1% behind the trees
+  (checkpoint GRU 0.475, possession GRU two-seed mean 0.475 against 0.443; 2024-25: 0.458, 0.456
+  against 0.453). For the possession GRU that is one seed: dev seed 42 is 0.508 (14.6% behind)
+  with only 52% of finals inside its 10-90 range, dev seed 43 is 0.441 (0.4% better than the
+  trees, 85% inside). The two-seed mean hides this, and the 2024-25 seed spread (H7: gru_s42
+  0.450 against gru_s43 0.462) was smaller. For the checkpoint GRU (one seed in the table, 0.475,
+  76% inside) the cell is as noisy between seeds as between seasons (Review below: three seeds run
+  -0.2% to +6.8% against the trees in 2024-25 and +4.4% to +7.1% in 2023-24), so one seed cannot
+  say whether this is the season; on the seed mean the checkpoint GRU is 2.6% behind in 2024-25
+  and 5.4% behind in 2023-24.
+- The minutes lead of the possession GRU over the trees at 30 and 36 (T3, H7: 1.2% and 1.7%)
+  repeats: two-seed mean 1.4% and 1.8% in 2024-25 (this table), 1.1% and 1.2% in 2023-24. The
+  checkpoint GRU's lead is the same (1.1% and 1.8%; 1.1% and 1.6%). The lead over the trees on
+  threes (about 1% on pinball at every checkpoint, both seasons) also repeats.
+- Absolute scores: the trees' pinball is within 1.5% of their 2024-25 score on minutes (1.174
+  against 1.157, 1.5% worse) and better on the stats (threes 0.185 against 0.193, 4% better,
+  points 1.1% and rebounds 0.8% better, assists level). The expected 0.5% to 1.5% worse on all targets did not hold: only minutes is worse.
+
+**Against expectation.** Order: as expected. Standing within 1 point: held in 28 to 33 of 35
+cells per model; the exceptions beyond the allowance are minutes at 42 (both GRUs, +5.9 and
++6.4; the line and the pre-game rule +2.8 and +3.8, too) and the checkpoint GRU on points and
+threes at 42 (-2.4 and -2.5). The possession GRU on threes needed no wider allowance (1.4 at 42
+only).
+Wrong: trees worse by 0.5% to 1.5% (only minutes; threes and points are better in 2023-24).
+
+**Limits.** 2023-24 is a second season, not a test season: the ahead model's kept lists were
+chosen by fits that trained on seasons through 2023-24 and were scored on 2024-25, so the lists
+have seen 2023-24 results as training rows (and 2024-25 results as the score they were picked
+on); neither season is clean on that part, and which is cleaner is not measured. The
+walk-forward file used here is the one at fixed settings, so the tuned settings play no part.
+One seed for the trees and the checkpoint GRU, two seeds for
+the possession GRU (2024-25 has a third seed in H7; the table uses two in both seasons so the
+rows compare). The dev possession GRUs are possjoint's refits with that module's own game split
+(possnet's, seed 42), a different split from the one used by the dev trees. The possjoint dev
+trees, refitted on the possjoint game split, differ from `ingamemodel --dev` by a median 0.13
+points of the points median (99th percentile 1.2, largest 5.0): the same recipe on a different
+split of training games. Three training seasons, not four. No fouls, no live inputs.
+
+**Where the forecasts are, for a later step** (final points per player-game and checkpoint;
+`espn_game_id`, `espn_player_id`, `checkpoint` 6 to 42 are the keys; final = so far + rest, in
+points; mid and the 19 quantiles q05 to q95 as `<model>__pts__mid` and `<model>__pts__q05` to
+`__q95`, float32):
+- 2024-25, trees and checkpoint GRU: `data/tidy_long/ingame_predictions.parquet`, models
+  `boosted` and `network` (also `linear`, `pregame`); `final_pts` is the actual, `pts` the so far,
+  `pred_pts` the pre-game forecast.
+- 2023-24, trees and checkpoint GRU: `data/ingame_dev/ingame_predictions_dev.parquet`, same
+  columns and models.
+- Possession GRU, both seasons, seeds 42 and 43: `data/ingame_dev/poss_gru_pts_both_seasons.parquet`,
+  columns `gru_s42__pts__mid` and `__q05` to `__q95`, same for `gru_s43`, plus `final_pts`,
+  `season` (2025 and 2024) and the keys. Their full rest-of-game quantiles for all five targets
+  are the arrays `data/ingame_dev/poss_gru_{main,dev}_s{42,43}_rest_q.npy` (player-game, checkpoint,
+  target in the order minutes, pts, reb, ast, fg3m, 19 quantiles; rows ordered as
+  `poss_gru_{main,dev}_keys.parquet`).
+- Scores: `data/ingame_dev/second_season_scores.parquet` (long, model `poss_gru` is the mean of the
+  two seeds' scores), `second_season_side_by_side.csv`.
+
+**Review (2026-12-16).** Read for leaks and rerun by a second agent.
+
+- Leaks: none found. With `--dev` every season constant is 2023 / 2024 / 2024, and the split,
+  the straight-line fit, the trees, their early stopping, the ranges and the GRU's scaler and
+  early stopping all take rows of seasons through 2022-23 only (fit and stop sequences of the
+  checkpoint GRU are 2020-21 to 2022-23). Tried on poisoned data: a scratch copy of the
+  checkpoint table with 2024-25 and later removed and the rest-of-game points, rebounds, assists
+  and threes of every 2023-24 row replaced by wrong numbers gave, for `ingamemodel --dev` (277 s,
+  4.3 GB) and `ingameseq --dev` (50 s, 3.6 GB), forecasts identical to the stored ones in every
+  column of every model (largest difference 0.0). So no 2023-24 result reaches a fit, an
+  early-stopping slice or a calibration, and both runs repeat exactly. Rest-of-game minutes was
+  not poisoned (a player's usual minutes are built from it for his later games); it takes the
+  same code path.
+- Pre-game forecasts: `pred_pts` of every 2023-24 row equals `walkforward_ahead.parquet`, fold
+  "walk", season 2024 (fitted on seasons before 2024; `walkforward` trains on `season < S`); the
+  2024-25 rows are fold "validation". No line.
+- The dev possession GRUs: their fit logs list seasons 2021, 2022 and 2023 only (64,349 fit and
+  8,020 stop sequences), fitted on 2026-12-06 and not touched. The reads were repeated: on MPS
+  equal to the stored arrays exactly, on the CPU within 0.00004.
+- Rows: 192,605 rows, 27,515 player-games, 1,315 games, all season 2025; 192,423 rows, 27,489
+  player-games, 1,313 games, all season 2024 (tips 2023-10-24 to 2024-06-18). Seven checkpoints
+  for every player-game, no duplicate, no blank forecast, and every model is scored on the same
+  rows of its season.
+- Numbers: pinball, median miss and the share inside q10 to q90 of all 560 fold, model, target
+  and checkpoint cells recomputed from the row files and the stored arrays with separate code:
+  equal to `second_season_scores.parquet` (difference 0.0), and the 2024-25 cells equal the
+  published `ingame_scores.parquet`. Every figure of the table above and the counts of cells
+  within 1 point (28, 28, 32, 33) were checked against that.
+- Defaults: no file in `data/tidy_long` has changed (the in-game files are dated 2026-12-02 to
+  2026-12-05); without `--dev` the code path is the old one (same constants, outputs in the tidy
+  folder), and a default-settings fit of the checkpoint GRU, seed 42, reproduced the stored
+  2024-25 `network` columns exactly.
+- Changed, text: the Limits said the kept lists were chosen "on 2024-25 only, so 2023-24 is
+  closer to clean". The pruning fits trained on seasons through 2023-24, so the lists have seen
+  2023-24 results too; reworded, and the tuned settings are not in this walk-forward file.
+  Points and rebounds are 1.1% and 0.8% better in 2023-24 (1.0% and 0.7% were written). The
+  possession GRU on threes at 42 in 2024-25 (2.5% ahead) was missing from the cells outside 2%.
+  The pre-game rule's smallest gap is 0.1% to 0.6%, not 0.1% to 0.4%.
+- Changed, reading of minutes at 42: the entry called the 2023-24 result "a seed that fitted
+  badly, not a season effect" for both GRUs. For the possession GRU the seeds do say that: dev
+  seed 42 gives a player whose night is over (8,187 of the 27,489 rows at 42 have nothing left) a
+  10% point of 0.38 more minutes on average and none of them falls inside its range, where seed
+  43 gives 0.02 and the trees 0.04. For the checkpoint GRU it was a guess from one seed, so two
+  more seeds were fitted in each season (scratch only, nothing stored; about 35 s a fit).
+  Pinball against the trees at 42, seeds 42, 43, 44: minutes +1.3%, +6.8%, -0.2% in 2024-25 and
+  +7.1%, +4.4%, +4.6% in 2023-24; points +1.3%, +1.7%, -0.4% and -1.0%, +2.5%, -0.6%; threes
+  -0.7%, +2.6%, -2.7% and -3.3%, -0.8%, -2.8%. So on the seed mean the checkpoint GRU's standing
+  at 42 moves by +2.7 points on minutes (not +5.9), -0.6 on points (not -2.4) and -2.0 on threes
+  (not -2.5), each about the size of the spread between seeds within one season (7 points on
+  minutes in 2024-25). At 36 the three seeds are 1.8%, 1.8% and 1.9% ahead of the trees on
+  minutes in 2024-25 and 1.6%, 0.6% and 1.2% in 2023-24.
+- What stands: the order of the models in both seasons; the straight line and the pre-game rule
+  behind the trees in every cell; both GRUs within about 1 point of their 2024-25 standing
+  everywhere before minute 42; the minutes lead of both GRUs over the trees at 30 and 36 and
+  the threes lead, in both seasons. What does not stand as written: any reading of a single
+  cell at 42. One seed there is worth plus or minus 3 to 7 points against the trees, for either
+  GRU, in either season.
+- Not rechecked: the sentence on possjoint's dev trees (median 0.13 points apart).
+
+### T5: the in-game models against in-play points lines (2026-12-16, step 2)
+
+Step 4 of `docs/plan_ingame_live.md`, part b. Our forecast of a player's final points beside the
+in-play points line at the same game clock, on 2023-24 and 2024-25, both from the checkpoint at
+game minutes 6 to 42. Step 2 of the project objective: the line is a yardstick and never an input;
+no model was fitted or changed, nothing was requested, the stored forecasts were read.
+`nbaprops.inplaytidy` builds the table (`data/inplay_tidy/`, 64 to 73 s, 9 GB, no network);
+`eda/ingame_vs_inplay.py` scores (31 s, 5.5 GB, outputs `data/inplay_tidy/ingame_vs_inplay_*`).
+Seasons: only 2023-24 (label 2024) and 2024-25 (label 2025) are read into any score; the tidy table
+also holds 2025-26 and 2026-27 games (market data), and the script drops them before an outcome is
+touched and stops if one is left.
+
+**What was checked in the tidy table first.** Row counts reproduce (1,478,683 consensus rows;
+1,319 and 1,321 games in 2023-24 and 2024-25). The game clock was placed again by hand on five
+games (26 snapshots): every snapshot's game second equals the last play stamped at or before it
+(no difference), and the clock never runs backwards inside a game except in 1 of 68,702 steps.
+`final_pts` in the table equals the score tables' `final_pts` for all 20,574 player-games of
+2024-25 that appear in both. One thing found and handled in the scorer, not in the table: two
+spellings of one player share an ESPN id in 7,807 of 1.47 million consensus rows (0.5%); the
+scorer counts a book once per player and line. Nothing in `src/nbaprops/inplaytidy.py` needed
+fixing; what its quotes mean did ("Which quotes are an in-play line", below).
+The snapshot time is the API's own (a constant 4.4 minutes before the label), as the tidy report
+says; the clock uses it.
+
+**Coverage by season** (from `inplay_coverage.csv`; the season is the year it ends). Games and
+player-lines are all that have any in-play points quote, live or not; "near" is a snapshot placed
+at most 3 game minutes before the checkpoint, never after.
+
+| Season | Games in snapshots | Games matched | Snapshots | Player-lines | Player-games with a line (appeared) | Books per row |
+|---|---|---|---|---|---|---|
+| 2022-23 (spring only) | 35 | 35 | 1,088 | 82,915 | 597 (591) | 4.60 |
+| 2023-24 | 1,319 | 1,319 | 37,304 | 2,328,006 | 22,064 (21,755) | 4.21 |
+| 2024-25 | 1,321 | 1,321 | 39,479 | 1,730,419 | 21,147 (20,738) | 3.18 |
+| 2025-26 (not read) | 1,316 | 1,316 | 39,933 | 2,754,324 | 20,982 (20,421) | 3.38 |
+| 2026-27 (not read) | 71 | 71 | 2,289 | 124,582 | 1,012 (1,009) | 4.03 |
+
+**Which quotes are an in-play line (found in review, 2026-12-16; the first version of this entry
+scored every quote).** The snapshots hold quotes that are not a live line for the whole game. A
+live line can never sit at or below the points a player already has, so that is the test
+(`ingame_vs_inplay_book_check.csv`: by book and stretch of the game, the share of quotes at or below
+the player's points at the snapshot, points counted from the plays stamped at or before it):
+
+- One book (Bovada) keeps a number near the pre-game line on show all game in 2024-25, with a
+  fresh stamp: a player on 43 points after three quarters was still listed at 23.5, his pre-game
+  line. Among its quotes stamped within 2 minutes, 2.0% are at or below points already scored in
+  game minutes 12 to 24, 9.3% in 24 to 36, 26.7% in 36 to 42 and 41.1% in 42 to 48 (2024-25). The
+  other books: 0.2% to 0.4% in 24 to 36 (one book 1.9%) and 0.9% to 2.0% in 36 to 42 (the same book
+  7.8%). In 2023-24 Bovada looks like the others (0.8% and 2.6%). Late in a game it is often the
+  only book with a quote, so the modal line was its number.
+- Three books (and a fourth with few rows) quote only through the first quarter with a stamp a
+  median 7.6 to 8.5 minutes old: the pre-game line left up.
+- Every book leaves a line on show after it stopped pricing it. The stamp (`last_update`) is the
+  book's stamp for the whole points market of the game, not for one player, so a fresh stamp does
+  not prove a player's line is live.
+
+So the in-play line scored below ("the live line") is the modal line among quotes that (1) are not
+from Bovada, (2) have a stamp at most 2 minutes old at the snapshot, and (3) sit above the points
+the player had at the snapshot. All three use only what was known at the snapshot; none was chosen
+by a score. The ladder below gives the result with each filter added in turn, so the first
+version's figures are the top row.
+
+Share of the score rows (every player-game that has an in-game forecast; 27,515 in 2024-25 and
+27,489 in 2023-24) that has a live line near the checkpoint, and the share that also has a
+pre-game closing line (the rows every score below uses). Last columns: mean seconds of game clock
+the snapshot sits before the checkpoint, and the share of snapshots at the checkpoint clock itself
+(a quarter break).
+
+| Season, checkpoint | Any quote near it | Live line near it | Live line and closing line | Seconds before (mean) | At the checkpoint clock |
+|---|---|---|---|---|---|
+| 2024-25, 6 | 19,927 | 18,074 (65.7%) | 16,493 (59.9%) | 57 | 1% |
+| 12 | 19,161 | 18,471 (67.1%) | 16,841 (61.2%) | 15 | 64% |
+| 18 | 18,591 | 17,778 (64.6%) | 16,345 (59.4%) | 64 | 1% |
+| 24 | 18,446 | 17,943 (65.2%) | 16,441 (59.8%) | 2 | 97% |
+| 30 | 17,116 | 15,920 (57.9%) | 14,851 (54.0%) | 63 | 2% |
+| 36 | 16,282 | 14,401 (52.3%) | 13,550 (49.2%) | 24 | 56% |
+| 42 | 13,204 | 8,951 (32.5%) | 8,587 (31.2%) | 76 | 1% |
+| 2023-24, 6 | 19,857 | 19,197 (69.8%) | 15,729 (57.2%) | 62 | 1% |
+| 12 | 19,465 | 18,701 (68.0%) | 15,449 (56.2%) | 19 | 61% |
+| 18 | 17,702 | 16,856 (61.3%) | 14,276 (51.9%) | 66 | 1% |
+| 24 | 16,975 | 16,507 (60.0%) | 14,192 (51.6%) | 5 | 95% |
+| 30 | 14,492 | 13,524 (49.2%) | 12,078 (43.9%) | 65 | 2% |
+| 36 | 12,766 | 10,543 (38.4%) | 9,378 (34.1%) | 40 | 43% |
+| 42 | 8,006 | 4,635 (16.9%) | 4,359 (15.9%) | 79 | 1% |
+
+A closing line exists for 17,998 of 27,515 rows in 2024-25 (65%) and 16,466 of 27,489 in 2023-24
+(60%): the repo's closing line (`features.market_rows`: the line most books hang in the "close"
+snapshot, a median 54 minutes before the scheduled tip; player played, both prices, a push is
+dropped) is also only posted for part of the rotation.
+
+**Who is missing.** The comparison is on players with a live line, and says so everywhere. Lines go
+to the rotation: by the ahead model's predicted minutes, at checkpoint 12 in 2024-25 a live line
+near it exists for 7% of players under 15 predicted minutes, 62% of 15 to 24, 93% of 24 to 30 and
+99% of 30 or more; at checkpoint 36, 3%, 38%, 74% and 89%. In 2023-24 it is 8%, 69%, 93%, 97% at 12
+and 2%, 24%, 47%, 76% at 36. Players with a live line at 12 average 27.9 final minutes and 13.6
+predicted points; players without 12.7 and 4.9 (2024-25). Books also stop quoting a player who has
+sat down or fouled out, and the table cannot tell a suspended market from "no book posting" (empty
+snapshots are not saved). At 42 only 33% (2024-25) and 17% (2023-24) of rows have a live line.
+
+**Expected** (written 2026-12-16 in the plan, before any scored run): the in-play line beats our
+in-game models on points by 1% to 3% at every checkpoint, with the smallest gap early; both beat
+the pre-game closing line from minute 12 on; after a hot start the line and our median move by
+similar amounts. Costs expected: no fit, under 2 minutes, under 4 GB. Before the corrected run
+(review): the line's miss at 42 falls well below the first version's 2.86 and the trees' lead from
+30 on shrinks to single figures; about 1 minute and 5 GB.
+
+**What is compared.** Final points of a player-game, on rows with a live line near the checkpoint
+(the snapshot closest to the checkpoint clock, at most 3 game minutes before it, never after) and a
+closing line. Mean miss = average of |final - x|, x being:
+
+- the in-play line: the modal line among the live quotes at the snapshot (most books; ties to
+  the line whose books' mean chance is nearest 50%);
+- the pre-game closing line (`features.market_rows`, as the repo's other closing-line scores);
+- the checkpoint trees' median (`boosted__pts__q50`; their mean is not used here), the straight
+  line's median, the checkpoint GRU's median (seed 42, the stored one), and the possession GRU's
+  median for seeds 42 and 43 (2023-24: the dev fits; seed 42's dev fit is the one whose minutes at
+  42 are broken, T4 Review; its points look ordinary).
+
+A line is close to a median of the final total, not a mean, so our median is compared with it.
+Gaps are the model's mean miss against the in-play line's, in percent (negative is better than the
+line), with a 95% interval from 2,000 resamplings of whole games (seed 42). The rows are the same
+for every model in a cell. No line is an input to any model.
+
+**Observed: what the definition of the line does** (`ingame_vs_inplay_ladder.csv`). The trees'
+gap to the in-play line, percent, each row on its own player-games:
+
+| 2024-25, line made from | 6 | 12 | 18 | 24 | 30 | 36 | 42 |
+|---|---|---|---|---|---|---|---|
+| Every quote (the first version) | -2.6 | -0.4 | -2.7 | -2.4 | -9.2 | -16.2 | -44.8 |
+| Without Bovada | -2.3 | -0.2 | -2.2 | -1.1 | -6.6 | -10.1 | -31.3 |
+| and stamp at most 2 minutes old | +0.3 | +0.2 | -2.0 | -0.9 | -6.0 | -7.7 | -23.4 |
+| and line above points scored (the live line) | +0.3 | +0.2 | -1.9 | -1.0 | -5.7 | -7.1 | -22.0 |
+| The line's mean miss, every quote | 4.90 | 4.44 | 4.18 | 3.66 | 3.35 | 2.93 | 2.86 |
+| The line's mean miss, live line | 4.80 | 4.44 | 4.16 | 3.62 | 3.26 | 2.71 | 2.25 |
+
+| 2023-24, line made from | 6 | 12 | 18 | 24 | 30 | 36 | 42 |
+|---|---|---|---|---|---|---|---|
+| Every quote (the first version) | -0.8 | -0.1 | -1.5 | -1.1 | -7.0 | -10.2 | -27.4 |
+| Without Bovada | -1.1 | -0.1 | -1.4 | -0.7 | -6.7 | -9.9 | -26.8 |
+| and stamp at most 2 minutes old | +0.6 | +0.2 | -1.1 | -0.4 | -6.1 | -5.5 | -15.4 |
+| and line above points scored (the live line) | +0.6 | +0.2 | -1.1 | -0.5 | -6.0 | -5.3 | -14.9 |
+
+About half of the first version's late lead was quotes that were not a live line.
+
+**Observed: the live line.** Mean miss of final points, points; gap to the in-play line in percent
+(95% interval for the trees). 2024-25:
+
+| Checkpoint | 6 | 12 | 18 | 24 | 30 | 36 | 42 |
+|---|---|---|---|---|---|---|---|
+| Rows | 16,493 | 16,841 | 16,345 | 16,441 | 14,851 | 13,550 | 8,587 |
+| In-play line (live) | 4.80 | 4.44 | 4.16 | 3.62 | 3.26 | 2.71 | 2.25 |
+| Pre-game closing line | 5.06 | 5.04 | 5.06 | 5.06 | 5.10 | 5.11 | 5.20 |
+| Trees (median) | 4.82 | 4.44 | 4.08 | 3.59 | 3.07 | 2.52 | 1.76 |
+| Straight line (median) | 4.96 | 4.57 | 4.25 | 3.68 | 3.24 | 2.67 | 1.95 |
+| Checkpoint GRU | 4.84 | 4.45 | 4.08 | 3.59 | 3.07 | 2.51 | 1.77 |
+| Possession GRU seed 42 | 4.82 | 4.46 | 4.09 | 3.61 | 3.08 | 2.52 | 1.76 |
+| Possession GRU seed 43 | 4.83 | 4.45 | 4.09 | 3.59 | 3.08 | 2.52 | 1.77 |
+| Gap, closing line | +5.2 | +13.7 | +21.5 | +39.7 | +56.6 | +88.4 | +131.1 |
+| Gap, trees | +0.3 | +0.2 | -1.9 | -1.0 | -5.7 | -7.1 | -22.0 |
+| Interval, trees | -0.2 to +0.9 | -0.4 to +0.7 | -2.5 to -1.3 | -1.5 to -0.4 | -6.5 to -4.9 | -8.1 to -6.1 | -23.4 to -20.3 |
+| Gap, straight line | +3.2 | +3.1 | +2.1 | +1.4 | -0.5 | -1.7 | -13.5 |
+| Gap, checkpoint GRU | +0.8 | +0.3 | -1.9 | -1.0 | -5.9 | -7.3 | -21.6 |
+| Gap, possession GRU (seed 42 / 43) | +0.3 / +0.5 | +0.5 / +0.4 | -1.7 / -1.7 | -0.4 / -1.0 | -5.4 / -5.6 | -7.1 / -7.1 | -22.0 / -21.4 |
+
+2023-24 (fitted on earlier seasons; the dev fits of T4):
+
+| Checkpoint | 6 | 12 | 18 | 24 | 30 | 36 | 42 |
+|---|---|---|---|---|---|---|---|
+| Rows | 15,729 | 15,449 | 14,276 | 14,192 | 12,078 | 9,378 | 4,359 |
+| In-play line (live) | 4.75 | 4.42 | 4.17 | 3.65 | 3.32 | 2.83 | 2.49 |
+| Pre-game closing line | 5.00 | 5.00 | 5.07 | 5.10 | 5.17 | 5.23 | 5.56 |
+| Trees (median) | 4.78 | 4.43 | 4.12 | 3.64 | 3.12 | 2.68 | 2.12 |
+| Straight line (median) | 4.93 | 4.56 | 4.30 | 3.74 | 3.30 | 2.85 | 2.35 |
+| Checkpoint GRU | 4.77 | 4.43 | 4.13 | 3.66 | 3.13 | 2.69 | 2.15 |
+| Possession GRU seed 42 | 4.79 | 4.43 | 4.13 | 3.65 | 3.12 | 2.68 | 2.13 |
+| Possession GRU seed 43 | 4.80 | 4.46 | 4.15 | 3.65 | 3.12 | 2.68 | 2.13 |
+| Gap, closing line | +5.1 | +13.1 | +21.5 | +39.5 | +55.8 | +84.6 | +123.0 |
+| Gap, trees | +0.6 | +0.2 | -1.1 | -0.5 | -6.0 | -5.3 | -14.9 |
+| Interval, trees | 0.0 to +1.2 | -0.4 to +0.7 | -1.8 to -0.5 | -1.0 to +0.1 | -6.9 to -5.2 | -6.4 to -4.3 | -16.4 to -13.3 |
+| Gap, straight line | +3.7 | +3.1 | +3.0 | +2.4 | -0.5 | +0.7 | -5.9 |
+| Gap, checkpoint GRU | +0.4 | +0.2 | -0.9 | +0.1 | -5.6 | -4.9 | -13.8 |
+| Gap, possession GRU (seed 42 / 43) | +0.8 / +1.0 | +0.2 / +1.0 | -1.1 / -0.5 | -0.2 / -0.2 | -6.0 / -6.0 | -5.5 / -5.3 | -14.5 / -14.7 |
+
+Against the closing line on the same rows the trees are 4.7% better at 6, 11.9% at 12, 29.1% at 24,
+50.7% at 36 and 66.2% at 42, and the live line 5.0%, 12.0%, 28.4%, 46.9% and 56.7% (2024-25;
+2023-24 within 2 points of these except the trees at 42, 61.8%).
+
+**The snapshot is not at the checkpoint, and that decides the mid-quarter columns**
+(`ingame_vs_inplay_bracket.csv`, `_timing.csv`). The line used is from a snapshot at or before the
+checkpoint: a mean 57 to 79 seconds of game clock before it at 6, 18, 30 and 42, and mostly at the
+quarter break itself at 12, 24 and 36. Our forecast knows the plays up to the checkpoint, so the
+headline favours us wherever the snapshot is early (the first version said the opposite). Two
+checks. (1) Rows whose snapshot is within 6 seconds of the checkpoint, trees against the live line:
+12, +0.8% (+0.2 to +1.4; 11,631 rows); 24, -0.8% (-1.3 to -0.3; 16,108); 36, -5.1% (-6.4 to -3.9;
+8,198) in 2024-25, and +0.2% (-0.4 to +0.9), -0.4% (-1.0 to +0.2) and -3.2% (-4.4 to -1.9) in
+2023-24. (2) A bracket: on the player-games that also have a live line in the first snapshot at or
+after the checkpoint (at most 3 game minutes after; that line has seen more than our forecast, so
+it is the other bound, never a headline), the trees against the line before and the line after:
+
+| Checkpoint | 6 | 12 | 18 | 24 | 30 | 36 | 42 |
+|---|---|---|---|---|---|---|---|
+| 2024-25 rows | 15,351 | 16,470 | 15,467 | 16,134 | 13,645 | 11,354 | 5,315 |
+| Seconds before / after (mean) | 58 / 79 | 13 / 18 | 64 / 71 | 0 / 0 | 62 / 68 | 13 / 20 | 68 / 65 |
+| Trees against the line before | +0.3 | +0.2 | -1.9 | -0.8 | -5.3 | -5.4 | -17.9 |
+| Trees against the line after | +2.7 | +0.9 | +1.8 | -0.3 | +0.3 | -3.5 | -5.1 |
+| 2023-24 rows | 14,230 | 14,612 | 12,683 | 13,787 | 10,088 | 6,286 | 1,941 |
+| Trees against the line before | +0.7 | +0.3 | -1.0 | -0.4 | -5.4 | -3.0 | -11.8 |
+| Trees against the line after | +3.0 | +0.9 | +2.0 | -0.2 | +1.4 | -0.9 | +4.3 |
+
+(Intervals are about 0.6 points either side through 30, 1.1 at 36 and 2 to 2.5 at 42.) A
+same-moment comparison lies between the two rows. So: through minute 30 the live line and the
+trees are level (the trees' 5% to 6% at 30 in the headline is the minute the line is behind; with
+the line a minute ahead it is gone). At 36 the trees are 1% to 5% ahead on either bound. At 42 the
+two bounds are on opposite sides in 2023-24 and both on the trees' side in 2024-25 (-17.9 and
+-5.1), on few rows.
+
+**Where the late lead sits: games already decided** (`ingame_vs_inplay_margin.csv`; the margin at
+the checkpoint is known then). Trees against the live line by the score margin at the checkpoint,
+2024-25: at 36, -4.8% at 0 to 10 points, -6.0% at 11 to 20 and -21.1% at 21 or more (1,663 rows, on
+which 51% of players score no more points and the final beats the line in 34%); at 42, -14.9%,
+-26.7% and -59.7% (775 rows; 78% score no more; over in 24%). 2023-24: -3.6%, -5.7%, -19.7% at 36.
+In a blowout the listed line still prices a player as if he will play the rest, and our trees
+(which see who is on the floor and the margin) do not. Whether such a line could have been bet is
+not in the data: the stamp is the market's, not the player's.
+
+**The line as a quantile** (`ingame_vs_inplay_pinball.csv`; added by the first version after its
+first result). With the books' vig-removed chance p of an over at the modal line, the line is the
+(1 - p) quantile of the final result; our 19 stored quantiles are read at the same level and both
+are scored with pinball loss. Trees against the live line: +0.4, +0.3, -1.8, -0.8, -5.4, -6.7 and
+-21.8 at 6 to 42 in 2024-25, and +0.7, +0.3, -0.9, -0.3, -5.7, -5.2, -14.5 in 2023-24: the same as
+the mean-miss gaps. The books' over chance at the modal line averages 0.49 to 0.50 at every
+checkpoint, and the final went over the live line in 48.9%, 48.3%, 48.8%, 48.7%, 46.9%, 43.6% and
+40.9% of rows in 2024-25 (2023-24: 48.0%, 47.7%, 48.9%, 48.7%, 47.8%, 46.8%, 46.9%): late in
+2024-25 the listed line is above where half of finals land (the blowout rows above).
+
+**Hot and cold starts at minute 12** (`ingame_vs_inplay_hotcold.csv`). Excess = points at minute 12
+minus the pre-game closing line times 12/48 (a fixed quarter of the line; it tilts toward stars).
+Both seasons pooled, among player-games with a live line at 12 and a closing line: hot = excess of
+4.125 points or more (the top tenth; 1,850 players in 2024-25 and 1,687 in 2023-24, their real
+range 4.12 to 18.88 and 4.12 to 21.88), cold = -3.125 or less (the bottom tenth; 1,711 and 1,666,
+range -7.62 to -3.12 and -8.38 to -3.12), middle between. Averages for 2024-25 (the move of our
+median is from the ahead model's pre-game number, the move of the line from the closing line; the
+final result is the mean of final minus the closing line). In the "all" row the line is at the
+closing line (+0.04) and the trees' median sits 0.59 under the ahead model's number (a median is
+under a mean for points).
+
+| Group, checkpoint | n | closing line | line | move of line | our median | move of our median | final minus closing line |
+|---|---|---|---|---|---|---|---|
+| Hot, 12 | 1,850 | 15.90 | 21.53 | +5.63 | 21.51 | +5.53 | +6.41 |
+| Hot, 24 | 1,823 | 15.99 | 21.89 | +5.90 | 21.68 | +5.63 | +6.45 |
+| Hot, 36 | 1,624 | 16.36 | 22.84 | +6.48 | 22.37 | +5.99 | +6.57 |
+| Cold, 12 | 1,711 | 18.84 | 14.71 | -4.13 | 13.56 | -4.99 | -4.28 |
+| Cold, 24 | 1,693 | 18.88 | 14.38 | -4.50 | 13.83 | -4.76 | -4.24 |
+| Cold, 36 | 1,515 | 19.07 | 14.92 | -4.15 | 14.24 | -4.51 | -3.84 |
+| Middle, 12 | 13,280 | 13.04 | 12.85 | -0.20 | 12.42 | -0.88 | +0.07 |
+| All, 12 | 16,841 | 13.95 | 13.99 | +0.04 | 13.53 | -0.59 | +0.32 |
+
+2023-24 is the same shape (hot at 12: line +5.60, median +5.55, final +6.06; cold: -4.21, -5.01,
+-4.29). After a hot start the line and our median move by about the same amount at 12 (5.6 against
+5.5) and the line a little more by 36 (6.5 against 6.0); both stop short of the mean final result's
+move (6.4 to 6.6; the line is a median and the final a mean, which is part of it). After a cold
+start the line moves -4.13, -4.50 and -4.15 against a final result of -4.28, -4.24 and -3.84. Our
+median moves -4.99, -4.76 and -4.51 from the ahead model's number; taking out the 0.59, 0.42 and
+0.06 that it sits under that number on everyone, -4.40, -4.34 and -4.45, which is 0.1 to 0.6 points
+further than the final result. So neither moves clearly too little; if either overshoots it is our
+median after a cold start. The 24 and 36 rows are the players of the group who still have a live
+line then, and the groups are chosen by the first 12 minutes, so some regression to the mean is in
+the final result for both.
+
+**Against expectation.** The expectation (the line 1% to 3% ahead at every checkpoint) is not what
+the data show, and neither is the first version's reading (the line far behind from 30 on). With
+the line made from live quotes: at 6 and 12 the line and our models are level (trees +0.2% to +0.6%,
+intervals reach zero in three of four cells); at 18 and 24 the trees are 0.5% to 1.9% ahead with a
+line that is a minute old at 18, and the line a minute newer is 2% ahead; at 30 the same, 6% ahead
+of the older line and level with the newer one. At 36 the trees are ahead on either bound (1% to
+5%), and at 42 by 15% to 22% against the line before and -5% to +4% against the line after. The
+late lead sits mostly in games decided by 21 or more. The straight line is 1% to 4% behind the
+live line through 24 and level with it at 30 and 36. The GRUs sit within about 1 point of the
+trees everywhere. Both beat the closing line from minute 6. Hot starts: as expected.
+
+**Timing and what the line sees that we do not.** Our rows are after-the-game rebuilds of who was on
+the floor; the book's price was live. T2 and T3 measure what a live feed would cost the same
+models: 0.3% or less on mean miss through minute 30 for late substitutions and 0.5% to 1.4% for the
+feed being about 25 seconds behind through minute 30, then 4% to 11% at 42 for the trees. Those
+costs are as large as the trees' lead through 24 and as large as the same-moment lead at 36 (1% to
+5%). So a live version of these models would probably be level with the live line through minute
+30 and at best slightly ahead at 36, on players who have a line, with what remains sitting in
+blowouts where the listed line may not be bettable. The books also know things we do not: fouls, a
+player in the locker room, a coach's decision. Nothing here measures that.
+
+**Limits.** Players with a live line only (33% to 67% of rows in 2024-25 by checkpoint and 17% to
+70% in 2023-24; with a closing line too, 31% to 61% and 16% to 57%); the rotation, so the rows are
+the easy ones for both sides. The three filters are a rule, not knowledge of what was bettable: a
+player's line can be on show with a fresh market stamp after the book stopped pricing it, and 6.1%
+(2024-25) and 5.2% (2023-24) of live lines at 42 are still below the player's points at the
+checkpoint (1.1% and 1.6% at 36), mostly points scored in the minute between snapshot and
+checkpoint. Bovada is dropped in both seasons though its quotes look ordinary in 2023-24 (dropping
+it moves that season's figures by 0.6 points or less). One other book has 7.8% of fresh quotes
+below points scored in minutes 36 to 42 of 2024-25; the third filter removes those quotes, not the
+book. The modal line is often one or two books late in the game. The closing line is the "close"
+snapshot about 54 minutes before the scheduled tip; it drops a push and anyone who did not play.
+Both seasons' kept lists were chosen with 2024-25 results (T4 Limits): 2023-24 is not clean
+either. The hot and cold groups use a fixed 12/48 share of the closing line, not a role-aware
+expectation. Seed 42's dev possession GRU minutes at 42 are broken; points only are used here.
+Nothing about prices or returns was computed: the in-play line is a yardstick, not an edge to
+trade.
+
+**Review (2026-12-16).** Checked: the game clock of 30 snapshots in five games placed again from the
+raw files and the stored plays (all equal; teams and dates of the Odds API event and the ESPN game
+agree); name matches sampled by method (one wrong player in the two seasons: 54 quote rows of one
+book in one 2023-24 game, a pre-game line for a player who sat out, given to a teammate with a
+similar name in the first 8 minutes; left as it is, `tidy.match_players` is shared); only seasons 2023-24 and 2024-25
+are in any score (read-time filters and the row file hold labels 2024 and 2025 only); the first
+version's headline mean misses recomputed from its row file (all reproduced); no line is a model
+input (stored forecasts only); nothing under `data/tidy_long` was written; the script run twice
+gives identical files; the corrected headline recomputed from the row file with a separate script.
+Changed: the in-play line. The first version took the modal line among every quote, and 16.1%
+(2024-25) and 11.3% (2023-24) of those lines at 42 were below the points the player already had
+(4.7% and 3.7% at 36): pre-game numbers left on show, mostly one book's. The line is now made from
+live quotes (above); the trees' lead moved from -9.2%, -16.2% and -44.8% at 30, 36 and 42 to -5.7%,
+-7.1% and -22.0% (2024-25) and from -7.0%, -10.2% and -27.4% to -6.0%, -5.3% and -14.9% (2023-24),
+and at 6 from -2.6% and -0.8% to +0.3% and +0.6%. The freshness table is gone: it read the market
+stamp as a player's, and the book that restamps is the one that is not live. Added: the book check,
+the ladder, the bracket with the line just after the checkpoint, and the split by margin. Corrected
+in the text: an early snapshot favours us, not the line. What stands: the tidy table and its clock;
+the closing-line comparison; the hot and cold reading. What does not: "the line is far behind from
+30 on". The supported reading is level through 30, the trees slightly ahead at 36 and mostly in
+blowouts, 42 unsettled.
+
+### T2c: the checkpoint trees refitted on rows between checkpoints (2026-12-16)
+
+Step 2c of `docs/plan_ingame_live.md`, trees only (`eda/ingame_live_refit.py`, sibling of
+`eda/ingame_live_inputs.py`; no module under `src/` changed, no stored file overwritten). The question:
+T2 found the published trees lose 0.5% to 1.4% on mean miss through minute 30 and 4% to 11% at 42
+when the reader believes the clock is where its newest play is (about 25 seconds early), and part of
+that could be that the trees were fitted on seven exact clocks only. Does a refit on rows cut between
+the checkpoints get it back? Scored on 2024-25 (27,515 player-games per checkpoint), nothing sees a
+line, no row of 2025-26 or later is read. 2024-25 is the season the ahead model's kept lists were
+chosen on.
+
+**What was fitted.** Training rows: the training games of the published trees (seasons 2020-21 to
+2023-24 with a pre-game forecast, the same fit / stop / calibration split by game), the 756,945 stored
+rows of the seven checkpoints plus 1,513,814 "stale" rows: for each game the simulated feed of T2 was
+drawn twice (seeds 1000 and 1001; the scoring feed is seed 42) and at every one of the seven
+checkpoints a row was cut exactly as the scoring cuts it (the real moment the clock passes the
+checkpoint, only the plays that have reached the feed, the believed clock as the checkpoint value; the
+believed clock is 0 to 86 seconds early in all but ten games with play stamps out of order (see the Review), 15 to 25 seconds on average, more at the mid-quarter
+checkpoints than at quarter ends). The target of a stale row is the final total minus what the reader
+counts. Features and tree settings as published (`ingamemodel.fit_trees`, poisson boosted trees,
+checkpoint a continuous input, trees counted on the early-stopping games, same cap of 1,500). Trees
+chosen, minutes / points / rebounds / assists / threes: 1,489 / 1,059 / 1,296 / 1,206 / 1,091
+(published 1,482 / 1,099 / 1,297 / 981 / 609). Ranges are fitted on the calibration games two ways: A
+from stored rows (used on stored rows) and B from the stale rows of those games (used on stale rows).
+Draws per game and the choice of "rows drawn from the fitted feed" over a fixed set of earlier clocks
+(15, 30, 45, 60 seconds) are mine: the feed draw gives the clocks the reader will really have, and
+the same late-substitution gaps. Two draws, not more, to keep the fit under 10 GB. Cost: row build
+659 s for the training rows plus 48 s for the floor rows, on 6 workers (peak memory not measured for the full build; a 20-games-a-season trial peaked at 3.4 GB), fit 429 s and 8.3 GB peak, score
+28 s and 1.3 GB. Models are in `data/ingame_live/trees_refit_k2.pkl`, rows in
+`refit_train_rows_k2.parquet` and `floor_rows_s42.parquet`, scores in `refit_scores_s42_k2.csv`.
+
+**The floor.** A reader 25 seconds behind does not know what happened in those seconds. The floor
+rows are the stale rows' believed clock with every play up to it in the feed and the true lineups
+(what a reader who is exactly at that earlier clock, and has nothing missing, would have). The
+published trees on these rows lose whatever no input can recover: the forecast is made from an
+earlier moment.
+
+**Expected** (written before the fit, in the script): the refit gets back about half of the stale
+loss at 42 (minutes 1.415 to about 1.35 against stored 1.280, points 1.401 to about 1.37 against
+1.338), under a quarter of it elsewhere, and costs under 0.3% on the stored rows.
+
+**Observed.** Mean miss of the final total, percent worse than the published trees on the stored
+rows (published trees on stale rows reproduce T2 exactly):
+
+| Checkpoint | target | published, stale | refit, stored | refit, stale | published, floor |
+|---|---|---|---|---|---|
+| 6 | minutes | 0.70 | 0.07 | 0.73 | 0.61 |
+| 6 | points | 0.49 | 0.03 | 0.46 | 0.45 |
+| 18 | minutes | 2.20 | -0.16 | 1.80 | 2.00 |
+| 18 | points | 0.84 | 0.00 | 0.93 | 0.81 |
+| 30 | minutes | 0.79 | 0.08 | 0.89 | 0.73 |
+| 30 | points | 1.07 | -0.02 | 1.11 | 1.00 |
+| 42 | minutes | 10.60 | 0.79 | 11.43 | 9.86 |
+| 42 | points | 4.65 | 0.54 | 5.48 | 4.31 |
+
+- The refit gets nothing back. At 42 it is worse on stale rows than the published trees: minutes
+  1.426 against 1.415, points 1.412 against 1.401, and rebounds, assists and threes 0.4% to 0.7%
+  worse than the published stale loss (points 5.48% against 4.65%, rebounds 5.50% against 4.51%,
+  assists 5.08% against 4.43%, threes 5.19% against 4.57%: 0.6 to 1.0 points of a percent more).
+  Through minute 30 it is level with the published trees on points, rebounds, assists and threes
+  (within 0.25 points of a percent in every cell); the one gain is minutes at 18
+  (3.554 stored, stale 3.632 published, 3.618 refit: 2.20% to 1.80%, which is 0.4 points of a percent
+  and 18% of the loss), and minutes at 6 and 30 are 0.0 to 0.1 points of a percent worse.
+- It costs something where the published trees are at home, at the end. On the stored rows the refit
+  is within 0.16% of published on every target and checkpoint through 36 (most cells within 0.1%; the one exception is threes at 36, 0.54% better),
+  but at 42 it is 0.79% worse on minutes, 0.54% on points, 0.68% on rebounds, 0.55% on assists and
+  has no change on threes (-0.12%). So the stored-rows cost is over the 0.3% I expected, at 42 only.
+  On the floor rows (an earlier clock, nothing missing) the refit is also behind the published trees
+  (minutes at 42 10.72% against 9.86%).
+- The floor explains almost all of the stale loss. The published trees on rows at the earlier clock
+  with nothing missing lose 9.86% of mean miss on minutes at 42 against 10.60% on stale rows (93%
+  of it), 4.31% against 4.65% on points (93%), 4.15% to 4.42% against 4.43% to 4.57% on the other
+  three; at 18 and 30 on minutes 2.00% of 2.20% and 0.73% of 0.79%, and on points 0.81% of 0.84% and
+  1.00% of 1.07%. What is left for the missing plays and substitutions is 0.15 to 0.75 points of a
+  percent of mean miss at 42 (0.74 on minutes). So most of the stale loss is a forecast made 25 seconds early about a game that
+  is 6 minutes from the end, not a model working off its fitted clocks.
+- Ranges: the minutes range at 42 on stale rows was too narrow for the published trees (73.3% inside
+  10-90 against 80.4% on stored). With ranges fitted on stale calibration rows (B) it is 79.8% for the
+  refit, and 80.2% for the published trees with their own B ranges (a side check in a scratch script,
+  same recipe on the published models): so the fix for the range is the re-fitted range, not the
+  refit. Pinball for minutes at 42 on stale rows: published 0.511 (12.8% worse than stored 0.453),
+  refit with stored ranges 0.510, refit with stale ranges 0.506 (11.8%), published trees with stale
+  ranges 0.507. The other ranges are within 1 point of 80% everywhere, both versions.
+
+**Against expectation.** Wrong on the main point: I expected the refit to get back about half of the
+stale loss at 42, and it gets back none; the loss belongs to the earlier clock, not to the trees
+being asked to work between their clocks. The cost on stored rows was meant to be under 0.3% and is
+that through minute 36 but 0.5% to 0.8% at 42. A guess for the 42 cost, not tested: the last six
+minutes depend on the exact clock more than any other part, and rows spread over many clocks near the
+end make the trees fit that dependence more roughly at the one clock where they were already exact.
+
+**What it means for the possession GRU (one sentence).** T3 found the GRU's stale loss close to the
+trees' (seed mean 11.1% on minutes at 42 against 12.8% on the trees), and since the trees' floor
+shows that almost all of that is the earlier clock, a refit of the GRU on rows between checkpoints is
+not worth running before something other than the clock is shown to be lost; not run.
+
+**Limits.** Trees only, one feed seed (42) for scoring and two for training (the training draws could
+differ from the real feed in ways T2's limits describe: independent delays by play, nine nights, one
+source, a simulated feed slightly harsher than the real one). The floor shows the loss that a reader
+at the earlier clock has, not that a smarter reader with the same feed cannot do better (for example
+by projecting the clock forward from the feed's lag, which this does not try). One refit with the
+published settings, no tuning of the number of trees or the weight of stale rows. The scores are on
+2024-25, the season the kept lists were chosen on. A test, `tests/test_ingame_live_refit.py`, covers
+the construction of a training row only.
+
+**Review (2026-12-16).** Read for leaks and rerun by a second agent; the conclusion stands, with one
+correction to the training rows and two cautions on how the cells are read.
+
+- Checked, no leak found. The refit reads seasons 2020-21 to 2023-24 only (no 2024-25 game among the
+  training rows; fit 1,821,359 rows = 607,145 stored + 1,214,214 stale, stop 226,422, as the split by
+  game gives), with the published trees' own settings (every parameter of the two sets of models
+  compared and equal). Every tree input that changes during a game (counts, last stretch, fouls,
+  margin, minutes, on-floor flag, the clock) is replaced by the reader's value in a stale row; what is
+  left from the stored row is the starter flag and the pre-game forecast, both known at tip. No line.
+  The 2024-25 rows are the same 27,515 player-games at each checkpoint for stored, stale and floor;
+  the stale and floor rows have the same keys and the same believed clock, and a floor row never has
+  less than its stale row.
+- Reran. The mean miss of all six versions recomputed from the stored models and rows with a separate
+  script equals the score file to 1e-15; the published trees' stale and stored figures equal T2's file
+  exactly; `--score` rerun into a scratch folder gave a byte-identical file (27 s, 1.2 GB); a 16-game
+  training build and a 6-game floor build gave rows identical to the stored ones. Nothing under
+  `data/tidy_long` and no earlier file under `data/ingame_live` was modified; `nbaprops.ingamemodel`'s
+  defaults are as committed (its uncommitted `--dev` option, from step 3, is not used here).
+- Corrected: the training rows were not all "0 to 70 seconds early". 99.9% are 0 to 66 seconds early
+  (mean 15 at quarter ends, 25 mid-quarter, the largest 86), but ten training games have play stamps
+  out of order and gave 1,062 of the 1,515,144 rows a believed clock after the checkpoint (926 rows,
+  up to 42 minutes after) or 6 minutes before it (136 rows). The 2024-25 scoring rows have none. The
+  text above is corrected, and the fit was run again without those rows (`--usual-clocks`, new files
+  `trees_refit_k2_usual.pkl` and `refit_scores_s42_k2_usual.csv`; expected before the run: every cell
+  within 0.15 points of a percent of the first refit and the loss at 42 unchanged; 443 s, 8.6 GB).
+  Observed: trees 1,481 / 925 / 1,053 / 1,246 / 616. At 42 on stale rows, percent worse than the
+  published trees on stored rows, first refit and this one: minutes 11.43 and 11.28, points 5.48 and
+  5.44, rebounds 5.50 and 5.39, assists 5.08 and 5.34, threes 5.19 and 5.51 (published trees 10.60,
+  4.65, 4.51, 4.43, 4.57). On stored rows at 42: minutes 0.79 and 0.60, points 0.54 and 0.53, rebounds
+  0.68 and 0.59, assists 0.55 and 0.57, threes -0.12 and +0.21. Minutes at 18 on stale rows: 1.80 and
+  1.78 (published 2.20). So the verdict does not move. The expectation was wrong on size: the two
+  refits differ by up to 0.44 points of a percent in a cell (threes on stored rows at 36: -0.54 and
+  -0.11) although only 0.07% of the rows changed, because the number of trees is chosen on a flat
+  curve. The table above is the first refit's.
+- Caution 1, what a cell can carry. A difference between refit and published under about 0.4 points
+  of a percent in one cell is inside what a second fit changes: "threes at 36, 0.54% better" and "no
+  change on threes at 42" should not be read as findings. What repeats in both refits and is outside
+  the game-by-game spread (paired difference in mean miss, refit minus published, 95% interval from
+  resampling games, first refit): at 42 the refit is worse on stale rows on every target (minutes
+  +0.0105, +0.0069 to +0.0141; points +0.0111, +0.0094 to +0.0128) and on stored rows on minutes,
+  points, rebounds and assists (minutes +0.0101, +0.0079 to +0.0124); minutes at 18 is better on stale
+  rows (-0.0142, -0.0192 to -0.0089), part of which is there on stored rows too (-0.0058).
+- Caution 2, it is not a 2024-25 effect. On the 503 calibration games of the training seasons (no
+  tree of either model was fitted on them; 74,326 stored and 148,652 stale rows, mean miss of the rest
+  of the game) the first refit is again behind the published trees at 42: on stored rows 0.87% on
+  minutes, 0.71% points, 0.75% rebounds, 0.54% assists, 0.15% threes; on stale rows 0.19%, 1.04%,
+  0.84%, 0.65%, 0.75%; and within 0.32% in every cell before 42 (minutes at 18 on stale rows 0.26%
+  better). The published trees' stale loss there is about the same as in 2024-25 (minutes at 42 11.1%,
+  points 4.1%). Why the refit is behind at 42 on every kind of row is still a guess; the same shortfall
+  on stored, stale and floor rows (about 0.010 minutes each; points 0.007, 0.011 and 0.011) says it is something the
+  refit does to the last checkpoint as a whole, not to rows off the fitted clocks.
+- Reproduced: the range side check (published trees with ranges fitted on their own stale calibration
+  rows: 80.2% inside 10-90 and pinball 0.507 on minutes at 42; the refit 79.8% and 0.506).
+- Not measured before, measured now: the 16-game training build peaked at 3.4 GB. The test file has a
+  second test, for the `--usual-clocks` filter.
+- Stands: a refit on rows between the checkpoints gets back none of the stale loss at 42 and costs
+  0.5% to 0.8% there on stored rows; the floor (the published trees at the earlier clock with nothing
+  missing) carries 93% of the stale loss at 42 on minutes and points; the range is fixed by refitting
+  the range. Open: one scoring feed seed; no control fit that would say why 42 gets worse (for example
+  stale rows at the mid-quarter checkpoints only, or a higher cap on trees: minutes stops at 1,481 to
+  1,489 of 1,500 in every fit, published included).

@@ -1,6 +1,7 @@
 # Plan: in-game forecasts, from scored models to something that can run live
 
-Written 2026-12-13, updated 2026-12-16 (steps 1 and 2a done; hand-over at the end). It is
+Written 2026-12-13, updated 2026-12-16 (steps 1 to 4 done; step 5, the decision, is Steve's:
+`docs/ingame_step5_summary.md`). It is
 written for a fresh session; check each fact against the code before relying on it. It is separate from
 `docs/plan_tipoff_gameday.md`, which stops at tip-off.
 
@@ -50,16 +51,16 @@ Why none is live: every one uses the ten on the floor from stints rebuilt after 
   the laptop under `data/mini/raw/espn_live/` (837 MB); later nights are on the Mini until the
   next pull. It can be reloaded if step 2 needs more nights.
 - In-play prices: `data/inplay/` (source `odds_api_inplay`, about 123,000 snapshots, points
-  lines every 5 minutes during games). No tidy table has been built from them. Check which
-  seasons and games they cover before planning the comparison.
+  lines every 5 minutes during games). Tidy table built 2026-12-16 (`nbaprops.inplaytidy`,
+  `data/inplay_tidy/`; step 4 below). Not every quote in it is a live line.
 - The captures start when a game is in progress, so they do not show whether ESPN posts the
   confirmed five before tip. That question (for the tip-off plan) needs its own small probe.
 
 ## Steps
 
-State on 2026-12-16: step 1 is done, step 2 is done for the checkpoint trees only, steps 3 to 5
-are open. Results so far are in `docs/eda_catalog.md`, Part T. The section "Hand-over for a fresh
-session" below says how the rest is to be run.
+State on 2026-12-16 (evening): steps 1 to 4 are done and reviewed; step 5 is open and is Steve's
+decision. Results are in `docs/eda_catalog.md`, Part T (T, T2, T3, T2c, T4, T5), and on one page
+in `docs/ingame_step5_summary.md`. Nothing is committed or on the Mini.
 
 1. **The live captures. Done 2026-12-16 (catalog Part T).** 37 captured games, 3,761 snapshots:
    all ten on the floor right in 81.3% of snapshots. Ordinary plays reach the feed a median 29
@@ -71,53 +72,64 @@ session" below says how the rest is to be run.
      Late substitutions cost 0.3% or less on mean miss through minute 30 and nothing at quarter
      ends. The feed being about 25 seconds of game clock behind costs 0.5% to 1.4% through minute
      30 and 4% to 11% at minute 42 (points 1.338 to 1.401, minutes 1.280 to 1.415).
-   - **2b, the possession GRU on live-style inputs: open.** Reuse the simulated feed of 2a
-     (`publish_times`, `data/ingame_live/delays.json`, seed 42): rebuild the possession steps of
-     2024-25 (`nbaprops.possseq`) from the plays a live reader has, for the same versions (cut,
-     late, stale), and score the fitted `gru_s42` (and the seed mean if cheap) beside its stored
-     scores on the same 27,515 player-games. No refit. Output: a table like T2's, in the catalog as
-     T3.
-   - **2c, a refit on live-style rows: open, and only for what 2a and 2b show is lost.** For the
-     trees that is the stale version late in the game: refit the trees on rows cut at clocks
-     between the seven checkpoints (training seasons only) and score the stale rows again.
-3. **A second season.** Score the in-game models on 2023-24 with everything fitted on earlier
-   seasons (the dev fold, as `possjoint` did): the checkpoint trees and the two baselines
-   (`ingamemodel`, train through 2022-23), the checkpoint GRU (`ingameseq`), and the possession
-   GRU (the dev fits exist: `data/tidy_long/possjoint_work/gru_dev_s42` and `_s43`). Output: the
-   2024-25 score table and the 2023-24 one side by side by checkpoint, catalog T4. The modules
-   have `TRAIN_THROUGH` and `VALIDATION` as constants; add a `--dev` option, do not change the
-   defaults or overwrite the 2024-25 output files.
-4. **Against in-play prices (step 2 of the project objective).** Build a tidy table from
-   `data/inplay` (1.4 GB of raw snapshots, source `odds_api_inplay`, points lines about every 5
-   minutes during games; first find which seasons and games it covers, and stop and report if it
-   holds no 2024-25 or 2023-24 games, because no model prediction may be scored on 2025-26 or
-   later). Then at each checkpoint set our forecast of final points beside the in-play line at
-   that moment and the pre-game closing line: mean miss, and how fast each moves after a hot or
-   cold start. The line is a yardstick, never an input. No new pull. Output: catalog T5.
+   - **2b, the possession GRU on live-style inputs: done 2026-12-16 (catalog T3,
+     `eda/possession_live_inputs.py`).** No refit, three seeds, the same simulated feed as 2a. It
+     loses what the trees lose: nothing at quarter ends, 0.1% to 0.4% from late substitutions
+     through minute 30, and on the stale clock 0.5% to 2.1% through 30, then 5.1% (points) and
+     11.1% (minutes) at 42 (trees on the same measure 5.4% and 12.8%). Its minutes lead over the
+     trees at 30 and 36 (1.2% and 1.7% on pinball) survives live inputs.
+   - **2c, the trees refitted on rows between checkpoints: done 2026-12-16 (catalog T2c,
+     `eda/ingame_live_refit.py`). A null result.** The refit gets back none of the stale loss at
+     42 (minutes 11.4% against 10.6%, points 5.5% against 4.65%) and costs 0.5% to 0.8% at 42 on
+     stored rows. 93% of the stale loss at 42 is the forecast being made 25 seconds earlier. The
+     narrow minutes range at 42 is fixed by refitting the range alone. No GRU refit was run.
+3. **A second season. Done 2026-12-16 (catalog T4; `ingamemodel --dev`, `ingameseq --dev`,
+   `eda/ingame_second_season.py`; outputs in `data/ingame_dev/`).** 2023-24, 27,489 player-games,
+   everything fitted on earlier seasons. Same order of models; the straight line and the pre-game
+   rule behind the trees in every cell; both GRUs within about 1 point of their 2024-25 standing
+   before minute 42, with the minutes lead at 30 and 36 and the threes lead repeating. No single
+   cell at 42 can be read: one seed is worth plus or minus 3 to 7 points against the trees.
+4. **Against in-play prices. Done 2026-12-16 (catalog T5; `nbaprops.inplaytidy`,
+   `eda/ingame_vs_inplay.py`; outputs in `data/inplay_tidy/`; step 2 of the project objective).**
+   The in-play data covers 2023-24 and 2024-25 (and later seasons, not read). The line scored is
+   made from live quotes only (one book dropped, stamp at most 2 minutes old, line above the
+   points already scored); the first version scored every quote and was wrong. Trees against the
+   live line on mean miss, 2024-25: level at 6 and 12, 1% to 2% ahead at 18 and 24, 5.7% at 30,
+   7.1% at 36, 22% at 42, against a line up to a minute older than our forecast; against the line
+   just after the checkpoint, level or behind through 30, 3.5% ahead at 36, 5.1% at 42. The late
+   lead sits in games decided by 21 or more. After a hot or cold start the line and our median
+   move by about the same amount. Our rows use after-the-game lineups; a live version would
+   probably be level with the line.
 5. **Decide what runs live and what the page shows. Steve's decision, not a workflow step.** The
-   workflow ends with a one-page summary of 2b to 4 for him: which model (trees are the simplest
+   one-page summary of 2b to 4 is `docs/ingame_step5_summary.md` (written 2026-12-16): which model (trees are the simplest
    to run; the GRU needs torch on the Mini), how often it reruns, whether the public page shows
    in-game ranges at all or this stays a study of how books reprice, and the Mini's memory beside
    its other jobs.
+   **Decided 2026-12-17 (Steve):** aim for a continuous in-game forecast (the summary's option D),
+   first as a shadow run: the Mini reads the feed and stores forecasts through the game, nothing
+   on the page. Not built; nothing is installed or reloaded on the Mini yet.
 
-## Expectation (steps 1 and 2a observed; the rest written 2026-12-16, before any run)
+## Expected against observed (expectations for 2b to 4 written 2026-12-16, before any run)
 
-- Step 1, observed: 81.3% of snapshots with all ten right. (The plan's first draft expected 97%
-  or more; it was wrong.)
-- Step 2a, observed: above. The first guess (1% to 3% at every checkpoint) was too high through
-  minute 30 and too low at 42.
-- Step 2b: the possession GRU loses more than the trees to late substitutions, because it reads
-  the five on the floor at every possession: 0.3% to 1% on mean miss at the mid-quarter
-  checkpoints through minute 30, nothing at quarter ends, and on the stale version about what the
-  trees lose (0.5% to 1.5%) plus that, with 5% to 12% at minute 42. Its small minutes lead over
-  the trees at 30 and 36 (1.2% and 1.7%) does not survive live inputs at 30.
-- Step 2c: a refit on rows cut between checkpoints gets back about half of the trees' stale loss
-  at 42 and little elsewhere.
-- Step 3: the same order of models on 2023-24, each within 1% of its 2024-25 standing against the
-  trees.
-- Step 4: the in-play line beats our in-game models on points by 1% to 3% at every checkpoint
-  (the books see fouls, injuries and who is in the locker room), with the smallest gap early. If
-  the in-play data covers only 2025-26 and later, this step stops at the coverage table.
+- Step 1. Expected (first draft): 97% or more of snapshots with all ten right. Observed: 81.3%.
+  Wrong.
+- Step 2a. Expected: 1% to 3% at every checkpoint. Observed: too high through minute 30 (0.4% to
+  1.4%, minutes 2.2% at 18), too low at 42 (4% to 11%).
+- Step 2b. Expected: the possession GRU loses more than the trees to late substitutions (0.3% to
+  1% mid-quarter through 30), nothing at quarter ends, 5% to 12% at 42 on the stale version, and
+  its minutes lead at 30 does not survive. Observed: quarter ends and the 42 loss (5% and 11%)
+  as expected; it does not lose more than the trees (0.1% to 0.4% from late substitutions), and
+  the minutes lead survives (1.1% to 1.7%). Wrong on both of the last two.
+- Step 2c. Expected: a refit gets back about half of the trees' stale loss at 42 and little
+  elsewhere. Observed: it gets back none and is 0.5% to 0.8% worse at 42 on stored rows. Wrong.
+- Step 3. Expected: the same order of models on 2023-24, each within 1% of its 2024-25 standing
+  against the trees. Observed: the same order; within 1 point in 28 to 33 of 35 cells per model,
+  the GRUs' departures all at checkpoint 42, where one seed moves a cell by 3 to 7 points; the
+  two baselines also move by 1.1 to 2.0 points on minutes before 36.
+- Step 4. Expected: the in-play line beats our models on points by 1% to 3% at every checkpoint,
+  smallest gap early. Observed: not so. Level at 6 and 12; through 30 the trees are ahead of a
+  line a minute older and level with or behind a line a minute newer; 1% to 5% ahead at 36 on
+  either bound, mostly in blowouts; 42 unsettled. Hot and cold starts as expected.
 
 This gates nothing. Report what each step found, including a null result.
 

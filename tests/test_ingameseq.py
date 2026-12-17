@@ -76,3 +76,16 @@ def test_scaler_uses_the_frame_it_is_given_and_sequences_line_up():
     rest = d[[igm.rest_name(t) for t in sq.TARGETS]].to_numpy(np.float32)
     assert np.array_equal(s.y[s.seq, s.step], rest)
     assert not any(c.startswith(("rest_", "final_")) for c in igm.FEATURES)
+
+
+def test_dev_option_parses_and_defaults_stay(monkeypatch):
+    """--dev is off by default, and the season constants it moves are restored here."""
+    for name in ("TRAIN_THROUGH", "VALIDATION", "MAX_SEASON"):
+        monkeypatch.setattr(igm, name, getattr(igm, name))
+    assert not sq.parse([]).dev
+    args = sq.parse(["--dev", "--out-dir", "x"])
+    assert args.dev and args.out_dir == "x"
+    assert (igm.TRAIN_THROUGH, igm.VALIDATION) == (2024, 2025)
+    igm.set_dev_fold()
+    assert (igm.TRAIN_THROUGH, igm.VALIDATION, igm.MAX_SEASON) == (2023, 2024, 2024)
+    assert igm.output_names(True) == "_dev"

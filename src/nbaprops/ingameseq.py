@@ -328,6 +328,13 @@ def parse(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--tidy-dir", default="data/tidy_long")
     p.add_argument("--device", default="auto")
+    p.add_argument(
+        "--dev",
+        action="store_true",
+        help="dev fold (train through 2022-23, score 2023-24); reads and writes "
+        "<out-dir>/ingame_predictions_dev.parquet (run ingamemodel --dev first)",
+    )
+    p.add_argument("--out-dir", default=None, help="default: tidy dir; --dev: data/ingame_dev")
     p.add_argument("--max-epochs", type=int, default=Config.max_epochs)
     p.add_argument("--sample-games", type=int, default=0, help="smoke run: N games per season")
     return p.parse_args(argv)
@@ -336,6 +343,10 @@ def parse(argv=None):
 def main(argv=None) -> None:
     args = parse(argv)
     tidy = Path(args.tidy_dir)
+    if args.dev:
+        igm.set_dev_fold()
+    out_dir = Path(args.out_dir or (igm.DEV_OUT_DIR if args.dev else args.tidy_dir))
+    suffix = igm.output_names(args.dev)
     cfg = replace(Config(), device=args.device, max_epochs=args.max_epochs)
     fit_rows, stop_rows, valid = prepare(tidy, args.sample_games)
     print(
@@ -355,7 +366,9 @@ def main(argv=None) -> None:
     if args.sample_games:
         print("smoke run: nothing written")
         return
-    pred = merge_into_predictions(pd.read_parquet(tidy / "ingame_predictions.parquet"), valid, cols)
+    pred = merge_into_predictions(
+        pd.read_parquet(out_dir / f"ingame_predictions{suffix}.parquet"), valid, cols
+    )
     scores = igm.score_table(pred)
     pd.set_option("display.width", 200)
     models = ["linear", "pregame", "boosted", NAME]
@@ -366,9 +379,9 @@ def main(argv=None) -> None:
             )[models]
             print(f"\n{metric}, {target} (checkpoint 0 = all checkpoints):")
             print(t.round(3).to_string())
-    pred.to_parquet(tidy / "ingame_predictions.parquet", index=False)
-    scores.to_parquet(tidy / "ingame_scores.parquet", index=False)
-    print("\nwrote ingame_predictions.parquet and ingame_scores.parquet (with the network)")
+    pred.to_parquet(out_dir / f"ingame_predictions{suffix}.parquet", index=False)
+    scores.to_parquet(out_dir / f"ingame_scores{suffix}.parquet", index=False)
+    print(f"\nwrote ingame_predictions{suffix} and ingame_scores{suffix} (with the network)")
 
 
 if __name__ == "__main__":

@@ -214,3 +214,43 @@ def test_final_minutes_is_stint_total():
     d["final_min"] = np.round(d["final_min"])  # box score whole numbers
     c = im.clean(d)
     assert np.allclose(c["final_min"], c["min"] + c["rest_min"])
+
+
+def test_dev_fold_changes_constants_only_when_called(monkeypatch):
+    """--dev moves the three season constants to 2023 / 2024 / 2024; the defaults stay."""
+    assert (im.TRAIN_THROUGH, im.VALIDATION, im.MAX_SEASON) == (2024, 2025, 2025)
+    monkeypatch.setattr(im, "TRAIN_THROUGH", im.TRAIN_THROUGH)
+    monkeypatch.setattr(im, "VALIDATION", im.VALIDATION)
+    monkeypatch.setattr(im, "MAX_SEASON", im.MAX_SEASON)
+    im.set_dev_fold()
+    assert (im.TRAIN_THROUGH, im.VALIDATION, im.MAX_SEASON) == (2023, 2024, 2024)
+    assert im.output_names(True) == "_dev"
+    assert im.output_names(False, True) == "_tipoff"
+    assert im.output_names(False) == ""
+
+
+def test_dev_fold_reads_nothing_later_and_writes_elsewhere(tmp_path, monkeypatch):
+    """With --dev: seasons after 2023-24 are not read into the table, the validation rows are
+    all 2023-24, no training row is later than 2022-23, and the outputs are new files in the
+    out dir (the tidy dir is not written)."""
+    for name in ("TRAIN_THROUGH", "VALIDATION", "MAX_SEASON"):
+        monkeypatch.setattr(im, name, getattr(im, name))
+    d = synthetic(n_games=120, players=3)
+    d["season"] = 2021 + d.espn_game_id.str[1:].astype(int) % 5  # 2021 .. 2025
+    d["tip_utc"] = pd.Timestamp("2020-01-01", tz="UTC") + pd.to_timedelta(
+        d.espn_game_id.str[1:].astype(int) + 400 * (d.season - 2021), unit="D"
+    )
+    raw = d[im.RAW_COLUMNS]
+    tidy = tmp_path / "tidy"
+    tidy.mkdir()
+    raw.to_parquet(tidy / "ingame_checkpoints.parquet", index=False)
+    w = d.drop_duplicates(im.KEYS)[[*im.KEYS, "season", *im.PRE]]
+    w.to_parquet(tidy / "walkforward_ahead.parquet", index=False)
+    im.set_dev_fold()
+    loaded = im.load_checkpoints(tidy)
+    assert loaded.season.max() == 2024
+    loaded = im.add_pregame(im.add_usual(loaded), tidy, False)
+    parts = im.split_games(loaded[loaded.season <= im.TRAIN_THROUGH].espn_game_id.unique())
+    assert not set(parts.index) & set(loaded[loaded.season > 2023].espn_game_id)
+    assert set(loaded[loaded.season == im.VALIDATION].season) == {2024}
+    assert not (tidy / "ingame_predictions_dev.parquet").exists()

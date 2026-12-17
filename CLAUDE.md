@@ -469,8 +469,27 @@ seconds after their stamp and substitutions 43; a wrong lineup lasts a median on
 `eda/ingame_live_inputs.py`, which scores the published checkpoint trees on 2024-25 rows rebuilt from
 a simulated live feed, no refit. Late substitutions cost 0.3% or less on mean miss through minute 30
 and nothing at quarter ends; the feed being about 25 seconds of game clock behind costs 0.5% to 1.4%
-through minute 30 and 4% to 11% at minute 42. The possession GRU is not scored on live-style inputs
-yet, and nothing was refitted.
+through minute 30 and 4% to 11% at minute 42.
+
+The in-game plan's steps 2b, 2c, 3 and 4 (2026-12-16, catalog T3, T2c, T4, T5; each reviewed;
+summary in `docs/ingame_step5_summary.md`). T3 (`eda/possession_live_inputs.py`): on the same
+simulated feed the possession GRU loses about what the trees lose (nothing at quarter breaks, 0.1%
+to 0.4% from late substitutions through minute 30, stale 5.1% on points and 11.1% on minutes at 42
+against the trees' 5.4% and 12.8%), and its minutes lead over the trees survives (1.2% at 30, 1.7%
+at 36). T2c (`eda/ingame_live_refit.py`): trees refitted on rows between checkpoints get back
+nothing; 93% of the stale loss at 42 is forecasting from 25 seconds earlier; refitting the range
+alone fixes the narrow minutes range at 42 (73% inside 10-90 to 80%). T4 (`--dev` in `ingamemodel`
+and `ingameseq`, `eda/ingame_second_season.py`): on 2023-24 (27,489 player-games, fitted on earlier
+seasons) the same order of models; the GRUs' minutes lead at 30 and 36 and threes lead repeat;
+minute 42 cannot be read from one seed. T5 (step 2; `nbaprops.inplaytidy`, `eda/ingame_vs_inplay.py`):
+against the in-play points line just after the checkpoint, on players with a live line, the trees
+are level or slightly behind through minute 30, 3.5% ahead at 36 and 5.1% ahead at 42 in 2024-25,
+0.9% ahead at 36 and 4.3% behind at 42 in 2023-24; the late lead sits in games decided by 21 or
+more, and no edge over the live line is claimed. A first version that showed 9% to 45% leads was
+wrong (quotes that were not a live line; one book kept a pre-game number on show all game).
+Steve's step 5 decision (2026-12-17): aim for a continuous in-game forecast (rerun through the
+game, mid-quarter included), first as a shadow run on the Mini that stores forecasts and shows
+nothing on the page. Not built yet; nothing is installed.
 
 Not done yet: the tip-off model refitted on game-day inputs: the measurement (catalog Part R) and the
 forecast code, two plists and page option (Part S, laptop and scratch only) are built; what remains is
@@ -586,7 +605,13 @@ tracking data. The possessions table and its sequence model are done
   address; the Groq key is a Worker secret, not on the Mini); the site plist passes `--ask-url`. The daily
   count (`QUERY_KV`) is not set up. A player's answer includes the lowest and highest posted line with
   the count of books. The Worker's `ANSWERS_VERSION` is raised with any change to the lookup or wording
-  (old answers are cached per page build). README, "Question box".
+  (old answers are cached per page build). README, "Question box". Since 2026-12-17 (version 9,
+  deployed) a what-if about a missing player (kind `whatif`: "if he sits, whose points go up") is
+  answered only for a player the page lists out: his teammates' usual middle, the middle now and the
+  move, largest first, never the player himself; rows from the game-day forecast hold no
+  before-and-after pair, so there the team's current ranges are shown with a note. A player not
+  listed out gets a fixed reply. `sitepage` writes the unrounded move as `d` on rows with a
+  teammate out (ahead rows only). A with-and-without pair for game-day rows is not built.
 - **Starting-five probe** (2026-12-16; `nbaprops.startfive`, plist
   `deploy/launchd/com.merritt.nba-props.startfive.plist`, every 5 minutes; **built, not installed on
   the Mini yet**): a measurement of when ESPN's per-team game roster shows the starting five before
@@ -689,6 +714,8 @@ uv run python -m nbaprops.startfive [--dry-run] [--for 285]  # starting-five pro
 uv run python -m nbaprops.livegame --replay           # rebuild lineups from plays so far, past games, no fetch
 uv run python -m nbaprops.livegame --check --data-dir data/mini   # judge captured live games
 uv run --group model python eda/ingame_live_inputs.py --fit-delays --build --score   # checkpoint trees on live-style inputs, 2024-25 (catalog T2; build 4 minutes on 6 workers, the first score fits the trees, about 7 minutes and 5 GB; --calibrate checks the simulated feed)
+uv run --group model python -m nbaprops.inplaytidy --inplay-dir data/inplay --tidy-dir data/tidy_long --out-dir data/inplay_tidy   # tidy table from the in-play points snapshots (65 to 75 s, 9 GB, no network; holds seasons through 2026-27, never score the later ones)
+uv run --group model python eda/ingame_vs_inplay.py   # in-game points forecasts against the in-play line, 2023-24 and 2024-25 (catalog T5; 31 s, 5.5 GB, no fit; the line is made from live quotes only, see the script's notes)
 uv run python -m nbaprops.injuries --data-dir data/mini --tidy data/tidy_long   # injuries.parquet
 uv run --group model python -m nbaprops.absent --tidy-dir data/tidy_long --as-of 2025-01-06   # teammates' ranges redone for players the injury list has out
 uv run --group model python eda/reader_page_mockup.py # reader page mockup (lines, injuries)

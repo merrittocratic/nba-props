@@ -18,6 +18,10 @@ Pre-game predictions come only from data/tidy_long/walkforward_ahead.parquet (de
 ahead model, no night-of-game inputs) or, with --tip-off, walkforward.parquet: predictions
 from models that had not seen the game. Those exist for 2021-2025 only.
 
+--dev (catalog T4): the same recipe one season earlier, train through 2022-23 (pre-game
+predictions of 2020-21 to 2022-23 from walkforward_ahead.parquet) and score 2023-24, reading
+nothing after 2023-24; outputs go to data/ingame_dev/ as *_dev.parquet. Defaults unchanged.
+
 Models (all give 19 quantiles, 0.05 to 0.95, the grid of nbaprops.torchmodel):
   linear     the D8 straight line, per checkpoint: rest of game on usual, stat so far and
              minutes so far (minutes: usual minutes and minutes so far). "Usual" is the mean
@@ -155,6 +159,8 @@ REPEATS = 3
 SPLIT_SHARES = (0.8, 0.1, 0.1)  # fit, early stopping, calibration
 MODELS = ["linear", "pregame", "boosted"]
 PREGAME_FILES = {False: "walkforward_ahead.parquet", True: "walkforward.parquet"}
+DEV_TRAIN_THROUGH, DEV_VALIDATION = 2023, 2024  # --dev: train through 2022-23, score 2023-24
+DEV_OUT_DIR = "data/ingame_dev"
 
 SO_FAR = ["pts", "reb", "oreb", "dreb", "ast", "fg3m", "fg3a", "fgm", "fga", "ftm", "fta",
           "tov", "stl", "blk"]  # fmt: skip
@@ -202,6 +208,21 @@ def usual_name(target: str) -> str:
 
 # ---------------------------------------------------------------------------------------
 # Loading
+
+
+def set_dev_fold() -> None:
+    """Switch this module (and nbaprops.ingameseq, which reads these names) to the dev fold:
+    fit on seasons through 2022-23, score 2023-24, and read nothing from 2024-25 on. Changes
+    the module constants in place, so every use (splits, early stopping, calibration games,
+    scored rows, the parquet read filters) follows. The defaults are untouched unless this is
+    called."""
+    global TRAIN_THROUGH, VALIDATION, MAX_SEASON
+    TRAIN_THROUGH, VALIDATION, MAX_SEASON = DEV_TRAIN_THROUGH, DEV_VALIDATION, DEV_VALIDATION
+
+
+def output_names(dev: bool, tip_off: bool = False) -> str:
+    """File-name suffix of the outputs: _dev for the dev fold, _tipoff for the tip-off model."""
+    return ("_dev" if dev else "") + ("_tipoff" if tip_off else "")
 
 
 def load_checkpoints(tidy: Path) -> pd.DataFrame:
@@ -614,6 +635,14 @@ def parse(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--tidy-dir", default="data/tidy_long")
     p.add_argument("--tip-off", action="store_true", help="use walkforward.parquet (tip-off)")
+    p.add_argument(
+        "--dev",
+        action="store_true",
+        help="dev fold: train through 2022-23, score 2023-24; outputs <out-dir>/*_dev.parquet",
+    )
+    p.add_argument(
+        "--out-dir", default=None, help="outputs (default: tidy dir; --dev: data/ingame_dev)"
+    )
     p.add_argument("--sample-games", type=int, default=0, help="smoke run: N games per season")
     return p.parse_args(argv)
 
@@ -621,6 +650,9 @@ def parse(argv=None):
 def main(argv=None) -> None:
     args = parse(argv)
     tidy = Path(args.tidy_dir)
+    if args.dev:
+        set_dev_fold()
+    out_dir = Path(args.out_dir or (DEV_OUT_DIR if args.dev else args.tidy_dir))
     d = load_checkpoints(tidy)
     d = add_pregame(add_usual(d), tidy, args.tip_off)
     if args.sample_games:
@@ -662,10 +694,11 @@ def main(argv=None) -> None:
     if args.sample_games:
         print("\nsmoke run: nothing written")
         return
-    suffix = "_tipoff" if args.tip_off else ""
-    pred.to_parquet(tidy / f"ingame_predictions{suffix}.parquet", index=False)
-    scores.to_parquet(tidy / f"ingame_scores{suffix}.parquet", index=False)
-    imp.to_parquet(tidy / f"ingame_importance{suffix}.parquet", index=False)
+    suffix = output_names(args.dev, args.tip_off)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    pred.to_parquet(out_dir / f"ingame_predictions{suffix}.parquet", index=False)
+    scores.to_parquet(out_dir / f"ingame_scores{suffix}.parquet", index=False)
+    imp.to_parquet(out_dir / f"ingame_importance{suffix}.parquet", index=False)
     print(f"\nwrote ingame_predictions{suffix}, ingame_scores{suffix}, ingame_importance{suffix}")
 
 
