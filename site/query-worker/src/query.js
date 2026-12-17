@@ -33,7 +33,7 @@ export const CHANCES = {
 
 const RANGE_BY = ["middle", "high", "low", "spread"];
 export const BY = [...RANGE_BY, ...Object.keys(CHANCES)];
-export const KINDS = ["rank", "player", "gap", "refuse"];
+export const KINDS = ["rank", "player", "gap", "status", "refuse"];
 export const MAX_LIMIT = 10;
 export const DEFAULT_LIMIT = 5;
 export const MIN_GAP_ROWS = 3;
@@ -72,9 +72,14 @@ export const SYSTEM_PROMPT = [
   "  misses their line, who is undervalued or overvalued, where the model disagrees with the",
   "  market. Use it only for that comparison across players. A named player's line is kind",
   "  player.",
+  '- "status": the visitor asks whether a player is playing, out, injured, hurt, available,',
+  "  active, resting or on the injury report, or who is out or injured for a team or tonight.",
+  "  Put any named players in players and any named teams in teams. Not for a question about",
+  "  a stat, a range or a chance.",
   '- "refuse": anything else. That includes: what to bet or play, picks, locks, best bets,',
   "  parlays, which side of a line to take, over or under advice, prices or payouts, any",
-  "  sportsbook, injuries or news beyond a listed status, game winners, scores, other sports,",
+  "  sportsbook, why a player is hurt or when he returns, other news, game winners, scores,",
+  "  other sports,",
   "  any day other than tonight (tomorrow, yesterday, a weekday, next week), careers, seasons,",
   "  history, who is the best player, and anything not about these forecasts for tonight's",
   "  games.",
@@ -95,12 +100,12 @@ export const SYSTEM_PROMPT = [
   "  a10: 10 or more assists. t3: 3 or more threes. dd: double-double. td: triple-double.",
   "  These go in by, never in stat. When the visitor names one of these exact marks (score",
   "  30, 10 assists, 3 threes, a double-double), by is that chance, not middle.",
-  '- "none" for kind player, gap or refuse.',
+  '- "none" for kind player, gap, status or refuse.',
   "A question about a mark that is not in that list (25 points, 8 assists) is kind player if a",
   "player is named and kind rank by middle of that stat if not.",
   "",
   'order: "desc" for most, highest, best, and for the highest or safest floor; "asc" for',
-  '  fewest, lowest, narrowest, most certain. "none" for kind player, gap or refuse.',
+  '  fewest, lowest, narrowest, most certain. "none" for kind player, gap, status or refuse.',
   "players: the player names exactly as the visitor wrote them (empty if none).",
   "teams: team names or cities the visitor named (empty if none).",
   "limit: how many players the visitor asked for, 1 to 10; 5 if not said; 1 for a single 'who'.",
@@ -185,6 +190,11 @@ export function checkSpec(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   if (!KINDS.includes(raw.kind)) return null;
   if (raw.kind === "refuse") return { kind: "refuse" };
+  if (raw.kind === "status") {
+    const who = cleanList(raw.players ?? [], MAX_NAMES);
+    const where = cleanList(raw.teams ?? [], MAX_NAMES);
+    return who === null || where === null ? null : { kind: "status", players: who, teams: where };
+  }
   let stat = raw.stat === "none" || raw.stat == null ? null : raw.stat;
   let by = raw.by === "none" || raw.by == null ? null : raw.by;
   if (by !== null && !BY.includes(by)) return null;
@@ -435,6 +445,76 @@ function runPlayer(spec, data) {
   return { ok: true, title, tables, note: (lined ? GAP_NOTE + " " : "") + footer(data, played, lined) };
 }
 
+export const STATUS_NOTE =
+  "This is what the injury report lists, not a confirmation of who plays. A player who is not " +
+  "listed can still sit out, and a range on the page only applies if he plays.";
+export const MAX_STATUS_ROWS = 30;
+
+function clockET(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const t = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" });
+  return t.format(d).replace(/\u202f/g, " ") + " ET";
+}
+
+// What the injury report on the page says about one player, in fixed words. A game with the
+// game-day forecast carries the NBA's report (its print time, and the teams that had not sent
+// theirs); any other game carries ESPN's list.
+function listing(p, game) {
+  const i = p.inj;
+  const fc = game && game.fc;
+  const nba = Boolean(fc && fc.k !== "ahead");
+  if (i && i.rs) return i.rs + " (NBA injury report)";
+  if (i) return (i.st || "Listed") + " (ESPN's injury list)";
+  if (nba && Array.isArray(fc.ns) && fc.ns.includes(p.t)) return "His team had not sent its NBA report yet";
+  if (nba) return "Not listed (NBA injury report" + (clockET(fc.ru) ? ", printed " + clockET(fc.ru) : "") + ")";
+  return "Not listed (ESPN's injury list)";
+}
+
+function missed(p) {
+  if (!p.miss) return "";
+  return "Missed his team's last " + (p.miss === 1 ? "game" : p.miss + " games");
+}
+
+// "Is he playing", "who is out": the report's listing for the named players, or for everyone
+// listed on the named teams (or in the day's games). Never a yes or a no.
+function runStatus(spec, data) {
+  const byId = new Map(data.games.map((g) => [g.id, g]));
+  let rows;
+  let games;
+  let title = "Injury report";
+  if (spec.players.length) {
+    const found = [];
+    for (const name of spec.players) {
+      const p = findPlayer(name, data);
+      if (!p) return { ok: false, code: "not_found" };
+      if (!found.includes(p)) found.push(p);
+    }
+    rows = found.map((p) => [p.n + ", " + nick(p.t), listing(p, byId.get(p.g)), missed(p)]);
+    games = data.games.filter((g) => found.some((p) => p.g === g.id));
+    if (found.length === 1) title = "Injury report: " + found[0].n;
+  } else {
+    const teams = findTeams(spec.teams, data);
+    if (teams === null) return { ok: false, code: "not_found" };
+    games = gamesFor(data, teams);
+    if (!games.length) return { ok: false, code: "no_games" };
+    const ids = new Set(games.map((g) => g.id));
+    let pool = data.players.filter((p) => ids.has(p.g) && (p.inj || p.miss));
+    if (teams.length) pool = pool.filter((p) => teams.includes(p.t));
+    pool.sort((a, b) => a.t.localeCompare(b.t) || a.n.localeCompare(b.n));
+    rows = pool.slice(0, MAX_STATUS_ROWS).map((p) => [p.n + ", " + nick(p.t), listing(p, byId.get(p.g)), missed(p)]);
+    if (!rows.length) rows = [["No player on the page is listed", "", ""]];
+    if (teams.length) title = "Injury report: " + teams.map(nick).join(", ");
+  }
+  const day = games.length ? games[0].date : data.as_of;
+  return {
+    ok: true,
+    title,
+    tables: [{ caption: "Games of " + day, columns: ["Player", "Listing", "Recent games"], rows }],
+    note: STATUS_NOTE + " The page holds up to ten players a team.",
+  };
+}
+
 export const GAP_NOTE =
     "Shown for comparison. Our model never sees the line, and the line carries things our model " +
     "does not have: late news, lineups and where the money has gone. When the two differ by a " +
@@ -482,6 +562,7 @@ export function run(spec, data) {
     return { ok: false, code: "no_games" };
   }
   if (spec.kind === "gap") return runGap(spec, data);
+  if (spec.kind === "status") return runStatus(spec, data);
   return spec.kind === "player" ? runPlayer(spec, data) : runRank(spec, data);
 }
 

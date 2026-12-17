@@ -1183,6 +1183,13 @@ letter from five letters, two from eight). Each step answers only when it points
 the answer's caption carries his full name and team. Add a nickname to that file in folded form
 (lower case, no accents or punctuation, no leading "the") and raise `ANSWERS_VERSION`.
 
+"Is he playing", "who is out for the Celtics" (kind `status`, 2026-12-16): the answer is what the
+injury report on the page lists for the named players, or for everyone listed on the named teams or
+in the day's games: the NBA report's word and print time in a game with the game-day forecast,
+ESPN's list otherwise, "not listed", or that the team had not sent its report, and whether he
+missed his team's last games. It never says yes or no, and a fixed note says a player who is not
+listed can still sit out. Why a player is hurt and when he returns are still refused.
+
 Betting-flavoured questions (Steve's decision, 2026-12-14): a chance asked in betting words ("what
 are the odds he scores 30") is answered as a chance; a named player's line is in his table; and a
 question about where our model and the books differ (kind `gap`) is answered with one table, "Largest

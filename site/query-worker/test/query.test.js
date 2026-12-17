@@ -6,7 +6,7 @@ import { beforeEach, test } from "node:test";
 
 import { handle, wakeModels } from "../src/index.js";
 import { NICKNAMES } from "../src/nicknames.js";
-import { GAP_NOTE, SPEC_SCHEMA, TEXT, checkSpec, prefilter, reply, run } from "../src/query.js";
+import { GAP_NOTE, SPEC_SCHEMA, STATUS_NOTE, TEXT, checkSpec, prefilter, reply, run } from "../src/query.js";
 
 function player(n, t, g, pts, extra = {}) {
   return {
@@ -189,6 +189,42 @@ test("a player question: nicknames, a possessive, the start of a name and a miss
     assert.match(v, /^[a-z0-9]+( [a-z0-9]+)+$/);
     assert.ok(!k.startsWith("the "), k);
   }
+});
+
+test("a status question: the report's listing in fixed words, never a yes or a no", () => {
+  const games = [
+    { ...DATA.games[0], fc: { k: "gameday", c: "last", ru: "2026-12-14T23:15:00+00:00", ns: ["Utah Jazz"] } },
+    DATA.games[1],
+    DATA.games[2],
+  ];
+  const data = {
+    ...DATA,
+    games,
+    players: [
+      player("Al Alpha", "Miami Heat", "g1", [14, 19, 25, 31, 38], { miss: 1 }),
+      player("Bo Heat", "Miami Heat", "g1", [9, 13, 17, 22, 28], { inj: { st: "Out", rs: "Questionable", out: false } }),
+      player("Ben Beta", "Utah Jazz", "g1", [9, 13, 17, 22, 28]),
+      player("Cy Gamma", "Los Angeles Lakers", "g2", [18, 23, 29, 35, 44]),
+      player("Dee Delta", "LA Clippers", "g2", [20, 25, 31, 36, 41], { inj: { st: "Out", out: true }, miss: 3 }),
+    ],
+  };
+  const ask = (o) => run(checkSpec({ kind: "status", stat: "none", by: "none", order: "none", players: [], teams: [], limit: 5, ...o }), data);
+  const a = ask({ players: ["Al Alpha"] });
+  assert.equal(a.title, "Injury report: Al Alpha");
+  assert.deepEqual(a.tables[0].rows, [["Al Alpha, Heat", "Not listed (NBA injury report, printed 6:15 PM ET)", "Missed his team's last game"]]);
+  assert.ok(a.note.startsWith(STATUS_NOTE));
+  assert.ok(!/\b(yes|no|will play|is playing)\b/i.test(JSON.stringify(a)));
+  assert.equal(ask({ players: ["Bo Heat"] }).tables[0].rows[0][1], "Questionable (NBA injury report)");
+  assert.equal(ask({ players: ["Ben Beta"] }).tables[0].rows[0][1], "His team had not sent its NBA report yet");
+  assert.equal(ask({ players: ["Cy Gamma"] }).tables[0].rows[0][1], "Not listed (ESPN's injury list)");
+  assert.deepEqual(ask({ players: ["Dee Delta"] }).tables[0].rows[0].slice(1), ["Out (ESPN's injury list)", "Missed his team's last 3 games"]);
+  // a team, or nobody named: everyone on the page who is listed or has missed games
+  const heat = ask({ teams: ["Heat"] });
+  assert.equal(heat.title, "Injury report: Heat");
+  assert.deepEqual(heat.tables[0].rows.map((r) => r[0]), ["Al Alpha, Heat", "Bo Heat, Heat"]);
+  assert.equal(ask({}).tables[0].rows.length, 3);
+  assert.deepEqual(ask({ teams: ["Lakers"] }).tables[0].rows, [["No player on the page is listed", "", ""]]);
+  assert.equal(ask({ players: ["Nobody Here"] }).code, "not_found");
 });
 
 test("model against the line: the largest differences both ways, in one table, with the fixed note", () => {
