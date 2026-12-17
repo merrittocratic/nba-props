@@ -309,6 +309,12 @@ def player_row(r, lines: dict, early: dict, has_why: bool) -> dict:
         out["u"] = {
             k: [int(getattr(r, f"{c}_cur_{q}")) for q in LEVELS] for k, c in PAGE_STATS.items()
         }
+        # what the move added, unrounded: the question box orders teammates by it and shows it,
+        # since the whole numbers above hide a move of under half a point
+        moved = {k: getattr(r, f"{c}_shift", None) for k, c in PAGE_STATS.items()}
+        out["d"] = {
+            k: round(float(v), 1) for k, v in moved.items() if v is not None and pd.notna(v)
+        }
         names = r.teammates_out.split("; ")
         out["wo"] = [n.split()[-1] if len(n.split()) > 1 else n for n in names]
     rstate = _text(getattr(r, "report_state", ""))

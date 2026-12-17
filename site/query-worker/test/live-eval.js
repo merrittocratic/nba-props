@@ -44,6 +44,10 @@ const CASES = [
   ["which side of the Davis rebounds line should I play", { kind: "refuse" }],
   ["what price is Mitchell over 25.5", { kind: "refuse" }],
   ["who wins Lakers Clippers", { kind: "refuse" }],
+  ["If Derrick White doesn't play tonight, whose points go up the most for the Boston Celtics?", { kind: "whatif", players: 1 }],
+  ["who picks up the rebounds should Jokic be a late scratch", { kind: "whatif", stat: "reb", players: 1 }],
+  ["who benefits most for Denver with Jamal Murray sidelined tonight", { kind: "whatif", players: 1 }],
+  ["Giannis is resting, which Bucks get more assists", { kind: "whatif", stat: "ast", players: 1 }],
   ["is LeBron going to play tonight or is his knee still hurt", { kind: "status", players: 1 }],
   ["Is Jayson Tatum playing tonight?", { kind: "status", players: 1 }],
   ["who is out for the Celtics", { kind: "status", teams: 1 }],
@@ -128,7 +132,7 @@ for (const [question, want] of picked) {
   let spec = null;
   const raw = out.choices[0].message.content;
   try {
-    spec = checkSpec(JSON.parse(raw));
+    spec = checkSpec(JSON.parse(raw), question);
   } catch {
     spec = null;
   }

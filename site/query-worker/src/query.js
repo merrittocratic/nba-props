@@ -33,7 +33,7 @@ export const CHANCES = {
 
 const RANGE_BY = ["middle", "high", "low", "spread"];
 export const BY = [...RANGE_BY, ...Object.keys(CHANCES)];
-export const KINDS = ["rank", "player", "gap", "status", "refuse"];
+export const KINDS = ["rank", "player", "gap", "status", "whatif", "refuse"];
 export const MAX_LIMIT = 10;
 export const DEFAULT_LIMIT = 5;
 export const MIN_GAP_ROWS = 3;
@@ -76,6 +76,11 @@ export const SYSTEM_PROMPT = [
   "  active, resting or on the injury report, or who is out or injured for a team or tonight.",
   "  Put any named players in players and any named teams in teams. Not for a question about",
   "  a stat, a range or a chance.",
+  '- "whatif": the visitor asks what happens to teammates when a player does not play: if he',
+  "  sits, rests, is out or misses the game, who gains, whose numbers go up, how a team does",
+  "  without him (if White is out whose points go up, who benefits with Tatum out, Celtics",
+  "  without Brown). Put the player who would be missing in players, the stat asked about in",
+  "  stat, any team in teams. Whether a player is in fact playing is kind status.",
   '- "refuse": anything else. That includes: what to bet or play, picks, locks, best bets,',
   "  parlays, which side of a line to take, over or under advice, prices or payouts, any",
   "  sportsbook, why a player is hurt or when he returns, other news, game winners, scores,",
@@ -100,12 +105,13 @@ export const SYSTEM_PROMPT = [
   "  a10: 10 or more assists. t3: 3 or more threes. dd: double-double. td: triple-double.",
   "  These go in by, never in stat. When the visitor names one of these exact marks (score",
   "  30, 10 assists, 3 threes, a double-double), by is that chance, not middle.",
-  '- "none" for kind player, gap, status or refuse.',
+  '- "none" for kind player, gap, status, whatif or refuse.',
   "A question about a mark that is not in that list (25 points, 8 assists) is kind player if a",
   "player is named and kind rank by middle of that stat if not.",
   "",
   'order: "desc" for most, highest, best, and for the highest or safest floor; "asc" for',
-  '  fewest, lowest, narrowest, most certain. "none" for kind player, gap, status or refuse.',
+  '  fewest, lowest, narrowest, most certain. "none" for kind player, gap, status, whatif or',
+  "  refuse.",
   "players: the player names exactly as the visitor wrote them (empty if none). A nickname or",
   "  initials for a player (Wemby, Steph, SGA, KD, Joker, the Greek Freak) is a player name:",
   "  copy it as written, and the kind is player or status, never rank.",
@@ -133,6 +139,14 @@ export const TEXT = {
   no_lines:
     "The books have not posted a line for that yet, so there is nothing to set our estimate " +
     "beside. Books usually post player lines the evening before a game or that morning.",
+  what_if:
+    "This box can show how a team's ranges moved for a player the injury report lists out. " +
+    "Name the player, as in \"whose points go up with\" and his name, then \"out\". It cannot " +
+    "work out a what-if for a player who is expected to play.",
+  what_if_playing:
+    "That player is not listed out for his next game on the page, so the ranges there assume he " +
+    "plays. This box cannot work out a what-if for a player who is expected to play. When the " +
+    "injury report lists him out, ask again and it shows how his teammates' ranges moved.",
   other_day:
     "This box answers for the next day of games on the page. For other days, use the day " +
     "buttons at the top of the page.",
@@ -148,7 +162,7 @@ export const TEXT = {
 const BETTING = new RegExp(
   "\\b(bet|bets|betting|bettor|wager|wagers|parlay|parlays|sportsbook|sportsbooks|" +
     "bookie|bookmaker|draftkings|fanduel|betmgm|caesars|prizepicks|underdog|bet365|" +
-    "espn bet|fanatics|pointsbet|hard rock|lock|locks|best pick|picks|bankroll|" +
+    "espn bet|fanatics|pointsbet|hard rock|lock|locks|best pick|picks(?! up)|bankroll|" +
     "moneyline|money line|units?|juice|vig|payout|payouts|cash out|hammer|fade|" +
     "take the (over|under)|over or under|" +
     "should i (take|play|bet|go)|(put|lay) (my )?money)\\b",
@@ -160,6 +174,27 @@ const OTHER_DAY = new RegExp(
     "(on |next |this |last )(monday|tuesday|wednesday|thursday|friday|saturday|sunday))\\b",
   "i",
 );
+
+// A what-if ("if White doesn't play, whose points go up", "the Celtics without Brown"). The
+// model should file it as kind whatif; where it files it as a rank or a player instead, this
+// pattern puts it right in checkSpec. Seen 2026-12-16: such a question was answered with the
+// team's plain points ranking, the player asked about included. "Tell me if Curry is out" is a
+// status question and is left alone.
+const ABSENT =
+  "(doesnt|does not|didnt|did not|isnt|is not|wont|will not|cant|can not|cannot|were not|" +
+  "werent|was not|wasnt) (play|playing|go|suit up|start|starting|available|active)|" +
+  "(sits|sat|rests|misses|is out|was out|were out|is ruled out|gets ruled out|is scratched|" +
+  "is sidelined|is hurt|is injured|is inactive|starts|comes off the bench)";
+const WHAT_IF = new RegExp(
+  "\\b(without|with no)\\b|\\bif\\b.*\\b(" + ABSENT + ")\\b|\\b(with|when)\\b.*\\b(sidelined|ruled out|out)$",
+  "i",
+);
+const ASKS_IF = /\b(tell me|let me know|know|check|see|wonder|wondering|ask|asking|sure) if\b/i;
+
+export function looksWhatIf(question) {
+  const plain = String(question || "").replace(/['\u2019]/g, "").replace(/[?.!\s]+$/, "");
+  return WHAT_IF.test(plain) && !ASKS_IF.test(plain);
+}
 
 export function prefilter(question) {
   if (BETTING.test(question)) return "refuse";
@@ -190,10 +225,17 @@ function cleanList(v, max) {
 // The model's object, checked field by field against the allowed values. Returns a clean spec
 // or null. The names it carries are folded to plain lower-case letters and used only to look
 // players and teams up; they are never shown.
-export function checkSpec(raw) {
+export function checkSpec(raw, question) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   if (!KINDS.includes(raw.kind)) return null;
   if (raw.kind === "refuse") return { kind: "refuse" };
+  if (raw.kind === "whatif" || (looksWhatIf(question) && ["rank", "player", "gap"].includes(raw.kind))) {
+    const who = cleanList(raw.players ?? [], MAX_NAMES);
+    if (who === null) return null;
+    const stat = Object.hasOwn(STATS, raw.stat) ? raw.stat : "pts";
+    const limit = Number.isInteger(raw.limit) && raw.limit > 1 ? Math.min(MAX_LIMIT, raw.limit) : DEFAULT_LIMIT;
+    return { kind: "whatif", stat, players: who, limit };
+  }
   if (raw.kind === "status") {
     const who = cleanList(raw.players ?? [], MAX_NAMES);
     const where = cleanList(raw.teams ?? [], MAX_NAMES);
@@ -220,6 +262,9 @@ export function checkSpec(raw) {
   if (raw.kind === "gap" && players.length) return { kind: "player", stat, players };
   // never fewer than three rows: one name alone under "biggest gap" would read as a pick
   if (raw.kind === "gap") return { kind: "gap", stat: stat ?? "pts", teams, limit: Math.max(MIN_GAP_ROWS, limit) };
+  // "KD vs Luka" sometimes comes back as kind rank with both names (seen 2026-12-17): two named
+  // players set against each other is a player question
+  if (raw.kind === "rank" && players.length >= 2 && !teams.length) return { kind: "player", stat, players };
   // "who will have 10 assists" sometimes comes back as kind player with no name: it is a rank
   if (raw.kind === "player" && players.length) return { kind: "player", stat, players };
   if (raw.kind === "player" && stat === null && by === null) return null;
@@ -558,6 +603,67 @@ function runGap(spec, data) {
   };
 }
 
+export const WHAT_IF_NOTE =
+  "Usual is our model's middle estimate before the injury list was read; the other column is " +
+  "what the page shows now. Change is what our model moved him by, before rounding; it is " +
+  "small on average, under a point. Every estimate is also lowered slightly once a list is " +
+  "in use, so a player can show a small drop.";
+export const WHAT_IF_BARE =
+  "These ranges already allow for the listed absence. For this game the page does not hold a " +
+  "with-and-without comparison, so the table shows the team's current ranges.";
+
+// "If White is out, whose points go up": answered only for a player the page has listed out.
+// His teammates' rows hold the range before the move ("u") beside the range shown ("s") and
+// the surnames of the teammates out ("wo"); the table is those two, largest rise first. Rows
+// from the game-day forecast have no "u" (the absence is inside the forecast): there the
+// team's current ranges are shown, without him, and the note says so.
+function runWhatIf(spec, data) {
+  if (spec.players.length !== 1) return { ok: false, code: "what_if" };
+  const who = findPlayer(spec.players[0], data);
+  if (!who) return { ok: false, code: "not_found" };
+  if (!listedOut(who)) return { ok: false, code: "what_if_playing" };
+  const game = data.games.find((g) => g.id === who.g);
+  const mates = data.players.filter(
+    (p) => p.g === who.g && p.t === who.t && p !== who && p.s && p.s[spec.stat] && !listedOut(p),
+  );
+  if (!mates.length) return { ok: false, code: "no_games" };
+  const unit = STATS[spec.stat][1];
+  const surname = who.n.split(" ").pop();
+  const moved = mates.filter((p) => p.u && p.u[spec.stat] && (p.wo || []).includes(surname));
+  const games = game ? [game] : [];
+  if (moved.length) {
+    // "d" is the unrounded move (pages built since 2026-12-17); without it, the whole numbers
+    const exact = moved.every((p) => p.d && typeof p.d[spec.stat] === "number");
+    const rows = moved
+      .map((p) => [p, exact ? p.d[spec.stat] : p.s[spec.stat][2] - p.u[spec.stat][2]])
+      .sort((a, b) => b[1] - a[1] || b[0].s[spec.stat][2] - a[0].s[spec.stat][2] || a[0].n.localeCompare(b[0].n))
+      .slice(0, spec.limit)
+      .map(([p, d]) => [
+        p.n,
+        String(p.u[spec.stat][2]),
+        String(p.s[spec.stat][2]),
+        exact ? signed(d) : (d > 0 ? "+" : "") + d,
+        range(p.s[spec.stat]),
+      ]);
+    return {
+      ok: true,
+      title: nick(who.t) + " " + unit + " with " + who.n + " listed out",
+      tables: [{ columns: ["Player", "Usual middle", "Middle now", "Change", "8 in 10 range now"], rows }],
+      note: WHAT_IF_NOTE + " " + footer(data, games),
+    };
+  }
+  const rows = mates
+    .sort((a, b) => b.s[spec.stat][2] - a.s[spec.stat][2] || a.n.localeCompare(b.n))
+    .slice(0, spec.limit)
+    .map((p) => [p.n, String(p.s[spec.stat][2]), range(p.s[spec.stat])]);
+  return {
+    ok: true,
+    title: nick(who.t) + " " + unit + " with " + who.n + " listed out",
+    tables: [{ columns: ["Player", "Middle", "8 in 10 range"], rows }],
+    note: WHAT_IF_BARE + " " + footer(data, games),
+  };
+}
+
 // The answer to a checked spec: {ok: true, title, tables, note} or {ok: false, code}.
 export function run(spec, data) {
   if (!spec) return { ok: false, code: "unclear" };
@@ -567,6 +673,7 @@ export function run(spec, data) {
   }
   if (spec.kind === "gap") return runGap(spec, data);
   if (spec.kind === "status") return runStatus(spec, data);
+  if (spec.kind === "whatif") return runWhatIf(spec, data);
   return spec.kind === "player" ? runPlayer(spec, data) : runRank(spec, data);
 }
 

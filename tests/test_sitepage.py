@@ -65,7 +65,7 @@ def test_lines_early_number_and_player_cut(tmp_path):
     rows = two_teams()
     rows[1] |= {"injury_listed": True, "injury_status": "Out", "injury_out": True,
                 "missed_last": 3.0}  # fmt: skip
-    rows[2] |= {"teammates_out": "Devin Vassell; Nene"}
+    rows[2] |= {"teammates_out": "Devin Vassell; Nene", "pts_shift": 0.84, "minutes_shift": -0.45}
     lines = {"now_utc": NOW.isoformat(), "rows": [line_row("1"), line_row("1", "ptsreb")],
              "games": [{"espn_game_id": "g1", "books": 3}]}  # fmt: skip
     make_build(tmp_path, rows, lines)
@@ -84,6 +84,7 @@ def test_lines_early_number_and_player_cut(tmp_path):
     assert tatum["e"] == {"v": 27, "d": 2, "o": 24.5, "n": 2, "t": "2026-12-10T19:00:00+00:00"}
     wemby = data["players"][0]
     assert wemby["wo"] == ["Vassell", "Nene"] and "u" in wemby and "m" not in wemby
+    assert wemby["d"] == {"pts": 0.8, "min": -0.5}  # the unrounded move, where the forecast has it
     seen = line_row("1")["snapshot_utc"]
     assert data["games"][0]["lines"] == {"n": 3, "ts": {"pts": seen, "pr": seen}}
     data, _ = sitepage.build(tmp_path, NOW, per_team=10)

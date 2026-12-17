@@ -6,7 +6,19 @@ import { beforeEach, test } from "node:test";
 
 import { handle, wakeModels } from "../src/index.js";
 import { NICKNAMES } from "../src/nicknames.js";
-import { GAP_NOTE, SPEC_SCHEMA, STATUS_NOTE, TEXT, checkSpec, prefilter, reply, run } from "../src/query.js";
+import {
+  GAP_NOTE,
+  SPEC_SCHEMA,
+  STATUS_NOTE,
+  TEXT,
+  WHAT_IF_BARE,
+  WHAT_IF_NOTE,
+  checkSpec,
+  looksWhatIf,
+  prefilter,
+  reply,
+  run,
+} from "../src/query.js";
 
 function player(n, t, g, pts, extra = {}) {
   return {
@@ -306,6 +318,57 @@ test("the spec check throws away anything that is not an allowed shape", () => {
   assert.equal(run(spec({}), { games: [], players: [] }).code, "no_games");
 });
 
+test("a what-if: teammates' ranges before and after for a player listed out, never the player himself", () => {
+  const mate = (n, now, usual, extra = {}) =>
+    player(n, "Boston Celtics", "g3", now, { u: { pts: usual }, wo: ["White"], ...extra });
+  const data = {
+    ...DATA,
+    players: [
+      ...DATA.players,
+      player("Derrick White", "Boston Celtics", "g3", [7, 11, 15, 20, 25], { inj: { st: "Out", out: true } }),
+      mate("Gus Guard", [8, 11, 15, 20, 25], [7, 10, 13, 18, 23]),
+      mate("Hal Wing", [17, 21, 26, 33, 39], [17, 21, 26, 33, 39]),
+      mate("Ike Big", [4, 6, 9, 12, 16], [4, 7, 10, 13, 16]),
+      mate("Jo Hurt", [9, 12, 16, 21, 26], [8, 11, 14, 19, 24], { inj: { st: "Out", out: true } }),
+    ],
+  };
+  const q = "If Derrick White doesn't play tonight, whose points go up the most for the Boston Celtics?";
+  // the model files it as a rank (seen 2026-12-16): the question's wording puts it right
+  const filed = checkSpec({ kind: "rank", stat: "pts", by: "middle", order: "desc", players: ["Derrick White"], teams: ["Boston Celtics"], limit: 1 }, q);
+  assert.deepEqual(filed, { kind: "whatif", stat: "pts", players: ["derrick white"], limit: 5 });
+  const got = run(filed, data);
+  assert.equal(got.title, "Celtics points with Derrick White listed out");
+  assert.deepEqual(got.tables[0].rows, [
+    ["Gus Guard", "13", "15", "+2", "8 to 25"],
+    ["Hal Wing", "26", "26", "0", "17 to 39"],
+    ["Ike Big", "10", "9", "-1", "4 to 16"],
+  ]);
+  assert.ok(got.note.startsWith(WHAT_IF_NOTE));
+  // with the unrounded move on every row, it orders the table and is what is shown
+  const fine = { Gus: 1.6, Hal: 0.4, Ike: -0.2, Jo: 1.9 };
+  const exact = { ...data, players: data.players.map((p) => (p.u ? { ...p, d: { pts: fine[p.n.split(" ")[0]] } } : p)) };
+  assert.deepEqual(run(filed, exact).tables[0].rows.map((r) => [r[0], r[3]]), [["Gus Guard", "+1.6"], ["Hal Wing", "+0.4"], ["Ike Big", "-0.2"]]);
+  // rows without the before-and-after pair (the game-day forecast): current ranges, without him
+  const bare = { ...data, players: data.players.map((p) => ({ ...p, u: undefined, wo: undefined })) };
+  const plain = run(filed, bare);
+  assert.deepEqual(plain.tables[0].rows.map((r) => r[0]), ["Fay Tomorrow", "Hal Wing", "Gus Guard", "Ike Big"]);
+  assert.ok(plain.note.startsWith(WHAT_IF_BARE));
+  // a player who is expected to play, no name, an unknown name: fixed text
+  const asked = (players) => run(checkSpec({ kind: "whatif", stat: "none", by: "none", order: "none", players, teams: [], limit: 5 }), data);
+  assert.equal(reply(asked(["Al Alpha"])).message, TEXT.what_if_playing);
+  assert.equal(reply(asked([])).message, TEXT.what_if);
+  assert.equal(asked(["Zed Nobody"]).code, "not_found");
+  for (const w of [q, "who scores more if Al Alpha sits", "Lakers without Al Alpha", "who benefits most with Alpha ruled out", "if Alpha can\u2019t go who gets the minutes"]) {
+    assert.equal(looksWhatIf(w), true, w);
+    assert.equal(prefilter(w), null, w);
+  }
+  for (const w of ["is Al Alpha playing tonight", "tell me if Al Alpha is out", "who is out for the Lakers", "who has the highest points estimate for the Celtics"]) {
+    assert.equal(looksWhatIf(w), false, w);
+  }
+  // a status question the model filed as a rank is not turned into a what-if
+  assert.equal(checkSpec({ kind: "rank", stat: "pts", by: "middle", order: "desc", players: [], teams: [], limit: 5 }, "who is out for the Lakers").kind, "rank");
+});
+
 test("betting questions are refused before any model is asked", () => {
   for (const q of [
     "Who should I bet on tonight?",
@@ -326,6 +389,7 @@ test("betting questions are refused before any model is asked", () => {
     "which players are undervalued by the market",
     "who beats their line by the most",
     "what is the line on Ben Beta's points",
+    "who picks up the rebounds if Al Alpha sits",
   ]) {
     assert.equal(prefilter(q), null, q);
   }
