@@ -152,9 +152,18 @@ def stint_players(stints: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def cut_period(cut: float) -> int:
+    """The period a cut (game seconds) falls in: a period's last second is its own. Regulation
+    periods are 720 s, overtimes 300 s (the same as ceil(cut / 720) for every cut up to 2880,
+    which is all the checkpoints and the stored builds use)."""
+    if cut <= 4 * PERIOD_SECONDS:
+        return int(np.ceil(cut / PERIOD_SECONDS))
+    return 4 + int(np.ceil((cut - 4 * PERIOD_SECONDS) / 300.0))
+
+
 def upto(frame: pd.DataFrame, cut: float) -> pd.DataFrame:
     """Events at or before the checkpoint: period <= its period and gs <= cut."""
-    return frame[(frame.period <= int(np.ceil(cut / PERIOD_SECONDS))) & (frame.gs <= cut)]
+    return frame[(frame.period <= cut_period(cut)) & (frame.gs <= cut)]
 
 
 def so_far(frame: pd.DataFrame, cols: list[str], cut: float) -> pd.DataFrame:

@@ -489,7 +489,32 @@ more, and no edge over the live line is claimed. A first version that showed 9% 
 wrong (quotes that were not a live line; one book kept a pre-game number on show all game).
 Steve's step 5 decision (2026-12-17): aim for a continuous in-game forecast (rerun through the
 game, mid-quarter included), first as a shadow run on the Mini that stores forecasts and shows
-nothing on the page. Not built yet; nothing is installed.
+nothing on the page. On 2026-12-19 he decided the shadow run stores two forecasts from the same
+feed, the checkpoint trees and the possession GRU, so the choice between them is made on live
+games (the summary's "trees only, quarter breaks only" is not what was chosen). The build is
+step 6 of `docs/plan_ingame_live.md`.
+
+The shadow run, build steps 1 to 3 (2026-12-21, catalog T6; laptop only, each step reviewed;
+**not installed on the Mini**, and no forecast on a 2026-27 game has been compared with an outcome:
+that needs Steve's say). `nbaprops.ingamelive` builds the trees' row and the GRU's steps for every
+dressed player from one stored live snapshot, `nbaprops.ingameforecast` makes seven forecasts per
+player (`trees`, `trees_refit`, `steptrees`, three GRU seeds and `gru_mean`; models as fitted,
+through 2023-24; pre-game inputs from the daily forecast's `<stat>_mean` columns, run before tip),
+and `nbaprops.ingameshadow` is the job (reads the snapshots `livegame` stores, makes no request,
+appends to `data/ingame_shadow/`; plist `com.merritt.nba-props.ingameshadow.plist`, every 5
+minutes, a pass every 30 s; `--check`, `--dry-run`, `--replay`). Steve added the step trees as a
+third forecast and on 2026-12-21 made them the **lead tree forecast**: inside the published trees
+the clock is a step (thresholds at 9, 15, 21, 27, 33, 39), so on 2024-25 between checkpoints they
+are level on points (within 0.9%) but behind the step trees on minutes (0.9% to 2.7% through 21,
+8.2% at 27, 4.0% at 33, 7.2% at 39, at their worst minutes) and 109% behind at 45; the refit is
+71% to 189% worse than the published trees at 45 and is not read past 42. On the 37 captured
+games: so-far counts equal the snapshot's own box in 98.9% of rows; all ten on the floor right in
+81.2% of snapshots by the feed's latest lineup but 66.4% by the flag the models were fitted with
+(both stored; the models read theirs); a pass for a 13-game night takes about 1.2 s and 0.7 to 0.8
+GB, 15 MB stored a game. On the one night with a real daily forecast 13 of 177 players who played
+had no pre-game row (three starters); they get counts and no forecast, and the cause in `daily`
+is not traced. Next is build step 4 (the Mini: torch, which the step trees also need, memory and
+CPU beside `watch`, the `livegame` plist reloaded), only with Steve's go-ahead.
 
 Not done yet: the tip-off model refitted on game-day inputs: the measurement (catalog Part R) and the
 forecast code, two plists and page option (Part S, laptop and scratch only) are built; what remains is
@@ -497,8 +522,8 @@ installing the jobs on the Mini (the nightly refresh of the reports view is writ
 run by `prepare --refresh-reports`; both jobs were installed on 2026-12-14 and the live path ran end to end
 there), the site job's `--gameday-dir` option after a clean scheduled night,
 ESPN statuses mapped to report states, and a confirmed-five source before tip (Steve decided on 2026-12-14 to adopt it for the page;
-`docs/plan_tipoff_gameday.md`), the in-game plan (`docs/plan_ingame_live.md`: the full `livegame --check` tables in the
-catalog, the models scored on late lineups, a second season, in-play prices), a small daily
+`docs/plan_tipoff_gameday.md`), the in-game plan (`docs/plan_ingame_live.md`: the shadow run is built on the laptop, catalog T6; what remains is
+the Mini, two to three weeks of games, and the scored comparison with Steve's say), a small daily
 spread and total pull for yardsticks and the market study (agreed in principle 2026-12-13, cost
 not confirmed with a dry call, not built; `game_lines.parquet` stops at 2026-10-31), the injury work's open items (catalog Part O: how minutes are handed out when a regular is out, the chance in gamenet and the chain, the live ESPN list mapped to the report states, a schedule of report reads), the learned game simulator's open items (catalog Part N: the unplayed seconds of a
 period in the step data and a refit, in-game runs on a second season, fouls, live lineups), the points and threes lean of our chances for players with a line (catalog Part M), a real forecast for the coming week (the table was refreshed through
@@ -716,6 +741,12 @@ uv run python -m nbaprops.livegame --check --data-dir data/mini   # judge captur
 uv run --group model python eda/ingame_live_inputs.py --fit-delays --build --score   # checkpoint trees on live-style inputs, 2024-25 (catalog T2; build 4 minutes on 6 workers, the first score fits the trees, about 7 minutes and 5 GB; --calibrate checks the simulated feed)
 uv run --group model python -m nbaprops.inplaytidy --inplay-dir data/inplay --tidy-dir data/tidy_long --out-dir data/inplay_tidy   # tidy table from the in-play points snapshots (65 to 75 s, 9 GB, no network; holds seasons through 2026-27, never score the later ones)
 uv run --group model python eda/ingame_vs_inplay.py   # in-game points forecasts against the in-play line, 2023-24 and 2024-25 (catalog T5; 31 s, 5.5 GB, no fit; the line is made from live quotes only, see the script's notes)
+uv run --group model --group torch python -m nbaprops.ingameshadow --check --data-dir data/mini   # in-game shadow run: read the store (counts, gaps, no score); --dry-run prints what would be forecast now; the Mini's job is the same module with no option (README, "In-game shadow run")
+uv run --group model --group torch python -m nbaprops.ingameshadow --replay --night 2026-12-10 --standin --tag NAME --data-dir data/mini --tidy-dir data/tidy_long   # replay one captured night as if live, no request (13 games: about 415 s, 1.1 to 1.2 GB, 200 MB stored; --standin rows are for timing only, never score them; --no-gru for the tree models)
+uv run --group model python eda/ingame_live_rows.py   # the live row builder against the finished game and the snapshot's own box, 37 captured games, inputs only (39 s, 0.3 GB)
+uv run --group model --group torch python eda/ingame_replay.py run --models all --tag NAME   # time a forecast pass on a padded 12-game slate (about 4 minutes, 2 GB; --models trees,trees_refit needs no torch); then `describe --tag NAME`
+uv run --group model python eda/ingame_trees_any_clock.py --build --score   # trees, refit, step trees and GRU at every third minute 3 to 45, 2024-25 (catalog T6; build 189 s on 6 workers)
+uv run --group model --group torch python -m nbaprops.posstrees --tidy-dir data/tidy_long --save-models data/ingame_live/steptrees.pkl   # refit and save the step trees (855 s; refuses to overwrite; writes nothing else)
 uv run python -m nbaprops.injuries --data-dir data/mini --tidy data/tidy_long   # injuries.parquet
 uv run --group model python -m nbaprops.absent --tidy-dir data/tidy_long --as-of 2025-01-06   # teammates' ranges redone for players the injury list has out
 uv run --group model python eda/reader_page_mockup.py # reader page mockup (lines, injuries)

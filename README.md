@@ -1154,6 +1154,88 @@ are not in yet (catalog Part E9). To use the tuned settings:
 uv run --group model python -m nbaprops.statmodel --tidy-dir data/tidy_long --validation-only --kept --tuned data/tidy_long/tuned_settings.json
 ```
 
+## In-game shadow run (`nbaprops.ingameshadow`)
+
+A shadow run (plan_ingame_live.md, step 6): while games are on, the Mini forecasts every
+player's final minutes, points, rebounds, assists and threes from the live game summaries the
+capture (`nbaprops.livegame`) already stores, from seven models, and appends the forecasts to
+`data/ingame_shadow/`. **Nothing reaches the page, no line is read, no request of any kind is
+made** (not ESPN, not the Odds API), **and no score is computed from what it stores without
+Steve's say**: the games are 2026-27, a test season. The job never opens a summary tagged `final`,
+skips a summary under a live tag that already holds the finished game (ESPN's status, or an
+"End Game" play), and stores no outcome column. The counts so far of a game's last reads are close
+to its final box score by nature (4 of the 37 captured games have a live snapshot at 0.0 of the
+fourth quarter).
+
+How it runs. A separate job from the capture (a failure here cannot stop the capture; it holds
+no lock the capture, the refresh or the game-day jobs use, only its own `.ingameshadow.lock`).
+launchd starts it every 5 minutes (minutes 2, 7, ...; the capture runs at 0, 5, ...); each start
+loops for 295 seconds, a pass every 30 seconds, forecasting the newest snapshot of each game
+that it has not forecast yet, and exits 0 at once, before it loads a model, when no game is in
+progress (a game is in progress while its newest live snapshot is under 45 minutes old and no
+final one is stored; `state.json` keeps each game's newest snapshot time, so a start that falls
+between two snapshots still sees the game). One long start-up per 5 minutes (1.2 to 1.7 s) and a pass of 1 to 2 s
+(measured on the laptop, 12-game slate) beat a process per pass (3 to 5 s).
+
+Models: `trees` (the published checkpoint trees at the feed's own clock), `trees_refit` (the
+refit between checkpoints, ranges fitted on stale rows), `steptrees`, `gru_s42`, `gru_s43`,
+`gru_s44` and `gru_mean` (the possession GRUs; the mean is the sorted average of the three
+seeds' quantiles). Used as fitted, through 2023-24. Without torch, or with `--no-gru`, only the
+tree models run (`--no-gru` keeps the step trees if torch is installed); the log says which
+models were dropped and `versions.jsonl` records it. Pre-game inputs come from the most recent
+daily forecast (`data/site_build/archive` and `forecast.parquet`) run before the game's tip, the
+`<stat>_mean` columns (before the absence shift); a player with no row there is read as
+`no_pregame` (his counts are stored, no forecast is made) and the log says so.
+
+What it stores, under `--out-dir` (default `<data-dir>/ingame_shadow`): one parquet part per
+read, `<game id>/live_<snapshot stem>.parquet`, written atomically and never rewritten; rows are
+(player, model) with the 19 quantiles (5% to 95%) of the final total for each of the five
+targets (`final_pts_q05` ... `final_fg3m_q95`; the rest of the game is final minus `so_far_*`),
+the counts so far, the feed clock, the snapshot's fetch time (`read_time`), when the forecast was
+made, the range table used, `kind` (appeared, listed, no_pregame), `past_scored` (the clock is
+past minute 42, outside what was scored), `overtime`, the five pre-game inputs and the daily
+forecast they came from (`pre_source`, `pre_as_of`, `pre_run_at`) and a hash of the model files
+and of the code. `reads.jsonl`, `passes.jsonl`, `versions.jsonl` and `state.json` sit beside the
+parts. Size (13 games of one night, replayed on the laptop): about 15 MB a game and 200 MB a
+night, so about 2 to 3 GB for 150 games. Read a game with `pd.read_parquet("data/ingame_shadow/<game id>")`.
+
+Copy to the Mini first (one time, about 49 MB, nothing is overwritten; written, not run unless
+Steve says): `scripts/push-ingameshadow-to-mini.sh` lists, `--go` copies
+`data/ingame_shadow_models/`. Nothing else comes from the laptop: the code comes by git, the
+pre-game inputs from the Mini's own daily forecast, the snapshots from its own capture. The
+`model` and `torch` dependency groups must install there (`uv run --group model --group torch
+python -c "import torch"`); if torch is ruled out, edit the plist (its header says how) so only the
+tree models run, and replay the GRUs on the laptop from the same stored snapshots
+(`--replay`). The livegame plist must be loaded for there to be snapshots (it was unloaded on
+2026-12-13). Memory of a live pass beside the game-day `watch` is unmeasured on the Mini (laptop:
+0.7 to 0.8 GB for all models).
+
+Install, on the Mini, from the repo root:
+
+```sh
+mkdir -p data/logs   # launchd won't create the log dir
+sed -e "s|__REPO__|$PWD|g" -e "s|__HOME__|$HOME|g" \
+    deploy/launchd/com.merritt.nba-props.ingameshadow.plist \
+    > ~/Library/LaunchAgents/com.merritt.nba-props.ingameshadow.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.merritt.nba-props.ingameshadow.plist
+launchctl print gui/$(id -u)/com.merritt.nba-props.ingameshadow       # verify
+launchctl kickstart gui/$(id -u)/com.merritt.nba-props.ingameshadow   # run it now
+launchctl bootout gui/$(id -u)/com.merritt.nba-props.ingameshadow     # unload
+```
+
+Output goes to `data/logs/ingameshadow.log`. Look at the store with
+`uv run python -m nbaprops.ingameshadow --check` (counts, games, reads per game, gaps between
+reads, rows by model and kind, snapshots stored but not forecast, the share past minute 42; no
+score, no outcome). `--dry-run` prints what would be forecast now and writes nothing.
+
+On the laptop, after `scripts/pull-from-mini.sh`: `--replay --night DATE --tag NAME` runs the same
+pass over the stored snapshots of a past night (the ET date of a game's first snapshot; `all` for
+every night) on a simulated clock and writes `replay-NAME_<stem>.parquet` parts beside the live
+ones, marked `source = replay`; it never touches live parts or `state.json`. `--standin` (laptop
+only) fills a missing pre-game input from the earliest archived daily forecast, else a player's
+last 2024-25 walk-forward prediction, and labels every row; those rows exercise the code and
+time it, they are not pre-game inputs.
+
 ## Question box (`site/query-worker`)
 
 A plain-English question box for the NBA page: "who has the best chance of 30 points tonight?",

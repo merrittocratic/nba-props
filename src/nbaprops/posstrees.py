@@ -239,13 +239,21 @@ def fit_target(target: str, d: dict, j: int, verbose: bool = True):
 def rest_quantiles(model, d: dict, j: int, fv: np.ndarray, bv: np.ndarray) -> np.ndarray:
     """(n, 19) quantiles of the REST amount at the validation rows: ranges from the
     calibration games' misses, per time band and fifth of the middle."""
-    f_cal, y_cal, b_cal = d["calib"]
-    mid_cal = igm.predict_trees(model, f_cal)
-    ranges = igm.fit_ranges(b_cal, mid_cal, y_cal[:, j].astype(float))
+    ranges = calib_ranges(model, d, j)
     return igm.apply_ranges(ranges, bv, igm.predict_trees(model, fv))
 
 
-def run(tidy: Path, k: int) -> tuple[pd.DataFrame, dict]:
+def calib_ranges(model, d: dict, j: int) -> dict:
+    """The residual-quantile tables {band: (edges, table, pooled)} of one target's trees, from
+    the calibration games' misses (what rest_quantiles applies)."""
+    f_cal, y_cal, b_cal = d["calib"]
+    mid_cal = igm.predict_trees(model, f_cal)
+    return igm.fit_ranges(b_cal, mid_cal, y_cal[:, j].astype(float))
+
+
+def run(tidy: Path, k: int, keep: dict | None = None) -> tuple[pd.DataFrame, dict]:
+    """Fit, calibrate and predict. `keep`, if given, is filled with {"models": {target: trees},
+    "ranges": {target: {band: ...}}} so the caller can save them."""
     t0 = time.time()
     d = training_data(tidy, k)
     n = {p: len(v[0]) for p, v in d.items()}
@@ -260,7 +268,11 @@ def run(tidy: Path, k: int) -> tuple[pd.DataFrame, dict]:
         model, secs = fit_target(target, d, j)
         info["trees"][target] = int(model.n_iter_)
         info["seconds"][target] = secs
-        rq = rest_quantiles(model, d, j, fv, bv)
+        ranges = calib_ranges(model, d, j)
+        if keep is not None:
+            keep.setdefault("models", {})[target] = model
+            keep.setdefault("ranges", {})[target] = ranges
+        rq = igm.apply_ranges(ranges, bv, igm.predict_trees(model, fv))
         fq = so[:, j][:, None] + rq
         for qi, qn in enumerate(Q_NAMES):
             cols[f"{MODEL}__{target}__{qn}"] = fq[:, qi].astype(np.float32)
@@ -289,17 +301,76 @@ def add_to_predictions(tidy: Path, new: pd.DataFrame) -> pd.DataFrame:
     return merged
 
 
+def compare_stored(tidy: Path, new: pd.DataFrame) -> None:
+    """Largest and mean absolute difference between this run's steptrees columns and the stored
+    ones in possession_predictions.parquet (read only)."""
+    cols = [c for c in new.columns if c.startswith(f"{MODEL}__")]
+    old = pd.read_parquet(
+        tidy / "possession_predictions.parquet",
+        columns=["espn_game_id", "espn_player_id", "read_minute", *cols],
+    )
+    key = ["espn_game_id", "espn_player_id", "read_minute"]
+    for df in (old, new):
+        df[key[:2]] = df[key[:2]].astype(str)
+    m = old.merge(new[[*key, *cols]], on=key, suffixes=("_old", "_new"), validate="one_to_one")
+    print(f"compare with stored: {len(m):,} of {len(old):,} stored rows matched")
+    for t in TARGETS:
+        a = m[[f"{MODEL}__{t}__{q}_old" for q in Q_NAMES]].to_numpy(float)
+        b = m[[f"{MODEL}__{t}__{q}_new" for q in Q_NAMES]].to_numpy(float)
+        d = np.abs(a - b)
+        print(
+            f"  {t}: max abs diff {d.max():.6g}, mean {d.mean():.3g}, "
+            f"rows with any difference {(d.max(axis=1) > 0).mean():.4%}"
+        )
+
+
 def parse(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--tidy-dir", default="data/tidy_long")
     p.add_argument("--steps-per-seq", type=int, default=STEPS_PER_SEQ)
+    p.add_argument(
+        "--save-models",
+        metavar="FILE",
+        default=None,
+        help="pickle the fitted trees and their ranges to FILE (new file; refuses to "
+        "overwrite) and write nothing else unless --write-predictions is given",
+    )
+    p.add_argument(
+        "--write-predictions",
+        action="store_true",
+        help="with --save-models: also add the columns to possession_predictions"
+        ".parquet and write steptrees_log.json (the default without --save-models)",
+    )
+    p.add_argument(
+        "--compare-stored",
+        action="store_true",
+        help="with --save-models: print how close the run's validation columns are to "
+        "the stored steptrees columns of possession_predictions.parquet",
+    )
     return p.parse_args(argv)
 
 
 def main(argv=None) -> int:
     args = parse(argv)
     tidy = Path(args.tidy_dir)
-    new, info = run(tidy, args.steps_per_seq)
+    keep: dict | None = {} if args.save_models else None
+    out = Path(args.save_models) if args.save_models else None
+    if out is not None and out.exists():
+        raise SystemExit(f"{out} exists: not overwriting")
+    new, info = run(tidy, args.steps_per_seq, keep)
+    if out is not None:
+        import pickle
+
+        out.parent.mkdir(parents=True, exist_ok=True)
+        got = {"models": keep["models"], "ranges": keep["ranges"],
+               "features": FEATURE_NAMES, "targets": TARGETS, "info": info}  # fmt: skip
+        out.write_bytes(pickle.dumps(got))
+        print(f"saved {out} ({out.stat().st_size / 1e6:.1f} MB)")
+        if args.compare_stored:
+            compare_stored(tidy, new)
+        if not args.write_predictions:
+            print(json.dumps(info))
+            return 0
     merged = add_to_predictions(tidy, new)
     merged.to_parquet(tidy / "possession_predictions.parquet", index=False)
     (tidy / "possnet").mkdir(exist_ok=True)

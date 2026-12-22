@@ -61,6 +61,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from nbaprops.ingamelive import reader_stints, rows_at  # noqa: F401  (moved; imported by siblings)
+
 SEASON = 2025
 SEED = 42
 MID_QUARTER = [6, 18, 30, 42]
@@ -180,35 +182,6 @@ def publish_times(g: pd.DataFrame, delays: dict, rng) -> np.ndarray:
     out = base + delay
     out[never] = np.inf
     return out, base
-
-
-def reader_stints(gid: str, plays: pd.DataFrame, box0: pd.DataFrame) -> pd.DataFrame:
-    """The lineups rebuilt from these plays alone (livegame.floor_now's rebuild, all stints)."""
-    from nbaprops import lineups
-    from nbaprops.livegame import MARK
-
-    last = plays.iloc[[-1]].copy()
-    for c in ("player_id", "assist_id", "block_id", "steal_id", "sub_out_id"):
-        last[c] = None
-    last["category"], last["type"], last["score_value"] = MARK, MARK, 0
-    last["home"] = pd.array([pd.NA], dtype="boolean")
-    both = pd.concat([plays.astype({"category": object, "type": object}), last])
-    _, rows = lineups.game_stints(gid, both.reset_index(drop=True), box0)
-    return pd.DataFrame(rows, columns=lineups.STINT_COLUMNS)
-
-
-def rows_at(gid, visible, cut_minutes, box, box0, games) -> pd.DataFrame | None:
-    """The checkpoint table's row block for one game at one cut, from the visible plays."""
-    from nbaprops import ingame
-
-    if len(visible) == 0:
-        return None
-    stints = reader_stints(gid, visible, box0)
-    if stints.empty:
-        return None
-    marks = [cut_minutes] if cut_minutes <= 6 else [cut_minutes - 6, cut_minutes]
-    t = ingame.build(visible, stints, box, games, checkpoints=marks)
-    return t[t.checkpoint == cut_minutes]
 
 
 def one_game(job) -> pd.DataFrame:

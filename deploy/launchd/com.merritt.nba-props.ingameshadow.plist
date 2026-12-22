@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The in-game shadow run on the Mac Mini (plan_ingame_live.md, step 6): nbaprops.ingameshadow.
+  Started every 5 minutes (at minutes 2, 7, ... so the capture's own run, at minutes 0, 5, ...,
+  has stored its first snapshot of the minute). Each start reads the snapshots that
+  nbaprops.livegame stored (data/manifest.csv and data/raw/espn_live/): NO request of any kind,
+  no Odds API credit, no secret. For each game in progress it forecasts the newest snapshot not
+  yet forecast (the checkpoint trees, the between-checkpoint refit, the step trees and three
+  possession GRUs; without torch or with the no-gru option only the two tree models) and appends the
+  forecasts under data/ingame_shadow/. It loops for 295 seconds, a pass every 30 seconds, and
+  exits 0 at once, before loading a model, when no game is in progress. It is a shadow run:
+  nothing reaches the page, no line is read, and no score is computed from what it stores
+  without Steve's say. It is a separate job from the capture: it holds no lock the capture or
+  the game-day jobs use, and a failure here cannot stop the capture.
+  Needs the model files in data/ingame_shadow_models (scripts/push-ingameshadow-to-mini.sh) and
+  the `model` and `torch` dependency groups. If torch cannot be installed on the Mini, change
+  the two group lines to the model group only and add the no-gru option to the arguments.
+  Not installed by this repo; see README "In-game shadow run". __REPO__ and __HOME__ are
+  substituted at install time.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.merritt.nba-props.ingameshadow</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>__REPO__/scripts/with-secrets.sh</string>
+    <string>uv</string>
+    <string>run</string>
+    <string>--group</string>
+    <string>model</string>
+    <string>--group</string>
+    <string>torch</string>
+    <string>python</string>
+    <string>-m</string>
+    <string>nbaprops.ingameshadow</string>
+    <string>--data-dir</string>
+    <string>data</string>
+    <string>--model-dir</string>
+    <string>data/ingame_shadow_models</string>
+    <string>--for</string>
+    <string>295</string>
+    <string>--every</string>
+    <string>30</string>
+  </array>
+
+  <key>WorkingDirectory</key>
+  <string>__REPO__</string>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:__HOME__/.local/bin</string>
+    <key>PYTHONUNBUFFERED</key>
+    <string>1</string>
+  </dict>
+
+  <key>StartCalendarInterval</key>
+  <array>
+    <dict><key>Minute</key><integer>2</integer></dict>
+    <dict><key>Minute</key><integer>7</integer></dict>
+    <dict><key>Minute</key><integer>12</integer></dict>
+    <dict><key>Minute</key><integer>17</integer></dict>
+    <dict><key>Minute</key><integer>22</integer></dict>
+    <dict><key>Minute</key><integer>27</integer></dict>
+    <dict><key>Minute</key><integer>32</integer></dict>
+    <dict><key>Minute</key><integer>37</integer></dict>
+    <dict><key>Minute</key><integer>42</integer></dict>
+    <dict><key>Minute</key><integer>47</integer></dict>
+    <dict><key>Minute</key><integer>52</integer></dict>
+    <dict><key>Minute</key><integer>57</integer></dict>
+  </array>
+
+  <key>StandardOutPath</key>
+  <string>__REPO__/data/logs/ingameshadow.log</string>
+  <key>StandardErrorPath</key>
+  <string>__REPO__/data/logs/ingameshadow.log</string>
+</dict>
+</plist>

@@ -66,6 +66,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from nbaprops.ingamelive import reader_steps
+
 SEASON = 2025
 SEED = 42
 MODELS = ["gru_s42", "gru_s43", "gru_s44"]
@@ -87,56 +89,6 @@ def _here() -> None:
 
 # ---------------------------------------------------------------------------------------
 # One game as a live reader would have the possession steps
-
-
-def reader_steps(gid, visible, box0, players, marks, plays_cols):
-    """Possession steps of one game from the visible plays only.
-
-    Returns (x (P, T, 48) float16 up to and including the last clock step, so_far (P, 5)) or
-    None if the reader has nothing to go on. marks: game minutes of the clock steps, increasing;
-    the last one is the read."""
-    from nbaprops import lineups, possessions, possseq
-    from nbaprops.livegame import MARK
-
-    if len(visible) < 2:
-        return None
-    last = visible.iloc[[-1]].copy()
-    for c in ("player_id", "assist_id", "block_id", "steal_id", "sub_out_id"):
-        last[c] = None
-    last["category"], last["type"], last["score_value"] = MARK, MARK, 0
-    last["home"] = pd.array([pd.NA], dtype="boolean")
-    both = pd.concat([visible.astype({"category": object, "type": object}), last])
-    both = both.reset_index(drop=True)
-    stint_of, rows = lineups.game_stints(gid, both, box0)
-    stints = pd.DataFrame(rows, columns=lineups.STINT_COLUMNS)
-    if stints.empty:
-        return None
-    plays = visible.reset_index(drop=True).copy()
-    plays["stint"] = stint_of[:-1]
-    poss, ev, _ = possessions.build(plays, stints)
-    if poss.empty:
-        return None
-    poss = poss.sort_values("possession").reset_index(drop=True)
-    per = int(plays.period.iloc[-1])
-    done = bool((plays.category.astype(str).eq("period_end") & (plays.period == per)).any())
-    end_last = str(poss.ending.iloc[-1])
-    if not done and end_last == "end_period":
-        # finish() closed the possession in progress because the plays stop: hold it open
-        poss.loc[poss.index[-1], "end_seconds"] = possessions.period_stop(per)
-    elif end_last != "end_period" and not done:
-        # the last possession ended and the next has begun but nobody has acted in it yet:
-        # the other side has the ball since the last one ended (a possession with no action
-        # is dropped by the builder, the stored sequence has it from the first action later)
-        a = poss.iloc[-1]
-        extra = {c: a[c] for c in ("period", "start_stint")}
-        extra |= {"possession": int(a.possession) + 1, "start_seconds": float(a.end_seconds),
-                  "end_seconds": possessions.period_stop(int(a.period)),
-                  "offense_home": not bool(a.offense_home), "ending": "other"}  # fmt: skip
-        poss = pd.concat([poss, pd.DataFrame([extra])], ignore_index=True)
-    res = possseq.build_game(poss, ev, stints, players, marks)
-    k = int(res["clk"][-1])
-    x = res["x"][: k + 1].transpose(1, 0, 2).astype(np.float16)
-    return x, res["so_far"][k]
 
 
 def one_game(job):

@@ -149,7 +149,7 @@ import numpy as np
 import pandas as pd
 
 from nbaprops import ingamemodel as igm
-from nbaprops.ingame import CHECKPOINT_MINUTES, PERIOD_SECONDS
+from nbaprops.ingame import CHECKPOINT_MINUTES, cut_period
 from nbaprops.possessions import ENDINGS, EVENT_KINDS, period_stop
 
 LAST_SEASON = 2025
@@ -204,7 +204,7 @@ def checkpoint_steps(t: np.ndarray, period: np.ndarray, minutes=None) -> np.ndar
     out = []
     for m in CHECKPOINT_MINUTES if minutes is None else minutes:
         cut = m * 60.0
-        ok = (period <= int(np.ceil(cut / PERIOD_SECONDS))) & (t <= cut)
+        ok = (period <= cut_period(cut)) & (t <= cut)
         idx = np.nonzero(ok)[0]
         out.append(int(idx[-1]) if len(idx) else -1)
     return np.array(out, dtype=np.int64)
@@ -264,7 +264,7 @@ def build_game(poss: pd.DataFrame, ev: pd.DataFrame, stints: pd.DataFrame,
     marks = list(clock_minutes or [])
     M = len(marks)
     cuts = np.array([m * 60.0 for m in marks])
-    pmax = np.array([int(np.ceil(c / PERIOD_SECONDS)) for c in cuts], dtype=int)
+    pmax = np.array([cut_period(c) for c in cuts], dtype=int)
     idx = checkpoint_steps(t_p, period_p, marks) if M else np.zeros(0, np.int64)
     N = K + M
     pos_p = np.arange(K) + np.searchsorted(idx, np.arange(K), side="left")  # marks before it

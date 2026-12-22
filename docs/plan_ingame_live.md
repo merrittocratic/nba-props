@@ -1,7 +1,9 @@
 # Plan: in-game forecasts, from scored models to something that can run live
 
-Written 2026-12-13, updated 2026-12-16 (steps 1 to 4 done; step 5, the decision, is Steve's:
-`docs/ingame_step5_summary.md`). It is
+Written 2026-12-13, updated 2026-12-21 (steps 1 to 4 done; step 5 decided by Steve on 2026-12-17
+and 2026-12-19: a continuous forecast, first as a shadow run storing the trees and the possession
+GRU side by side; the build is step 6 below: its build steps 1 to 3 are done on the laptop,
+the Mini is not started). It is
 written for a fresh session; check each fact against the code before relying on it. It is separate from
 `docs/plan_tipoff_gameday.md`, which stops at tip-off.
 
@@ -60,7 +62,8 @@ Why none is live: every one uses the ten on the floor from stints rebuilt after 
 
 State on 2026-12-16 (evening): steps 1 to 4 are done and reviewed; step 5 is open and is Steve's
 decision. Results are in `docs/eda_catalog.md`, Part T (T, T2, T3, T2c, T4, T5), and on one page
-in `docs/ingame_step5_summary.md`. Nothing is committed or on the Mini.
+in `docs/ingame_step5_summary.md`. Committed and pushed on 2026-12-19 (`c5339cc`). Nothing is on
+the Mini.
 
 1. **The live captures. Done 2026-12-16 (catalog Part T).** 37 captured games, 3,761 snapshots:
    all ten on the floor right in 81.3% of snapshots. Ordinary plays reach the feed a median 29
@@ -108,6 +111,12 @@ in `docs/ingame_step5_summary.md`. Nothing is committed or on the Mini.
    **Decided 2026-12-17 (Steve):** aim for a continuous in-game forecast (the summary's option D),
    first as a shadow run: the Mini reads the feed and stores forecasts through the game, nothing
    on the page. Not built; nothing is installed or reloaded on the Mini yet.
+   **Decided 2026-12-19 (Steve):** the shadow run stores two forecasts from the same feed, the
+   checkpoint trees and the possession GRU, so the choice between them is made on real live games
+   and not on the summary's "trees are simpler to run". The summary's recommendation (trees only,
+   quarter breaks only) is not what was chosen.
+6. **Build the shadow run. Built and replayed on the laptop (2026-12-21, catalog T6); not on
+   the Mini.** See "Step 6: the shadow run" below.
 
 ## Expected against observed (expectations for 2b to 4 written 2026-12-16, before any run)
 
@@ -144,7 +153,7 @@ This gates nothing. Report what each step found, including a null result.
 - ASCII only. No pass/fail bar. Say which model and which inputs a number comes from.
 - No picks and no sportsbook named on any page.
 
-## Hand-over for a fresh session (written 2026-12-16)
+## Hand-over for steps 2b to 4 (written 2026-12-16; done, kept as a record)
 
 Steve wants steps 2b to 4 run as a workflow from a fresh context. He opts in to each workflow, so
 the session proposes the script and its cost and waits for his go-ahead.
@@ -168,10 +177,194 @@ the session proposes the script and its cost and waits for his go-ahead.
 - **A trap already hit once:** in the captures a play "never seen live" is only the game's last
   minute. Do not model plays that never arrive.
 
-## Prompt for that session
+## Prompt for that session (used 2026-12-16)
 
 Read docs/plan_ingame_live.md first, then CLAUDE.md and catalog Parts G, H, K and T, and pull.
 Steps 1 and 2a are done. Propose a workflow for steps 2b, 3 and 4 as the hand-over section
 describes (and 2c if the loss warrants it), with its cost in agents and time and what you expect
 from each step, and wait for my go-ahead before starting it. Do not change anything on the Mini,
 commit or push without asking me first.
+
+## Step 6: the shadow run (written 2026-12-19 for a fresh session)
+
+**What it is.** During every game the Mini reads ESPN's live game summary (the `livegame`
+capture, free), and about once a minute makes a rest-of-game forecast for each player from two
+models, the checkpoint trees and the possession GRU, and stores both. Nothing reaches the page
+and no line is read. After two to three weeks the stored forecasts say what the real feed costs
+each model, mid-quarter and in the fourth quarter included.
+
+**Why both models.** On every replayed score the possession GRU is level with the trees and 1%
+to 2% ahead on minutes at 30 and 36 (two seasons, live-style inputs included). The summary
+preferred the trees on running cost alone, and that cost was never measured. The GRU also
+forecasts at every possession by design; the trees were fitted at seven checkpoints.
+
+### What exists to build from (check each against the code)
+
+- Feed: `nbaprops.livegame` (`one_pass`, `plays_frame`, `box_frame`, `floor_now`), plist
+  `deploy/launchd/com.merritt.nba-props.livegame.plist`, unloaded on the Mini since 2026-12-13.
+  37 captured games on the laptop under `data/mini/raw/espn_live/` for dry runs.
+- Rows from a partial feed, written for the simulated feed and reusable for a real one:
+  `eda/ingame_live_inputs.py` (`reader_stints`, `rows_at`: checkpoint rows for the trees from the
+  plays visible so far) and `eda/possession_live_inputs.py` (`reader_steps`: possession steps for
+  the GRU from the same). Anything the Mini runs must live under `src/nbaprops/`, so the shared
+  parts move there and the EDA scripts import them.
+- Fitted models, laptop only: the trees in `data/ingame_live/trees.pkl` (111 MB; also
+  `trees_refit_k2.pkl`, fitted on rows between checkpoints, catalog T2c) and the possession GRU
+  in `data/tidy_long/possnet/gru_s42`, `gru_s43`, `gru_s44` (loaded by `possnet.load_net`; the
+  scored figure is the mean of the three seeds). All are fitted on seasons through 2023-24, with
+  2024-25 as the scoring season.
+- Pre-game inputs: the trees read a pre-game prediction (in the scored runs from
+  `walkforward_ahead.parquet`, which stops at 2024-25) and a usual (mean of the last 10 games).
+  For a game tonight the pre-game prediction has to come from the ahead model's daily forecast
+  (`nbaprops.daily`, `data/site_build/forecast.*`) and the usual from `data/tidy_long` as the
+  nightly refresh leaves it. What the GRU needs per player before the game: read `possseq`.
+
+### Questions to settle first, before code
+
+1. **Trees between checkpoints.** A continuous forecast needs the trees at any clock. Find out
+   how the checkpoint enters their features and pick one: the published trees at the latest
+   checkpoint passed, the between-checkpoint refit (`trees_refit_k2.pkl`), or both stored.
+   Recommendation: store both, they are cheap. State which is the lead before the run.
+2. **After minute 42.** Nothing was ever scored past 42 and the trees have no later checkpoint.
+   Store forecasts there, flagged as outside what was scored.
+3. **Who is in the game.** Every replayed score used the players who appeared. A live reader does
+   not know at minute 12 who will appear later. Simplest rule: forecast for players seen so far
+   plus the rest of the roster in tonight's daily forecast; store which kind each row is.
+4. **Scoring 2026-27 games (Steve's call).** The point of the run is to compare stored forecasts
+   with what happened, and the games are in 2026-27, a test season. They are played after
+   every in-game model was fitted and nothing is tuned on them, but ask Steve before any score
+   is computed, and never tune, prune or choose a setting on them.
+5. **Models as fitted, or refitted through 2024-25.** Recommendation: as fitted, so live results
+   can be set beside the replayed ones. A refit for live use is a later decision.
+
+### Build order
+
+1. **Laptop: live row builder.** From one stored snapshot, the trees' rows and the GRU's steps
+   for every player. Check on the 37 captured games: rows from the snapshot nearest each clock
+   mark against rows built from the finished game's stored data.
+2. **Laptop: one forecast pass, replayed.** Run the pass over the captured games as if live (no
+   request). Measure seconds and peak memory per pass with a full slate (10 or more games at
+   once), trees alone and with the GRU. Describe the forecasts; no score before question 4.
+3. **Laptop: the job.** A new module under `src/nbaprops/` that reads the snapshots `livegame`
+   stored (recommended: a separate job, so a forecast failure cannot stop the capture), writes
+   `data/ingame_shadow/` (per game, appended: read time, feed clock, snapshot id, model, the
+   range for each stat, stat so far, on-floor flag, row kind, the pre-game inputs used), and
+   exits cleanly with no game in progress. Its plist
+   (`deploy/launchd/com.merritt.nba-props.ingameshadow.plist`), a README section, tests with
+   `pytest.importorskip` where torch or scikit-learn is imported, and a `--check` that reads the
+   store (counts, gaps, reads per game) without scoring.
+4. **Ask Steve, then the Mini.** In this order: is torch installed there (`uv run --group torch`);
+   seconds and memory of one hand-run pass beside the game-day `watch` (6.6 GB for about 14 s up
+   to four times an hour; the Mini has 16 GB); copy the models (a script like
+   `scripts/push-gameday-to-mini.sh`); reload the `livegame` plist; install the new plist;
+   watch one game night by hand. If torch or memory rules the GRU out on the Mini, say so and
+   ask: the trees can run there while the GRU is replayed on the laptop from the same stored
+   snapshots after each pull.
+5. **After two to three weeks.** Pull, then (with Steve's answer to question 4) set each live
+   forecast beside the forecast replayed from the finished game's data at the same clock: what
+   the real feed cost, by model and by part of the game. A catalog entry (T7; T6 is the build) with expectation,
+   observed and limits. Only then the question of the page.
+
+In-play lines: `nbaprops.live` already captures during games on the Mini. Whether those
+snapshots are enough to set the shadow forecasts beside a live line is to be checked from what
+is stored. No new pull and no added Odds API request without stating the cost first.
+
+### Expected (written 2026-12-19, before any run; gates nothing)
+
+- Row builder: stat so far equals the box score at the same feed clock for 99% or more of
+  player rows; all ten on the floor right in about 81% of reads.
+- Forecast pass: trees a few seconds and under 2 GB for a full slate. The GRU with its
+  possession rebuild is a guess: under a minute and under 4 GB. If a pass cannot finish inside
+  a minute, the cadence becomes every two minutes.
+- Live against replayed, same games and clock: level at quarter breaks (within 0.1%), 0.5% to
+  1.5% worse mid-quarter through minute 30, 4% to 11% worse at 42, for both models alike.
+- Trees against GRU on live games: level on points, rebounds and assists; the GRU 1% to 2%
+  ahead on minutes at 30 and 36. Three weeks of games (about 150 games, 3,000 player-games) is
+  a tenth of a season: a 1% to 2% difference will probably not be separable from noise, so the
+  run is more likely to say "both work live, at this cost" than to pick a winner.
+- After 42: no expectation; nothing was scored there.
+
+### How to run it
+
+Steve opts in to each workflow. Propose one: an implementer on a cheaper model for build steps
+1 to 3, a reviewer on the stronger model that reruns the checks and reads for leaks (anything
+from after the read's clock, any pre-game input made after tip), with cost in agents and time,
+and wait for his go-ahead. One model run at a time on the laptop. Agents never commit, push or
+touch the Mini. Whole-repo `ruff check`, `ruff format --check` and `pytest -q` before reporting.
+
+### Build steps 1 to 3: done on the laptop (2026-12-21, catalog T6)
+
+Built by a workflow of six agents in sequence (an implementer and a reviewer per step; about 2 h
+40 min). Nothing is installed on the Mini, nothing was requested from any server, and no
+forecast on a 2026-27 game was compared with an outcome.
+
+**The five questions, as settled.**
+
+1. Trees at any clock: the published trees read the feed's own clock, with the range table of the
+   nearest checkpoint; the between-checkpoint refit and the step trees (`nbaprops.posstrees`, a
+   third forecast Steve added) are stored beside them.
+2. After 42: stored and flagged (`past_scored`).
+3. Who is in the game: every player dressed in the snapshot's own box score; rows are `appeared`,
+   `listed` or `no_pregame` (no row in the daily forecast: counts stored, no forecast made).
+4. Scoring 2026-27: still Steve's call, not given.
+5. As fitted.
+
+**What exists now.**
+
+- `nbaprops.ingamelive` (rows and GRU steps from one snapshot; `reader_stints`, `rows_at` and
+  `reader_steps` moved here from the EDA scripts), `nbaprops.ingameforecast` (seven forecasts per
+  player: `trees`, `trees_refit`, `steptrees`, `gru_s42`, `gru_s43`, `gru_s44`, `gru_mean`),
+  `nbaprops.ingameshadow` (the job: `--check`, `--dry-run`, `--replay`, `--no-gru`), tests for
+  each.
+- `deploy/launchd/com.merritt.nba-props.ingameshadow.plist` (every 5 minutes, each start loops
+  for 295 s with a pass every 30 s; not installed), `scripts/push-ingameshadow-to-mini.sh` (not
+  run), README section "In-game shadow run".
+- `posstrees --save-models` (the step trees had never been saved), slim model copies in
+  `data/ingame_shadow_models/` (49 to 51 MB, not in git).
+- `eda/ingame_live_rows.py`, `eda/ingame_replay.py`, `eda/ingame_trees_any_clock.py`.
+
+**Expected against observed** (numbers and limits in catalog T6).
+
+| Expected | Observed |
+|---|---|
+| So-far counts equal the box at the same feed clock in 99% or more of rows | 98.9% over all 3,762 snapshots |
+| Quarter-break rows identical to the finished game's | No: 85% to 96% (ESPN edits plays later); minutes and on-floor flags 100% equal |
+| All ten on the floor right in about 81% of reads | 81.2% by the feed's latest lineup; 66.4% by the flag the models read |
+| Trees: a few seconds and under 2 GB. GRU: under a minute and under 4 GB | Every model together: 1.2 to 1.8 s a pass, 0.7 to 0.8 GB live |
+| Trees within 1% of the step trees on points between checkpoints, 1% to 3% behind on minutes (2024-25) | Points within 0.9%. Minutes 0.9% to 2.7% through 21, then 8.2% at 27, 4.0% at 33, 7.2% at 39; 109% at 45 |
+
+A 13-game night is 1,320 reads and about 200 MB stored; 13.6% of reads are past minute 42. On the
+one night with a real daily forecast, 13 of the 177 players who played had no pre-game row (three
+starters).
+
+**Decisions (Steve, 2026-12-21).**
+
+- The step trees are the lead tree forecast (the published trees read the clock as a step with
+  thresholds at 9, 15, 21, 27, 33 and 39, and nothing of theirs was fitted past 42). The published
+  trees and the refit stay stored beside them.
+- The models read the on-floor flag they were fitted with; the feed's latest lineup is stored
+  beside it (`on_floor_feed`).
+- A player with no pre-game row gets no forecast and is counted.
+- The refit is not read past minute 42.
+
+**Open before or during build step 4.**
+
+- Why the daily forecast has no row for some dressed players (21 of 210 on 2026-12-12), to be
+  traced in `nbaprops.daily`.
+- On the Mini: does torch install (the step trees need it too, through `posstrees`' import of
+  `possnet`); memory and CPU of a pass beside the game-day `watch` (a pass keeps about 7 cores
+  busy for a second on the laptop); reload the `livegame` plist.
+- The pass interval: a forecast is made a median 27 s after its snapshot; `--every 10` or 15 in
+  the plist would cut that.
+- Whether the models should read the feed's latest lineup: measure on 2024-25 first.
+- `ingame.cut_period` is new (equal to the old rule up to 48 minutes; it differs only from double
+  overtime on). `possseq` uses it.
+
+## Prompt for the step 6 session
+
+Read docs/plan_ingame_live.md first (step 6 is the task), then docs/ingame_step5_summary.md,
+CLAUDE.md and catalog Part T, and pull. Settle the five questions under "Questions to settle
+first" from the code and tell me what you found and recommend. Then propose a workflow for build
+steps 1 to 3 with its cost in agents and time and what you expect, and wait for my go-ahead. Do
+not change anything on the Mini, commit or push without asking me first, and compute no score on
+2026-27 games until I say so.

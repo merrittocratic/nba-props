@@ -251,7 +251,10 @@ regenerate) and prints the numbers quoted in the catalog.
 | `possessions` | Cuts every game into possessions (both teams', in game order) from the plays and stints: `possessions.parquet` (one row per possession, with the five on the floor for each team, how it started and ended) and `possession_events.parquet` (one row per counted play); checks against the box score (catalog Part H1) |
 | `possseq` | Sequence input for the possession network: one sequence per player-game, one step per possession, 47 inputs a step, rest-of-game targets; 2019 to 2025 under `data/tidy_long/possseq/`, not in git (Part H3) |
 | `possnet` | Possession network: a GRU that reads a player's steps in order and gives a 19-quantile range for the rest of the game; three seeds, a history-hidden model and a reset diagnostic; writes `possession_predictions.parquet` for 2025 (Part H4) |
-| `posstrees` | Step trees: boosted trees on one step at a time, no sequence, the finer-steps reference; adds `steptrees` columns to the predictions file (Part H5) |
+| `posstrees` | Step trees: boosted trees on one step at a time, no sequence, the finer-steps reference; adds `steptrees` columns to the predictions file (Part H5); `--save-models` pickles the fitted trees for the shadow run |
+| `ingamelive` | From one stored live snapshot (`livegame`): the checkpoint trees' row and the possession GRU's steps for every dressed player, from the plays visible so far (catalog T6) |
+| `ingameforecast` | One in-game forecast pass: seven rest-of-game forecasts per player (published trees, between-checkpoint refit, step trees, three GRU seeds and their mean), models as fitted |
+| `ingameshadow` | The shadow-run job: reads the snapshots `livegame` stored, makes no request, appends forecasts to `data/ingame_shadow/`; `--check`, `--dry-run`, `--replay`. Not installed on the Mini |
 | `chain` | Markov chain of possessions, step 1: a league-average game played one possession at a time from counted tables; `simulate` also takes per-game team offsets, a score table, a start state and a per-possession callback for the later steps; `--check` runs every step against 2024-25 (catalog Part I) |
 | `chainteams` | Chain step 2: each team's ending mix on offense and defense and its pace from earlier games (team rates, or the on-floor rates of its players weighted by walk-forward predicted minutes), home court; game total, margin, team points and win chance scored beside a regression and the closing lines (I1) |
 | `chainscore` | Chain step 3: a counted table of how endings and possession length change with the margin and the time left (11 time cells by 17 margin bands), and team inputs with the score effect taken out ("net inputs") (I2) |
@@ -1001,6 +1004,28 @@ features on every scheduled row; its poison test (the games of the as-of day rem
 forecasts. Steve's decision (2026-12-14): adopt the refit for the page. Until the
 game-day jobs are installed on the Mini the page still shows the ahead model.
 
+## The in-game shadow run (status 2026-12-21: built and replayed on the laptop, not on the Mini)
+
+Catalog Part T has the live feed (T, T2, T3), the refit between checkpoints (T2c), a second season
+(T4), the in-play line (T5) and this build (T6); the plan is `docs/plan_ingame_live.md`, step 6.
+The shadow run stores in-game forecasts about once a minute during games and shows nothing on the
+page. `ingamelive`, `ingameforecast` and `ingameshadow` (table above) are built, tested and
+reviewed; the plist is `deploy/launchd/com.merritt.nba-props.ingameshadow.plist`. No forecast on a
+2026-27 game has been compared with an outcome; that needs Steve's say.
+
+- The step trees are the lead tree forecast (Steve, 2026-12-21). Inside the published checkpoint
+  trees the clock is a step with thresholds at 9, 15, 21, 27, 33 and 39. On 2024-25 between
+  checkpoints, at those worst minutes, they are within 0.9% of the step trees on points but 0.9%
+  to 2.7% behind on minutes through 21, 8.2% at 27, 4.0% at 33 and 7.2% at 39, and 109% behind at
+  45. The refit is not read past minute 42.
+- On the 37 captured games the builder's so-far counts equal the snapshot's own box score in 98.9%
+  of player rows. All ten on the floor are right in 81.2% of snapshots by the feed's latest
+  lineup, and in 66.4% by the flag the models were fitted with; both are stored.
+- A pass for a 13-game night takes about 1.2 s and 0.7 to 0.8 GB on the laptop with every model,
+  and stores about 15 MB a game.
+- On the one night with a real daily forecast, 13 of the 177 players who played had no pre-game
+  row (three starters); they get their counts stored and no forecast.
+
 ## What is not done
 
 - Tip-off model refitted on game-day inputs (catalog Parts R and S): the measurement and the forecast
@@ -1011,6 +1036,11 @@ game-day jobs are installed on the Mini the page still shows the ahead model.
   confirmed-five source 30 minutes before tip, a forecast for a game not yet played (the laptop's tables
   stop at 2026-12-03), a refit on the true absences beside the report-based ones, and the test seasons (not
   scored). Steve decided on 2026-12-14 to adopt it for the page. The in-game plan is `docs/plan_ingame_live.md`.
+- In-game shadow run (catalog T6): installing it on the Mini (torch there, which the step trees also
+  need; memory and CPU beside the game-day `watch`; the `livegame` plist reloaded), two to three weeks
+  of games, and the comparison of stored forecasts with outcomes (Steve's say first; to be T7). Also
+  open: why the daily forecast has no row for some dressed players, whether the models should read the
+  feed's latest lineup, and the pass interval.
 - Learned game simulator (catalog Part N): the unplayed seconds of a period in the step data
   and a refit (the clock, the game total's level and the overtime rate); in-game runs on a
   second season (the fair rosters exist for the main fold only); a foul count and "cannot

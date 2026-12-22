@@ -8104,3 +8104,193 @@ correction to the training rows and two cautions on how the cells are read.
   the range. Open: one scoring feed seed; no control fit that would say why 42 gets worse (for example
   stale rows at the mid-quarter checkpoints only, or a higher cap on trees: minutes stops at 1,481 to
   1,489 of 1,500 in every fit, published included).
+
+### T6: the shadow run built and replayed on the laptop (2026-12-21)
+
+Step 6 of `docs/plan_ingame_live.md`, build steps 1 to 3: a row builder for one live snapshot
+(`nbaprops.ingamelive`), a forecast pass (`nbaprops.ingameforecast`) and the job that stores the
+forecasts (`nbaprops.ingameshadow`). Built by a workflow of six agents in sequence (an implementer
+and a reviewer per step), on the laptop only. Nothing is installed on the Mini, no request was made,
+and **no forecast on a 2026-27 game was compared with an outcome**: the 37 captured games were used
+to compare inputs with inputs, to time the pass and to describe the forecasts. Every score in this
+entry is on 2024-25 (27,515 player-games, the season the ahead model's kept lists were chosen on).
+Nothing sees a line. The models are used as fitted (seasons through 2023-24).
+
+**What was settled before the build** (the plan's five questions, answered from the code; Steve agreed
+and added the step trees as a third stored forecast).
+
+1. Trees at any clock: the published trees take the feed's own clock as their `checkpoint` input,
+   with the range table of the nearest checkpoint (a tie goes to the earlier one). The
+   between-checkpoint refit (T2c, with its ranges fitted on stale rows) is stored beside them, and
+   so are the step trees (`nbaprops.posstrees`, fitted at every possession).
+2. After minute 42: forecasts are stored and flagged (`past_scored`). The trees' share of the game
+   left is clipped at 0 in overtime and they use the 42 table.
+3. Who is in the game: every player dressed in the snapshot's own box score. A row is `appeared`,
+   `listed` (dressed, not yet played) or `no_pregame` (no row in the daily forecast; his counts are
+   stored, no forecast is made).
+4. Scoring 2026-27 games: Steve's call, not given yet.
+5. As fitted, not refitted through 2024-25.
+
+**Seven forecasts per player and read:** `trees`, `trees_refit`, `steptrees`, `gru_s42`, `gru_s43`,
+`gru_s44` and `gru_mean` (the sorted mean of the three seeds' rest-of-game quantiles). The pre-game
+inputs are the `<stat>_mean` columns of the most recent daily forecast run before the game's tip
+(the walk-forward quantity, before the absence shift).
+
+**Expected** (the plan, 2026-12-19, and the workflow's proposal, before any run; gates nothing).
+Stat so far equal to the box score at the same feed clock in 99% or more of player rows; rows at
+quarter breaks identical to rows from the finished game; all ten on the floor right in about 81% of
+reads. A pass for 10 or more games: under 15 s and under 2 GB with every model. On 2024-25 between
+the checkpoints: the published trees within 1% of the step trees on points, 1% to 3% behind on
+minutes, and 5% or more behind at minute 45. The saved step trees equal to the stored step-trees
+columns to rounding.
+
+**Observed: the row builder** (`eda/ingame_live_rows.py`, 37 captured games, inputs only).
+
+- Deterministic, and no leak found. A test on real data (6 games at 7 clocks, 42 reads) rebuilt
+  every read with the later plays removed, the plays shuffled and every box-score number replaced
+  by random numbers: tree features, GRU steps, so-far counts, on-floor flags and row kinds were
+  identical in all 42.
+- So-far counts against the snapshot's own box score: all four equal in 98.93% of player rows over
+  all 3,762 live snapshots (96,895 rows; 99.17% on the 706 reads picked nearest the clock marks).
+  Where they differ the box is ahead of the plays (points 0.43% of rows, rebounds 0.44%, assists
+  0.20%, threes 0.10%). So just under the 99% expected.
+- Quarter-break rows are **not** identical to the finished game's: 85% to 96% of rows, because ESPN
+  edits plays after the fact. Minutes and on-floor flags are 100% equal there. Over the 706 picked
+  reads against the finished game cut at the same clock: all four counts equal 94.88%, minutes
+  within 0.05 in 99.48%, on-floor flag equal 99.74%.
+- All ten on the floor right, against after-the-game lineups, over all snapshots: 81.15% (9.643 of
+  ten) by the lineup after every play in the snapshot (`livegame.floor_now`'s rule; catalog T has
+  81.3%), but **66.41% (9.295 of ten) by the flag the models read**. The models' flag follows the
+  checkpoint rule they were fitted with (a stint with start < clock <= end), which leaves out a
+  substitution stamped at the feed clock's own second, and a live snapshot often ends on one
+  because the feed stops at dead balls. The two flags differ in 16.78% of snapshots. The implementer's first
+  figure of 80.03% came from the 706 picked reads, which lean to quarter breaks (all 100%); the
+  reviewer found the gap. Both flags are stored (`on_floor` as fitted, `on_floor_feed`).
+- 32 of 3,762 snapshots give no read (under 2 plays, or the clock at or under 30 s). A read costs
+  0.06 to 0.08 s once warm.
+
+**Observed: the step trees saved.** `posstrees --save-models` refits them (855 s) and the saved
+models reproduce the stored 2024-25 step-trees columns exactly (412,725 rows by 19 quantiles, five
+targets, largest difference 0). Slim copies of every model for the Mini are 49 to 51 MB
+(`data/ingame_shadow_models/`).
+
+**Observed: the published trees between their checkpoints** (`eda/ingame_trees_any_clock.py`,
+2024-25, rows cut from finished games at every third minute from 3 to 45, true lineups; the
+controls at the seven checkpoints equal the stored figures to 4e-6 %; recomputed by the reviewer
+with separate scoring code, all 150 cells equal). Pinball loss of the final total; "trees behind"
+is the published trees against the step trees, positive means the trees are worse.
+
+| Read at minute | minutes: trees | step trees | GRU | trees behind | points: trees | step trees | GRU | trees behind |
+|---|---|---|---|---|---|---|---|---|
+| 3 | 1.720 | 1.705 | 1.704 | +0.9% | 1.619 | 1.620 | 1.618 | 0.0% |
+| 9 | 1.600 | 1.579 | 1.574 | +1.3% | 1.503 | 1.502 | 1.500 | +0.1% |
+| 15 | 1.454 | 1.433 | 1.419 | +1.4% | 1.366 | 1.363 | 1.359 | +0.2% |
+| 21 | 1.245 | 1.212 | 1.211 | +2.7% | 1.204 | 1.201 | 1.197 | +0.3% |
+| 27 | 1.206 | 1.114 | 1.105 | +8.2% | 1.071 | 1.063 | 1.056 | +0.8% |
+| 33 | 1.029 | 0.989 | 0.967 | +4.0% | 0.885 | 0.881 | 0.873 | +0.5% |
+| 39 | 0.759 | 0.709 | 0.696 | +7.2% | 0.626 | 0.621 | 0.616 | +0.9% |
+| 45 | 0.431 | 0.207 | 0.218 | +109% | 0.290 | 0.275 | 0.273 | +5.5% |
+
+The GRU column is the mean of the three seeds' scores, as in catalog H. At the checkpoints
+themselves (6, 12, ..., 42) the trees are within -0.57% to +0.14% of the step trees on every
+target. Rebounds between checkpoints: +0.2% to +1.0% (+4.8% at 45); assists +0.2% to +0.6%; threes
++0.1% to +0.4% (-1.8% at 45).
+
+- Points: as expected (within 0.9% through 39, 5.5% behind at 45).
+- Minutes: as expected through 21 (0.9% to 2.7%), **worse than expected after half-time** (8.2% at
+  27, 4.0% at 33, 7.2% at 39) and far worse at 45 (109%).
+- Why. Inside the published trees the clock is a step: the `checkpoint` input's split thresholds
+  are exactly 9, 15, 21, 27, 33 and 39, so a read in (21, 27] is treated as half-time, (27, 33] as
+  minute 30, and so on. Only the two continuous inputs made from the clock (`floor_share`,
+  `left_pred_*`) move between. The minutes scored above sit exactly on those thresholds, so the
+  table is the worst case between checkpoints, not a typical minute. At 27, read just past the
+  threshold (27.01, table 30), the trees' minutes pinball is 1.152 against 1.206: about 60% of the
+  gap to the step trees there is reading minute 27 as half-time. At 39 the earlier side is the
+  better one (0.759 against 0.807); at 9, 15, 21 and 33 the two sides are within 0.5%.
+- The refit (T2c) against the published trees: within 0.2% at the checkpoints (minutes at 42 0.6%
+  worse), 0 to 0.9% ahead between them, 4.7% ahead on minutes at 27, 1.2% worse on minutes at 3,
+  and 71% to 189% worse at 45 (minutes 1.027 against 0.431). It must not be read past minute 42.
+- Ranges, share inside 10-90: the trees 78% to 84% on minutes at every read minute except 39
+  (88.9%, the 36 table is too wide there); points 82.6% at 39 and 84.6% at 45. The refit at 45:
+  54.1% on minutes, 70.8% on points.
+
+**Observed: the pass and the job** (laptop; forecasts described, never scored).
+
+- A 12-game slate replayed with every model: a pass with 10 or more games takes a median 1.7 to 1.8
+  s (largest 2.5), start-up 1.7 s; trees and refit alone 1.23 s. Of a pass, the row and step build
+  is 0.87 s, each tree family 0.17 to 0.19 s and each GRU 0.04 s. So the expectation (under 15 s)
+  was far too cautious and a one-minute cadence holds on the laptop.
+- Memory: 0.65 GB at a pass as a live process would hold it (0.7 to 0.8 GB on the job's live
+  path), 0.40 GB with the trees alone. A process per pass costs 4.7 s, so the job loads once and
+  loops.
+- The job on a 13-game night (2026-12-10, replayed on a simulated clock): 1,320 reads in 341 passes,
+  412 s, pass median 1.19 s (largest 1.93), peak 1.12 GB for the whole replay, 200 MB stored (15 MB
+  a game). 13.6% of reads are past minute 42 and 1.1% in overtime. With no game in progress it
+  exits 0 in 0.01 to 0.12 s before loading a model. A pass keeps about 7 cores busy for its second.
+- With every socket refused the job made 0 connection attempts and opened only snapshots tagged
+  `live`. It never opens a final summary and stores no outcome column.
+- Stored forecasts: 0 missing values, 0 inverted ranges, 0 finals below the count so far; the
+  quantiles of ten reads rebuilt from their snapshots equal the stored ones to 4e-6.
+- A forecast is made a median 27 s after its snapshot was fetched (passes every 30 s).
+- Pre-game inputs: on the one night with a real daily forecast (2026-12-12, run 2.6 to 7.6 hours
+  before the tips; all 18,499 player-reads use a forecast run before tip), **9.8% of player-reads
+  are `no_pregame`**: 21 of 210 dressed players, and 13 of the 177 who played (7%), three starters
+  among them (Stephen Curry, Evan Mobley, Lauri Markkanen). The archived forecast of that day has
+  no row for them at all; why is not traced.
+
+**Found and fixed in review.**
+
+- A start of the job that fell between two snapshots exited with a game in progress (the state file
+  now keeps each game's newest snapshot time).
+- The feed clock in minutes could land a hair below its own second (492 / 60 * 60 < 492), which
+  dropped the plays stamped at that second from the so-far counts and the GRU's last step: 23 of
+  1,320 reads (1.7%) on one night. Fixed (`ingamelive.feed_minutes`). No 2024-25 score is touched.
+- The replay script imported torch for the trees-only timing; a first report said no player was
+  `no_pregame` in the replay (816 of 31,756 rows were) and gave the wrong range share at 39.
+- Two guards added: a finished game stored under a live tag is not read, and a daily forecast file
+  replaced between reading its run time and its table is refused.
+
+**Against expectation.** Right: points between checkpoints, the cost of a pass (by a wide margin),
+the saved step trees. Close: so-far counts (98.9% against 99%). Wrong: quarter-break rows are not
+identical to the finished game's (later edits by ESPN); the on-floor share is 81% only by the
+feed's latest lineup, 66% by the flag the models read; the published trees' minutes forecast
+between checkpoints after half-time is 4% to 8% behind, not 1% to 3%. Not expected at all: one
+player in fourteen who played had no pre-game row.
+
+**Decisions** (Steve, 2026-12-21).
+
+- The **step trees are the lead tree forecast** of the shadow run: they have no steps in the clock
+  and are the only trees scored past 42. The published trees and the refit stay stored beside
+  them.
+- The models read the on-floor flag they were fitted with; both flags are stored. A switch to the
+  feed's latest lineup is a change to measure on 2024-25 first, not made.
+- A player with no pre-game row gets his counts stored and no forecast, and is counted.
+- The refit is stored past minute 42, flagged, and not read there.
+
+**Limits.**
+
+- Nothing here says what the real feed costs a forecast: that is the comparison of stored live
+  forecasts with outcomes, which waits for the run and for Steve's word on scoring 2026-27.
+- The any-clock score uses rows cut from finished games with true lineups, on 2024-25, at the
+  trees' worst minutes. A typical minute between checkpoints was not scored.
+- T2's "late substitutions cost 0.3% or less" was measured on a simulated feed; whether that feed
+  ended on a substitution as often as the real one (one snapshot in six) was not checked, so the
+  real cost of the models' flag may be larger.
+- The stand-in pre-game inputs used to time the nights of 2026-12-05 to 12-11 come from a forecast
+  made after those games. They are labelled in every row and must never be scored.
+- The last reads of a game hold so-far counts that are in effect its final box score (4 of the 37
+  games have a live snapshot at 0.0 of the fourth quarter): "stores no outcome" is true of columns.
+- One captured overtime game; double overtime is covered by a synthetic test only
+  (`ingame.cut_period`, new, equal to the old rule up to 48 minutes).
+- The GRU's `started` input is the box-score starter flag; the fitted sequences used "on the floor
+  at the first possession". Not compared.
+- The 37-game input comparison was not rerun after the feed-clock fix, and its stored csvs lack
+  the two columns for the feed's lineup that the reviewer added.
+- Unmeasured on the Mini: whether torch installs, memory beside the game-day `watch`, and speed.
+  The step trees need torch through an import (`posstrees` imports `possnet`), so without torch
+  only `trees` and `trees_refit` run there.
+
+**Open.** Why the daily forecast has no row for some dressed players (and a starter returning that
+night); whether the published trees should read a clock just past a threshold on the later side
+(better at 27, worse at 39); the pass interval (`--every 10` or 15 would cut the 27 s lag); the
+Mini (build step 4); the scored comparison after two to three weeks of games (to be T7).
