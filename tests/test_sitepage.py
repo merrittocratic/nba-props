@@ -346,6 +346,24 @@ def test_the_data_file_is_the_pages_data_and_the_box_is_off_without_the_option(t
     assert sitepage.main([*args, "--ask-url", "http://plain.example"]) == 1
 
 
+def test_the_visit_counter_is_on_both_pages_only_with_a_token(tmp_path):
+    make_build(tmp_path, two_teams())
+    args = ["--build-dir", str(tmp_path), "--templates", str(TEMPLATES), "--now", NOW.isoformat()]
+    pages = [tmp_path / "public" / "nba" / "index.html", tmp_path / "public" / "index.html"]
+    assert sitepage.main(args) == 0
+    assert all("cloudflareinsights" not in p.read_text(encoding="ascii") for p in pages)
+    token = "0123456789abcdef0123456789abcdef"
+    assert sitepage.main([*args, "--analytics-token", token]) == 0
+    for p in pages:
+        text = p.read_text(encoding="ascii")
+        assert text.count("static.cloudflareinsights.com/beacon.min.js") == 1
+        assert f'{{"token": "{token}"}}' in text
+        assert text.index("cloudflareinsights") < text.rindex("</body>")
+    data = (tmp_path / "public" / "nba" / "data.json").read_text(encoding="ascii")
+    assert "cloudflareinsights" not in data
+    assert sitepage.main([*args, "--analytics-token", "not-a-token"]) == 1
+
+
 def test_the_question_box_shows_nothing_a_reply_holds_as_markup():
     """The box builds its answer from text nodes only: no innerHTML anywhere in the template, so
     a reply (or a player name) can never be read as markup."""

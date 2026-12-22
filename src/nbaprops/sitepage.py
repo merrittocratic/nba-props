@@ -80,6 +80,7 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -107,6 +108,22 @@ CHANCES = {
 }
 WHY = ["minutes", "pts", "reb", "ast", "fg3m"]
 DATA_MARK, NOTE_MARK = "/*DATA*/null", "/*NBA_NOTE*/"
+# Cloudflare Web Analytics (--analytics-token): a page-view counter, no cookie. The token is
+# public (it is in the page source); it names the site in Cloudflare's dashboard.
+ANALYTICS_TAG = (
+    '<script defer src="https://static.cloudflareinsights.com/beacon.min.js" '
+    'data-cf-beacon=\'{"token": "TOKEN"}\'></script>\n'
+)
+
+
+def with_counter(page: str, token: str) -> str:
+    """The page with the visit counter's tag before its closing body tag."""
+    head, sep, tail = page.rpartition("</body>")
+    if not sep:
+        raise ValueError("a template has no closing body tag")
+    return head + ANALYTICS_TAG.replace("TOKEN", token) + sep + tail
+
+
 GAMEDAY_KINDS = {"gameday", "confirmed"}
 REPORT_SHOWN = {"Out", "Doubtful", "Questionable"}  # states that put a note on the player
 REPORT_OUT = {"Out", "Doubtful"}  # the model's rule: no range
@@ -436,6 +453,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--gameday-dir", type=Path, help="lay the game-day rows over the ahead rows")
     ap.add_argument("--ask-url", help="address of the question box's Worker (site/query-worker); "
                     "without it the page has no question box")  # fmt: skip
+    ap.add_argument("--analytics-token", help="Cloudflare Web Analytics site token: both pages get "
+                    "the visit counter's tag; without it they carry none")  # fmt: skip
     ap.add_argument("--publish-repo", type=Path, help="clone of the site repo: publish after")
     args = ap.parse_args(argv)
     out_dir = args.out_dir or args.build_dir / "public"
@@ -483,6 +502,14 @@ def main(argv: list[str] | None = None) -> int:
     days = sorted({g["date"] for g in data["games"]})
     note = f"{len(data['games'])} games through {days[-1]}." if days else "No games scheduled."
     home = home.replace(NOTE_MARK, f"Ranges made {data['as_of']}. {note}")
+    if args.analytics_token:
+        if not re.fullmatch(r"[0-9a-f]{32}", args.analytics_token):
+            print("FAIL: --analytics-token must be 32 hex characters", file=sys.stderr)
+            return 1
+        nba, home = (
+            with_counter(nba, args.analytics_token),
+            with_counter(home, args.analytics_token),
+        )
     for page in (nba, home):
         page.encode("ascii")  # the repo is ASCII only; fail loudly if a name is not
     _write(out_dir / "nba" / "index.html", nba)

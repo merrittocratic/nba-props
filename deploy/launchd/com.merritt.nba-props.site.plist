@@ -47,6 +47,8 @@
     <string>https://merrittocracy-ask.merrittocracy.workers.dev</string>
     <string>--gameday-dir</string>
     <string>data/gameday_live</string>
+    <string>--analytics-token</string>
+    <string>32bf0210bf024f7ba172dd6c8a3bb8e1</string>
   </array>
 
   <key>WorkingDirectory</key>

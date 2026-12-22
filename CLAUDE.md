@@ -627,7 +627,7 @@ tracking data. The possessions table and its sequence model are done
   day site-wide with the overflow; Steve chose the paid plan (about $0.25 per 1,000 questions) but Groq
   had paid upgrades closed on 2026-12-14, so it launches on the free plan and the provider is a setting. Deployed 2026-12-14 at
   `https://merrittocracy-ask.merrittocracy.workers.dev` (Cloudflare free plan, account on the Merrittocracy
-  address; the Groq key is a Worker secret, not on the Mini); the site plist passes `--ask-url`. The daily
+  address; the Groq key is a Worker secret, not on the Mini); the site plist passes `--ask-url`. Since 2026-12-22 `sitepage --analytics-token` adds a visit counter (Cloudflare Web Analytics, no cookie; README, "Visit counter") to the landing and NBA pages, and the site plist passes the token; the NFL page needs the tag from its own repo. The daily
   count (`QUERY_KV`) is not set up. A player's answer includes the lowest and highest posted line with
   the count of books. The Worker's `ANSWERS_VERSION` is raised with any change to the lookup or wording
   (old answers are cached per page build). README, "Question box". Since 2026-12-17 (version 9,

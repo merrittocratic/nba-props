@@ -1236,6 +1236,16 @@ only) fills a missing pre-game input from the earliest archived daily forecast, 
 last 2024-25 walk-forward prediction, and labels every row; those rows exercise the code and
 time it, they are not pre-game inputs.
 
+## Visit counter (Cloudflare Web Analytics)
+
+`sitepage --analytics-token TOKEN` puts Cloudflare Web Analytics' script tag before the closing
+body tag of the landing page and the NBA page; without the option the pages carry no counter, so
+a laptop build is never counted. It sets no cookie. The token is public (it is in the page
+source) and names the site `merrittocracy.org` in the Cloudflare account that holds the question
+box's Worker; the numbers (page views, visits, referrers, by path) are in that account's
+dashboard under Web Analytics. The site plist passes the token. Ad blockers stop the script, so
+the counts run low. Pages built by other repos (the NFL page) need the same tag added there.
+
 ## Question box (`site/query-worker`)
 
 A plain-English question box for the NBA page: "who has the best chance of 30 points tonight?",
