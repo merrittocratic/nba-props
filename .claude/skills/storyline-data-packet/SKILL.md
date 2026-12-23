@@ -54,6 +54,12 @@ that silently misses a week of games is worse than no packet. Do not
 fetch games yourself and do not run `nbaprops.refresh` on the laptop
 copy.
 
+Also read `data/mini/health/status.json` (the Mini's daily health check, brought
+by the same pull). Say so in the opening line if the file is missing, older
+than 26 hours (`run_at_utc`), or has `status` FAIL (name the FAIL checks from
+its `text`): a dead checker or a broken job means the tables may be behind.
+That is a note, not a stop: the latest-day test above still decides.
+
 ## The helper: `nbaprops.storyline`
 
 One set of definitions for every packet (possessions, ratings, the four
@@ -71,20 +77,20 @@ import pandas as pd
 from nbaprops import storyline as st
 
 d = Path("data/mini/tidy_long")
-games, box = st.load(d)                      # this season, regular season, finished games
-tg = st.team_games(games, box)               # one row per team and game
-season = st.team_season(tg)                  # totals, rates, <col>_rank among the 30 teams
-last10 = st.team_season(tg.groupby("team").tail(10))   # any subset of rows works
-sched = st.schedule(tg, season)              # opponents' net rating, record against .500 teams
+games, box = st.load(d)  # this season, regular season, finished games
+tg = st.team_games(games, box)  # one row per team and game
+season = st.team_season(tg)  # totals, rates, <col>_rank among the 30 teams
+last10 = st.team_season(tg.groupby("team").tail(10))  # any subset of rows works
+sched = st.schedule(tg, season)  # opponents' net rating, record against .500 teams
 pg = st.player_games(games, box, tg)
-players, pool = st.player_season(pg, tg)     # ranks among qualifiers; pool = size and rule
-st.with_without(tg, pg, player_id, team)     # the team in games he played and games he missed
-st.on_off(pd.read_parquet(d / "stints.parquet"), games, box, team)   # per 48 minutes
-plays = st.read_plays(d, games)              # shot rows only
-st.shot_zones(plays)                         # by team; by="player_id"; by="defense" after with_opponent
-st.forecast_rows("data/mini/site_build", team=..., player=...)       # our coming ranges and chances
-st.line_rows("data/mini/site_build", player=...)                      # the books' numbers on the page
-prev_games, prev_box = st.load(d, season=2026)                        # last season, same functions
+players, pool = st.player_season(pg, tg)  # ranks among qualifiers; pool = size and rule
+st.with_without(tg, pg, player_id, team)  # the team in games he played and games he missed
+st.on_off(pd.read_parquet(d / "stints.parquet"), games, box, team)  # per 48 minutes
+plays = st.read_plays(d, games)  # shot rows only
+st.shot_zones(plays)  # by team; by="player_id"; by="defense" after with_opponent
+st.forecast_rows("data/mini/site_build", team=..., player=...)  # our coming ranges and chances
+st.line_rows("data/mini/site_build", player=...)  # the books' numbers on the page
+prev_games, prev_box = st.load(d, season=2026)  # last season, same functions
 ```
 
 Team and player names are full names as ESPN writes them (the command

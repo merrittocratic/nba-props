@@ -14,7 +14,8 @@
 # --light copies only what a storyline data packet reads (the skill in
 # .claude/skills/storyline-data-packet): data/tidy_long without
 # features_wide.parquet (games, box scores, plays, stints, injuries) and
-# data/site_build (our forecast and the books' lines). About 0.6 GB the first
+# data/site_build (our forecast and the books' lines), plus data/health (the Mini's daily
+# health check; the folder may not exist there yet, which is not an error). About 0.6 GB the first
 # time, then only the files the night changed: seconds. The raw snapshots, the
 # game-day files and the features table are left for the full pull.
 #
@@ -73,7 +74,7 @@ fi
 mkdir -p "$DEST"
 echo "[pull] $(date '+%Y-%m-%d %H:%M:%S') start"
 if [ "$LIGHT" = 1 ]; then
-  echo "[pull] light: $HOST:$REMOTE_DIR/data/{tidy_long,site_build} -> $DEST"
+  echo "[pull] light: $HOST:$REMOTE_DIR/data/{tidy_long,site_build,health} -> $DEST"
   SOURCES=("$HOST:$REMOTE_DIR/data/tidy_long" "$HOST:$REMOTE_DIR/data/site_build")
   FLAGS+=(--exclude=features_wide.parquet)
 else
@@ -88,6 +89,19 @@ for src in "${SOURCES[@]}"; do
     exit 1
   fi
 done
+if [ "$LIGHT" = 1 ]; then
+  # data/health exists on the Mini only once the health job has run. rsync exits 23 (partial
+  # transfer) for a source folder that is not there; that is the only code accepted here, so a
+  # dead connection (255) or any other failure still stops the pull.
+  rc=0
+  rsync "${FLAGS[@]}" -e "${SSH[*]}" "$HOST:$REMOTE_DIR/data/health" "$DEST" || rc=$?
+  if [ "$rc" = 23 ]; then
+    echo "[pull] data/health was not copied (rsync exit 23: most likely the folder is not on the Mini yet, the health job has not run); skipped"
+  elif [ "$rc" != 0 ]; then
+    echo "[pull] rsync failed on data/health (exit $rc)" >&2
+    exit 1
+  fi
+fi
 if [ "$LIGHT" = 0 ] && [ -f "$DEST/manifest.csv" ]; then
   echo "[pull] done; manifest rows: $(($(wc -l < "$DEST/manifest.csv") - 1))"
 else

@@ -1236,6 +1236,73 @@ only) fills a missing pre-game input from the earliest archived daily forecast, 
 last 2024-25 walk-forward prediction, and labels every row; those rows exercise the code and
 time it, they are not pre-game inputs.
 
+## Health check (`nbaprops.health`)
+
+A daily read of the Mini's jobs, so a broken job is found without looking at the page. It reads
+only (the status files the jobs already write, the manifest's tail, the logs, `launchctl print`),
+makes no request of any kind and changes nothing but `data/health/`. Base dependencies only (the
+standard library, and pandas to read the tip times in `gameday_live/schedule.parquet`), so it
+needs no dependency group. Every check, what it reads, its rule and its threshold sit in one table
+at the top of `src/nbaprops/health.py` (`CHECKS`, `LOG_LIMITS`, `EXPECTED_LOADED`).
+
+What it checks: the nightly refresh ran in the last 26 hours with status OK; the daily forecast's
+`as_of` is today (US Eastern, `zoneinfo`, no fixed offset) and not stale; the site was built in the
+last 3 hours between 13:25 and 22:25 local, else since 06:00 today (asked from 06:15; before that
+since 06:00 yesterday); the game-day fit is for today and the report refresh ok; `watch` ran in the
+last 20 minutes (it writes nothing once every game of the day has tipped, so after the last tip
+the rule is that it wrote up to that tip); a capture row in the last 20 minutes and
+each source alive (Odds API in-play rows are asked for only while a game is in progress; ESPN
+injuries, live and starting-five by their logs, since those store a body only on a change); the
+in-game shadow run made passes on a night with live snapshots (FAIL only when none; WARN when its
+passes handled under half the snapshots); Odds API credits (FAIL under the capture's floor of 2000,
+WARN under 3000); free disk (FAIL under 20 GB, WARN under 40 GB); each job's log written recently
+and its last run's `failures: N` at 0 (WARN); and every job's LaunchAgent loaded with last exit
+code 0 (FAIL; a non-zero exit code is only a WARN for capture, live, injuries, livegame and
+startfive, which exit 1 when one request of a run failed and run again within minutes; the label list is the Mini's, so the check is skipped with a note when `launchctl`
+is missing, with `--no-launchctl`, or when none of the labels is loaded; `weeksheet` and `pull`
+are not expected, and the health job's own exit code is not read since it exits 1 on a FAIL).
+A file it cannot read is a FAIL with the reason.
+
+Levels are OK, WARN, FAIL; only FAIL makes the exit code 1. Output, written atomically
+(temp file, then rename): `data/health/status.json` (run time, overall `status`, `relay`, one record
+per check with name, level, value seen, rule, message, and the `text`) and `data/health/status.txt`.
+`relay` is true when there is a FAIL or WARN, or on a Monday's morning run (then `status.txt` is one
+line saying all checks passed, with the count); otherwise `status.txt` is one line, `OK <time>`,
+and nothing is relayed.
+
+```sh
+uv run python -m nbaprops.health                       # the Mini: reads data/, writes data/health/
+uv run python -m nbaprops.health --json --no-write     # print status.json, write nothing
+# laptop dry run on the pulled copy (no launchctl, nothing written, a chosen clock):
+uv run python -m nbaprops.health --data-dir data/mini --no-launchctl --no-write --now 2026-12-23T12:35:00Z
+```
+
+Options: `--data-dir` (default `data`), `--out-dir` (default `<data-dir>/health`), `--json`, `--now`
+(ISO time, UTC when no offset), `--no-launchctl`, `--no-write`. On the laptop the disk check reads
+the laptop's disk and the launchd check does not apply, so read those two as artifacts there.
+
+Install on the Mini (06:30 and 20:30 local; the plist is
+`deploy/launchd/com.merritt.nba-props.health.plist`), from the repo root:
+
+```sh
+mkdir -p data/logs   # launchd won't create the log dir
+sed -e "s|__REPO__|$PWD|g" -e "s|__HOME__|$HOME|g" \
+    deploy/launchd/com.merritt.nba-props.health.plist \
+    > ~/Library/LaunchAgents/com.merritt.nba-props.health.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.merritt.nba-props.health.plist
+launchctl print gui/$(id -u)/com.merritt.nba-props.health       # verify
+launchctl kickstart gui/$(id -u)/com.merritt.nba-props.health   # run it now
+launchctl bootout gui/$(id -u)/com.merritt.nba-props.health     # unload
+```
+
+Output goes to `data/logs/health.log`. How Earnest relays it: a few minutes after each run (06:30
+and 20:30 local) read `data/health/status.json`; when `relay` is true, send Steve the contents of
+`data/health/status.txt` as it stands; when `relay` is false send nothing. If `status.json` is
+missing, or its `run_at_utc` is more than an hour old at that reading, the checker itself did not
+run: say so. (Read at any other time of day, a healthy file is up to 14 hours old.) The laptop's light pull
+(`scripts/pull-from-mini.sh --light`) also copies `data/health`, and the storyline skill's step 0
+says when `data/mini/health/status.json` is missing, older than 26 hours, or reports FAIL.
+
 ## Visit counter (Cloudflare Web Analytics)
 
 `sitepage --analytics-token TOKEN` puts Cloudflare Web Analytics' script tag before the closing
@@ -1447,7 +1514,8 @@ scripts/pull-from-mini.sh               # copy new or changed files
 
 `--light` copies only what a storyline data packet reads: `data/tidy_long` without
 `features_wide.parquet` (games, box scores, plays, stints, injuries) and `data/site_build`
-(our forecast and the books' lines). About 0.6 GB the first time, then seconds.
+(our forecast and the books' lines) and `data/health` (the daily health check, once the Mini has
+run it). About 0.6 GB the first time, then seconds.
 
 ```sh
 scripts/pull-from-mini.sh --light       # before a data packet

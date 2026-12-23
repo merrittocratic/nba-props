@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Daily health check on the Mac Mini at 06:30 and 20:30 local time (after the morning's site
+  build, and once in the evening for the game-time jobs). It only reads (status files, the
+  manifest's tail, the logs, launchctl print) and writes data/health/status.json and
+  status.txt. Exit 1 means a FAIL line; that is recorded here and is not a reason to read this
+  job's own exit code as a fault. Needs no secret; the launcher is used so every job starts
+  the same way. __REPO__ and __HOME__ are substituted at install time; see README
+  "Health check".
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.merritt.nba-props.health</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>__REPO__/scripts/with-secrets.sh</string>
+    <string>uv</string>
+    <string>run</string>
+    <string>python</string>
+    <string>-m</string>
+    <string>nbaprops.health</string>
+  </array>
+
+  <key>WorkingDirectory</key>
+  <string>__REPO__</string>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:__HOME__/.local/bin</string>
+  </dict>
+
+  <key>StartCalendarInterval</key>
+  <array>
+    <dict><key>Hour</key><integer>6</integer><key>Minute</key><integer>30</integer></dict>
+    <dict><key>Hour</key><integer>20</integer><key>Minute</key><integer>30</integer></dict>
+  </array>
+
+  <key>StandardOutPath</key>
+  <string>__REPO__/data/logs/health.log</string>
+  <key>StandardErrorPath</key>
+  <string>__REPO__/data/logs/health.log</string>
+</dict>
+</plist>

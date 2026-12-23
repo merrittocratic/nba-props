@@ -2265,6 +2265,157 @@ Shared setup for F1 to F6:
   flat one is better. The shifts are mostly under half a point, so whole-number ranges on the
   reader page rarely move. Refit on the injury list itself once it has a season of history.
 
+### F9. The returning-player rule, measured (2026-12-23, `eda/returning_player_rule.py`; measure only)
+
+- **What.** `upcoming.rotation_table` gives a player a forecast row only if his latest game was for
+  the team and he played 3 of its last 10 games (`ROTATION_GAMES`, `ROTATION_WINDOW`; rule A). A
+  regular back from an absence gets none for his first games (plan: `docs/plan_autopilot.md`,
+  item 2). Four rules on 2024-25 regular season only (season 2025, type 2; 2,462 team-games,
+  26,331 played player-games), each read with games before the tip only: **B** = A or (latest game
+  for this team and he played the team's last game); **C** = A or (latest game for this team and
+  he played 1 of the last 3); **D** = A or (latest game for this team, 10+ starts for it this
+  season, appeared in its last 20 games, and not listed Out or Doubtful on the NBA report known the
+  day before); **Dn** = D without the injury test. The day-before cut for D is the latest report
+  printed by 11:59 PM ET on the day before the game's Eastern date (`sameday.report_cut("eve")`,
+  the cut of Part Q), from the report view `data/sameday/tidy_view` (it holds the late-evening
+  files that the original archive in `data/tidy_long` lacks). A team with no usable report at that
+  cut (none carrying the game, or not yet submitted: 449 of 2,462 team-games) has nobody ruled out.
+  Forecast quality is the frozen ahead model's walk-forward predictions
+  (`walkforward_ahead_tuned.parquet`, validation fold), no refit; ranges are `simulate` version A
+  (fitted on the walk fold, 2,000 draws), as `gamesim` draws them. Intervals: bootstrap over game
+  days, seed 42, 1,000 draws, 95%. Output: `data/returning_rule/` (`rule_counts.csv`,
+  `rule_adds.csv`, `scores.csv`, `rows.parquet`, `summary.md`), figure
+  `eda/figures/returning_rule_minutes_miss.html`.
+- **Expected (written in the script's docstring before the run).** Rule A misses more than the
+  plan's 3% (a sizing count said 8.6%); rows the candidates add miss minutes by more than ordinary
+  rows (about 5.5 to 6.5 against about 4.7); their minutes forecasts run high; their ranges cover
+  under 80% inside 10-90; first-game-back rows are the worst group.
+- **Observed.** Rule counts (played = appeared in the game; "sat" = a row for a player who did not
+  play):
+
+  | rule | rows given | played | sat | played player-games still missed |
+  |---|---|---|---|---|
+  | A (now) | 33,004 | 24,102 | 8,902 (27.0%) | 2,229 (8.5%) |
+  | B | 34,467 | 25,031 | 9,436 (27.4%) | 1,300 (4.9%) |
+  | C | 35,502 | 25,333 | 10,169 (28.6%) | 998 (3.8%) |
+  | D | 33,334 | 24,250 | 9,084 (27.3%) | 2,081 (7.9%) |
+  | Dn | 33,831 | 24,251 | 9,580 (28.3%) | 2,080 (7.9%) |
+
+  The 2,229 misses are 980 who did not play the team's previous game, 929 who did, and 320 whose
+  latest game was for another team or whose first for this one (no candidate fixes those). The
+  sizing count's 2,258 included All-Star sides as teams; `wide.prepare` drops them. Rows added
+  beyond A (played / sat): B 1,463 (929 / 534), all of them players who played the previous game,
+  by construction; C 2,498 (1,231 / 1,267), of which first-game-back 1,035 (302 / 733) and others
+  1,463 (929 / 534); D 330 (148 / 182), first-game-back 242 (69 / 173) and others 88 (79 / 9); Dn
+  827 (149 / 678), first-game-back 730 (70 / 660). D and Dn add the same players who played (148
+  against 149); the injury test removes 497 rows, 496 of them players who sat. 8 played rows
+  with 10+ starts for the team and not listed out lie outside the 20-game window, so a wider D
+  would add 8 more.
+
+  Mean miss in minutes and points (prediction minus outcome in brackets; inside 10-90 in
+  per cent). A covers: 4.72 min (+0.05), 4.60 pts (-0.04); 81.4 and 78.5. A misses (2,229): 4.90
+  (-0.12) and 3.40 (-0.05); 80.0 and 76.4; mean actual minutes 13.8 against 23.4 for A's rows,
+  mean points 5.8 against 11.1. Against A's rows the minutes miss is +0.18 (-0.05 to +0.44) and
+  the points miss -1.20 (-1.36 to -1.05); the points gap is mostly that these are lower-scoring
+  players. The three parts of A's misses do not overlap: "first game back" is a player whose
+  latest game was for this team and who did not play its previous game; a player whose latest
+  game was for another team is his own group. Groups, minutes miss (bias, inside): first game
+  back, A misses (980) 4.79 (-0.49, 80.0), +0.07 (-0.30 to +0.49) against A's rows; played
+  previous game (929) = B adds 4.81 (+0.22, 81.1), +0.09 (-0.22 to +0.51); C adds (1,231) 4.83
+  (+0.02, 80.7); C adds first-game-back (302) 4.89 (-0.59, 79.5), +0.17 (-0.53 to +1.02); not his
+  latest team (320) 5.50 (+0.04, 76.9), +0.78 (+0.31 to +1.16), the only group clearly worse on
+  minutes; first game back, all 3,693 rows including those A covers, 4.97 (-0.26, 80.9), +0.25
+  (+0.07 to +0.48). D adds (148) 4.12 (+0.95, 88.5), -0.59 (-1.07 to -0.11); these are real
+  starters (mean actual 23.1 minutes, forecast 24.1), so a small group the model covers well.
+  Points inside 10-90: A misses 76.4, first game back 74.7 (-3.9 points of coverage against A's
+  rows, -6.6 to -0.9), not his latest team 75.6, B adds 78.6, C adds 78.0, D adds 86.5 (n 148).
+  Rebounds, assists and threes: misses smaller than A's rows in every group
+  (these players take fewer), signed error within 0.1 except D's adds (+0.29 rebounds).
+  Ranges for the added rows are not too narrow on minutes (80% to 81% inside) and slightly narrow
+  on points (76% to 79%, as for A's own rows at 78.5%).
+
+  Against the expectation: the added rows do **not** miss minutes by more than ordinary rows (4.8
+  against 4.7, difference inside noise); minutes forecasts for first-game-back rows run **low**
+  (-0.49 to -0.59), not high; ranges cover about 80% on minutes, not under; first game back is the
+  worst group on points coverage (74.7%) but level with A's rows on minutes miss; the worst group
+  on minutes is the players new to the team, whom no candidate adds. The rate of
+  appearing matters more: a row added by C is a player who sat in 51% of cases (first-game-back
+  additions 71%), by D 55%, by Dn 82%.
+- **Decision (Steve, 2026-12-23): rule B in `upcoming`; D not days ahead.** He first chose B plus
+  D, then asked whether D forecasts players nobody has said will play. It does: beyond A and B it
+  adds 242 rows of which 173 sat (71%). So `upcoming.rotation_table` now gives a row to a player
+  whose latest game was for this team and who played 3 of its last 10 games or played its last
+  game, and nothing else. Run day by day on 2024-25 the changed function gives 34,490 rows:
+  25,031 played, 9,459 sat (27.4%), and 1,300 played player-games without a row (4.9%, from
+  8.5%); it agrees with this entry's B flags on every played row (the 23 extra sat rows are the
+  day cut against the tip cut). A regular's first game back still has no row days ahead.
+- **A positive test for D, game day only (2026-12-23, `eda/returning_player_report_test.py`;
+  measure only).** The 730 returning regulars not covered by A or B (10+ starts this season, in
+  the team's last 20 games; 70 played, 660 sat), by their state on the NBA report at three cuts.
+  Expected (written first): under "cleared" (Probable, Available, or not on a submitted report)
+  the share that sat falls from 71% to 30% to 50%, and most of the 69 are kept at six hours and
+  the last report. Observed, rows / played / sat (share sat) / played with no row:
+
+  | Cut | weak: not Out or Doubtful | cleared | cleared or Questionable |
+  |---|---|---|---|
+  | evening before | 242 / 69 / 173 (71%) / 1 | 43 / 25 / 18 (42%) / 45 | 96 / 55 / 41 (43%) / 15 |
+  | 6 hours before tip | 184 / 69 / 115 (62%) / 1 | 57 / 35 / 22 (39%) / 35 | 107 / 64 / 43 (40%) / 6 |
+  | last report | 98 / 70 / 28 (29%) / 0 | 93 / 66 / 27 (29%) / 4 | 98 / 70 / 28 (29%) / 0 |
+
+  The share that sat is as expected under "cleared", but it keeps only 25 and 35 of the 70 at
+  the first two cuts, not most: the returning regular is usually listed Questionable the evening
+  before and at six hours (53 and 50 rows, 57% and 58% play), and adding Questionable keeps 55
+  and 64 at the same share that sat. Most of the weak test's sat rows are teams with no report
+  yet (146 rows at the evening cut, 90% sat) and players not on a submitted report (39 to 52
+  rows, about half sit: healthy and not used). At the last report the three tests are the same
+  (Available: 38 of 39 play). The ahead model's minutes miss on the rows that played is 4.2 to
+  4.5 under every test (4.72 for ordinary rows; groups of 25 to 70). 8 more first games back
+  were by players out for more than the team's last 20 games, outside the group. Not built: the
+  game-day forecast makes its rows at 05:00 (`gamedaylive prepare`), before most of these
+  reports, so a row that appears when the report clears a player needs a change there.
+  Decision: for Steve.
+- **The numbers the choice was made on.** B recovers 929
+  played player-games (misses 8.5% to 4.9%) at 534 extra rows of players who sat (63% appear), no
+  first-game-back row; C recovers 1,231 (to 3.8%) at 1,267 extra sat rows, and 302 of the
+  recovered are first games back at 733 sat rows; D recovers 148 at 182 sat rows and the injury
+  test is what keeps it from Dn's 678. Whatever is chosen, the forecast for a returning player is
+  as good as for anyone on minutes miss when he plays; what a reader needs is the chance he
+  plays, which no
+  forecast row carries (see `nbaprops.injhist`, Part O).
+- **Read with care.** Predictions exist only for players who played, so the table scores the
+  survivors; the cost of a rule's rows that sat is in the counts, not the miss. Walk-forward rows
+  use features as of the game day, which equal `upcoming`'s rows only for a team's first
+  scheduled game of the as-of day (`upcoming.compare_with_wide`). 2024-25 is the season the kept
+  lists were chosen on; no later season was read. Adding players to the roster also changes
+  `upcoming.build_rows`: the roster goes into `wide.build` as future players, so other players'
+  teammate features could move; this was not measured. D's injury test is unavailable for 18% of
+  team-games at that cut. The coverage CIs treat game days as the unit; groups of 148 rows are
+  thin. "Inside 10-90" is `simulate.score_table`'s measure (a whole-number result lands at a
+  random place in its stretch of the range), which reads 81.3% on minutes and 78.4% on points
+  over all 26,331 rows. The rules here are cut at the tip; `upcoming` cuts at the as-of day,
+  which gives rule A
+  33,027 rows, 23 more (players who moved and whose new team tipped earlier the same evening;
+  none of the 23 played for the old team).
+- **What reads `upcoming.build` or `rotation_table`, and would shift if the rule changed** (from
+  the code; in `src/`, `rotation_table` is called only inside `upcoming.build`):
+  `weeksheet.build_sheet` (rows, flags; the absence flag's 1 to 20 missed games shares the
+  20-game window) and through it `nbaprops.daily` (04:30, the public page's forecast);
+  `gamedaylive prepare` (its own `upcoming.build` call, `_left` unused; the game-day fits and
+  rows); `forecast.main`,
+  `scenarios.main` and `absent.main` (each builds rows with `upcoming.build`; `absent`'s own
+  expected rotation, `scenarios.scenario_rotation`, is separate, so a listed-out player now
+  counted by `upcoming` but not by `absent` would differ), the weekly sheet's `upcoming_left_out`
+  table (shrinks), `sitepage` and the question box (more rows on the page; the page's "no row"
+  players), the in-game shadow run's `no_pregame` rows (`ingamelive`, `ingameforecast`,
+  `ingameshadow`: a player with a daily forecast row is no longer `no_pregame`). Tests:
+  `tests/test_upcoming.py` calls `rotation_table` directly and asserts who is in the rotation
+  (a player with 2 of 10 is out), so it changes with the rule.
+- **Run.** `uv run --group model python eda/returning_player_rule.py` (382 to 386 s, peak 0.9 GB,
+  laptop; one model run, no refit; a rerun repeats to the last digit). Reviewed 2026-12-23: rule
+  A recounted with `upcoming.rotation_table` itself day by day, B, C, D and the report cut
+  recounted separately, every mean miss recomputed from rows; one fix (the first-game-back group
+  had held the 320 players new to the team: 1,300 rows at 4.97, now 980 at 4.79).
+
 ## Part G: in-game model (2026-12-03)
 
 The in-game track predicts the rest of a game from what has happened so far, at game

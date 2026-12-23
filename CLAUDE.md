@@ -457,6 +457,20 @@ not asked for before its report can exist; checked in a scratch copy against the
 fetched again, the view equal to the full build). Steve's decision (2026-12-14): adopt the refit for the
 page. Until the game-day jobs are installed on the Mini the page still shows the ahead model.
 
+The rotation rule (2026-12-23, catalog F9; Steve's choice): `upcoming.rotation_table` gives a
+forecast row to a player whose latest game was for this team and who played 3 of its last 10
+games (the old rule) or played its last game (new). Measured on 2024-25
+(`eda/returning_player_rule.py`, no refit): the old rule left 8.5% of played player-games without
+a row, the new one 4.9%; the ahead model's minutes miss on the added rows is level with ordinary
+rows (4.8 against 4.7); 27.4% of rows are players who sit (27.0% before). A regular's first game
+back still has no row days ahead, by Steve's decision: a starts-based rule with "not listed out"
+gave rows that sat 71% of the time. On game day a positive test on the NBA report was measured
+(`eda/returning_player_report_test.py`: listed Probable, Available or Questionable, or not on a
+submitted report, keeps 55 to 64 of 70 such first games back with about 40% of its rows sitting;
+at the last report 70 of 70 with 29%), not built: `gamedaylive prepare` makes its rows at 05:00,
+before those reports. Players new to a team (320 rows) get none before their first game. Not yet
+run on the Mini.
+
 The absence correction (2026-12-05, catalog F8): `nbaprops.absent.adjust_shift` lowers every
 forecast a little (points 0.35, minutes 0.45) and adds a share of the teammate-out effect
 (points 0.65) where a listed player is out. Fitted on 2020-21 to 2023-24 with absences known
@@ -638,8 +652,8 @@ tracking data. The possessions table and its sequence model are done
   listed out gets a fixed reply. `sitepage` writes the unrounded move as `d` on rows with a
   teammate out (ahead rows only). A with-and-without pair for game-day rows is not built.
 - **Starting-five probe** (2026-12-16; `nbaprops.startfive`, plist
-  `deploy/launchd/com.merritt.nba-props.startfive.plist`, every 5 minutes; **built, not installed on
-  the Mini yet**): a measurement of when ESPN's per-team game roster shows the starting five before
+  `deploy/launchd/com.merritt.nba-props.startfive.plist`, every 5 minutes; **running on the
+  Mini since 2026-12-16**, seen in its log and the manifest from the laptop on 2026-12-23): a measurement of when ESPN's per-team game roster shows the starting five before
   tip and whether it matches the box score. Free requests, stored only on a change
   (`data/raw/espn_startfive/`, `log.jsonl`); read with `--check`. First look from the laptop on
   2026-12-15 (two games): the five was up 24 and 27 minutes before the scheduled tip, right for all
@@ -647,6 +661,15 @@ tracking data. The possessions table and its sequence model are done
   tip. ESPN's game summary has no players before tip; the NBA's live files refuse automated requests
   (403, not worked around). It is the candidate source for the game-day forecast's confirmed-five
   fit; nothing uses it yet.
+- **Health check** (2026-12-23; `nbaprops.health`, plist
+  `deploy/launchd/com.merritt.nba-props.health.plist`, 06:30 and 20:30 local; **built, not installed
+  on the Mini yet**): 15 checks of the jobs' own status files, the manifest, the logs, Odds API
+  credits, free disk and launchd (rules and thresholds in one table at the top of the module; base
+  dependencies, no request). Writes `data/health/status.json` and `status.txt`; `relay` is true on
+  a WARN or FAIL and on Monday morning, and Earnest relays the text then (README, "Health check").
+  The light pull brings `data/health`. Dry run on the laptop copy of 2026-12-23: 0 FAIL, 1 WARN
+  (the shadow run handled 2 of 307 live snapshots on 2026-12-22; its plist first fired the next
+  morning). The launchd check has not been run on the Mini. `docs/plan_autopilot.md` has the rest.
 - **Early points trial** (2026-12-11 to 2026-12-27, `snapshots.early_kind`): points-only checks
   at US books every 2 hours from 48 to 30 hours before tip, free when no line exists, to learn
   how early any book posts. It ends by itself; read the result from the Mini's manifest after.
@@ -667,6 +690,7 @@ uv run --group dev --group model --group torch --group databricks --with optuna 
 uv run --group dev --group model --group bayes pytest -q   # with the MCMC tests (numpyro)
 uv run --group dev ruff check src tests eda deploy    # lint
 uv run --group dev ruff format src tests eda          # format
+uv run --group dev ruff check . && uv run --group dev ruff format --check .   # what CI runs: the whole repo, and ruff also formats python blocks in Markdown (skill files); run before any push
 uv run --group eda python eda/<script>.py             # one EDA script
 uv run --group model python -m nbaprops.wide --tidy-dir data/tidy_long       # stat-model features (922)
 uv run --group model python -m nbaprops.statmodel --tidy-dir data/tidy_long  # the main model
