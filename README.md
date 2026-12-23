@@ -1445,6 +1445,37 @@ scripts/pull-from-mini.sh --dry-run     # list what would be copied
 scripts/pull-from-mini.sh               # copy new or changed files
 ```
 
+`--light` copies only what a storyline data packet reads: `data/tidy_long` without
+`features_wide.parquet` (games, box scores, plays, stints, injuries) and `data/site_build`
+(our forecast and the books' lines). About 0.6 GB the first time, then seconds.
+
+```sh
+scripts/pull-from-mini.sh --light       # before a data packet
+```
+
+### Morning pull on the laptop
+
+A laptop LaunchAgent (`deploy/launchd/com.merritt.nba-props.pull.plist`, 06:15 local, after the
+Mini's refresh, daily forecast and first site build) runs `--light --batch`, so the tables a
+data packet reads are current without a hand pull. If the laptop is asleep at 06:15 the job runs
+once on wake; away from the home network it fails and logs that, changing nothing. Log:
+`data/logs/pull.log`.
+
+It cannot type a password, so it needs an SSH key. One time, on the laptop (the second command
+asks for the Mini account's password once):
+
+```sh
+ssh-keygen -t ed25519 -N "" -C "nba-props laptop pull" -f ~/.ssh/nba_props_pull
+ssh-copy-id -i ~/.ssh/nba_props_pull.pub merrittocracyclaw@Stephens-mac-mini.local
+scripts/pull-from-mini.sh --light --batch      # must now run without asking for anything
+```
+
+The script uses `~/.ssh/nba_props_pull` whenever that file exists, hand pulls included. The key
+has no passphrase (a 06:15 job has nobody to type one), so anyone who can read this laptop
+account's files can log in to the Mini as `merrittocracyclaw`; the laptop's disk encryption and
+login are what protect it. To withdraw it, delete its line from `~/.ssh/authorized_keys` on the
+Mini. Then install the job (the commands are in the plist's header).
+
 It connects as `merrittocracyclaw` (the account Earnest runs under) to
 `Stephens-mac-mini.local` and asks for that account's password (plain SSH). It reads
 `~/nba-props/data/` in that account's home. If that changes, set `NBA_PROPS_MINI`

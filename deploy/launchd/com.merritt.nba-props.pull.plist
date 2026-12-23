@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  LAPTOP job, not a Mini job: the morning light pull for storyline data packets.
+  Every day at 06:15 local it runs scripts/pull-from-mini.sh with the options light and batch:
+  the Mini's data/tidy_long (without features_wide.parquet) and data/site_build into data/mini/
+  on the laptop. One way, Mini to laptop; it writes nothing on the Mini and deletes nothing.
+
+  06:15 is after the Mini's nightly refresh (03:15), daily forecast (04:30) and first site build
+  (06:00). If the laptop is asleep at 06:15, launchd runs the job once when it wakes. If the Mini
+  cannot be reached (another network) the run fails and says so in the log; nothing is changed.
+
+  It holds no secret. It needs an SSH key the Mini accepts for merrittocracyclaw at
+  ~/.ssh/nba_props_pull (README, "Morning pull on the laptop"); batch mode never asks for a
+  password, so without the key it fails at once.
+
+  Install, on the laptop, from the repo root:
+    mkdir -p data/logs
+    sed -e "s|__REPO__|$PWD|g" -e "s|__HOME__|$HOME|g" \
+        deploy/launchd/com.merritt.nba-props.pull.plist \
+        > ~/Library/LaunchAgents/com.merritt.nba-props.pull.plist
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.merritt.nba-props.pull.plist
+    launchctl kickstart gui/$(id -u)/com.merritt.nba-props.pull   # run it now
+    launchctl print gui/$(id -u)/com.merritt.nba-props.pull       # verify
+    launchctl bootout gui/$(id -u)/com.merritt.nba-props.pull     # unload
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.merritt.nba-props.pull</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>__REPO__/scripts/pull-from-mini.sh</string>
+    <string>--light</string>
+    <string>--batch</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>__REPO__</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:__HOME__/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>HOME</key>
+    <string>__HOME__</string>
+  </dict>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>6</integer>
+    <key>Minute</key>
+    <integer>15</integer>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>__REPO__/data/logs/pull.log</string>
+  <key>StandardErrorPath</key>
+  <string>__REPO__/data/logs/pull.log</string>
+</dict>
+</plist>

@@ -34,8 +34,11 @@ next 7 days for a week-ahead piece. Confirm if he names another window.
 ## Step 0: how fresh the tables are (do this first, say it first)
 
 The numbers come from `data/mini/tidy_long/` (the Mini's nightly refresh,
-copied to the laptop by `scripts/pull-from-mini.sh`, which Steve runs: it
-needs his SSH login). `data/tidy_long/` is the older laptop copy; do not
+copied to the laptop by `scripts/pull-from-mini.sh`). A laptop job runs
+the light pull each morning at 06:15 when it is installed and the Mini
+is reachable; by hand it is `scripts/pull-from-mini.sh --light`, which
+needs Steve's SSH login unless the pull key is set up (README, "Morning
+pull on the laptop"). `data/tidy_long/` is the older laptop copy; do not
 use it for the current season.
 
 ```sh
@@ -44,7 +47,9 @@ uv run python -m nbaprops.storyline            # first line: season, games, firs
 
 Open the packet with that line ("Through games of 2026-12-13, 370
 games"). If the latest day is more than a day or two behind the calendar,
-stop and ask Steve to run the pull before building anything: a packet
+run `scripts/pull-from-mini.sh --light --batch` (it never prompts; it
+works only with the pull key) and check again; if that fails, stop and
+ask Steve to run the pull before building anything: a packet
 that silently misses a week of games is worse than no packet. Do not
 fetch games yourself and do not run `nbaprops.refresh` on the laptop
 copy.

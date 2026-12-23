@@ -770,6 +770,11 @@ tests need `--group torch`, `--group databricks` and `--with optuna`, as in the 
   packet that looks back at the season so far (`nbaprops.storyline` on `data/mini/tidy_long`)
   and ahead to the coming game or week (our ranges and chances). Chat output only. It never
   grades our forecasts against 2026-27 results.
+  Its tables come from `scripts/pull-from-mini.sh --light` (tidy_long without the features
+  table, and site_build). A **laptop** LaunchAgent, `deploy/launchd/com.merritt.nba-props.pull.plist`
+  (06:15 local, `--light --batch`), does that pull each morning; it needs the SSH key
+  `~/.ssh/nba_props_pull` accepted by the Mini (README, "Morning pull on the laptop"). Built
+  2026-12-23, not installed until Steve sets up the key.
 
 - Content prose (Substack, X, notes) is drafted in `~/content/draft/`, never in this repo,
   and only when Steve asks.
