@@ -774,7 +774,7 @@ tests need `--group torch`, `--group databricks` and `--with optuna`, as in the 
   table, and site_build). A **laptop** LaunchAgent, `deploy/launchd/com.merritt.nba-props.pull.plist`
   (06:15 local, `--light --batch`), does that pull each morning; it needs the SSH key
   `~/.ssh/nba_props_pull` accepted by the Mini (README, "Morning pull on the laptop"). Built
-  2026-12-23, not installed until Steve sets up the key.
+  and installed on the laptop on 2026-12-23 (key set up by Steve; first run clean).
 
 - Content prose (Substack, X, notes) is drafted in `~/content/draft/`, never in this repo,
   and only when Steve asks.
