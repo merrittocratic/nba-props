@@ -158,7 +158,35 @@ def test_rule_leaves_out_a_player_who_moved_and_a_rare_player():
     assert "fewer than 3" in table.loc[("A", "twice")].reason
     assert not table.loc[("A", "mover")].in_rotation
     assert "most recent game was for B" in table.loc[("A", "mover")].reason
-    assert not table.loc[("B", "mover")].in_rotation
+    # he played his new team's last game: in since 2026-12-23 (catalog F9, rule B)
+    assert table.loc[("B", "mover")].in_rotation
+    assert table.loc[("B", "mover")].rule == "played the team's last game"
+    assert table.loc[("A", "rare")].rule == "3 of the last 10"
+
+
+def test_rule_second_game_back_gets_a_row_first_game_back_does_not():
+    """Team A, 25 games. "star" plays the first 14 and misses the last 11; "back" misses games
+    10 to 23 and plays the last one."""
+    games = pd.DataFrame(
+        {
+            "espn_game_id": [f"g{i}" for i in range(25)],
+            "tip_utc": [START + pd.Timedelta(days=i) for i in range(25)],
+        }
+    )
+    rows = []
+    for i in range(25):
+        rows.append((f"g{i}", "reg", "A", False))
+        rows.append((f"g{i}", "star", "A", i >= 14))
+        rows.append((f"g{i}", "back", "A", 10 <= i <= 23))
+    box = pd.DataFrame(rows, columns=["espn_game_id", "espn_player_id", "team", "did_not_play"])
+    box["minutes"] = 20.0
+    box["player_name"] = box["player_key"] = box.espn_player_id
+    table = upcoming.rotation_table(games, box).set_index(["team", "espn_player_id"])
+    assert not table.loc[("A", "star")].in_rotation
+    assert "not its last one" in table.loc[("A", "star")].reason
+    assert table.loc[("A", "back")].played_last10 == 1
+    assert table.loc[("A", "back")].in_rotation
+    assert table.loc[("A", "back")].rule == "played the team's last game"
 
 
 def test_schedule_from_games_keeps_no_results():

@@ -16,12 +16,15 @@ games.parquet: only a game's id, tip-off, season, phase and the two teams; no sc
 score. For a live DATE it is fetched from ESPN's public scoreboard (the source nbaprops.outcomes
 uses), one request per day, through nbaprops.http, and nothing is stored.
 
-Rotation rule. A player gets a row for each of his team's scheduled games if (1) his most
-recent game was for that team, and (2) he played (not a DNP) in at least ROTATION_GAMES (3) of
-the team's last ROTATION_WINDOW (10) games before DATE. Everyone else who played for the team
-in its last 20 games is in the left-out table with the reason (traded to another team since,
-or played fewer than 3 of the last 10). A player who has just joined a team and has played
-fewer than 3 games for it is left out; so is a player who is injured and last played long ago.
+Rotation rule (changed 2026-12-23, Steve's choice after catalog F9; before that only the first
+of the two). A player gets a row for each of his team's scheduled games if his most recent game
+was for that team and he either played (not a DNP) in at least ROTATION_GAMES (3) of the team's
+last ROTATION_WINDOW (10) games before DATE, or played the team's last game. On 2024-25 the
+first part alone left 8.5% of played player-games without a row; the two together leave 4.9%
+(F9). Everyone else who played for the team in its last 20 games is in the left-out table with
+the reason. A regular coming back from a long absence still has no row for his first game back:
+nothing known days ahead says he will play (F9 measured a starts-based rule with the injury
+report; it belongs to the game-day forecast, not here).
 
 Features. (league_pace_prior is not strictly frozen: its 365-day window slides with the
 game date, so it moves a little between a player's rows; it adds no game on or after DATE.)
@@ -191,7 +194,12 @@ def cut_history(inputs: tuple, as_of: date) -> tuple:
 def rotation_table(games: pd.DataFrame, box: pd.DataFrame) -> pd.DataFrame:
     """Per (team, player) with an appearance in the team's last LEFT_OUT_WINDOW games: how
     many of the last ROTATION_WINDOW and LEFT_OUT_WINDOW games he played, where his latest
-    game was, and whether he is in the rotation."""
+    game was, and whether he is in the rotation.
+
+    In the rotation (Steve's choice of 2026-12-23, catalog F9, rules A and B): his latest game
+    was for this team, and he played ROTATION_GAMES of the team's last ROTATION_WINDOW games or
+    he played the team's last game (second and third games back, a new arrival). `rule` names
+    the first of the two that let him in."""
     tg = (
         box[["espn_game_id", "team"]]
         .drop_duplicates()
@@ -210,15 +218,25 @@ def rotation_table(games: pd.DataFrame, box: pd.DataFrame) -> pd.DataFrame:
         player_key=("player_key", "last"),
         played_last20=("espn_game_id", "size"),
         played_last10=("recency", lambda r: int((r <= ROTATION_WINDOW).sum())),
+        played_last_game=("recency", lambda r: bool((r == 1).any())),
     )
     out["last_team"] = out.espn_player_id.map(last.team)
     out["last_game"] = out.espn_player_id.map(eastern_date(last.tip_utc).dt.date)
     mine = out.last_team == out.team
-    out["in_rotation"] = mine & (out.played_last10 >= ROTATION_GAMES)
+    often = out.played_last10 >= ROTATION_GAMES
+    out["in_rotation"] = mine & (often | out.played_last_game)
+    out["rule"] = np.select(
+        [~out.in_rotation, often],
+        ["", f"{ROTATION_GAMES} of the last {ROTATION_WINDOW}"],
+        default="played the team's last game",
+    )
     out["reason"] = np.select(
         [out.in_rotation, ~mine],
         ["", "his most recent game was for " + out.last_team.astype(str)],
-        default=f"played fewer than {ROTATION_GAMES} of the team's last {ROTATION_WINDOW} games",
+        default=(
+            f"played fewer than {ROTATION_GAMES} of the team's last {ROTATION_WINDOW} games"
+            " and not its last one"
+        ),
     )
     return out
 
