@@ -360,6 +360,18 @@ starters).
 - `ingame.cut_period` is new (equal to the old rule up to 48 minutes; it differs only from double
   overtime on). `possseq` uses it.
 
+### Build step 4: the Mini (started 2026-12-22)
+
+- Pulled, torch 2.15.0 installed clean, model files copied (`scripts/push-ingameshadow-to-mini.sh
+  --go`, run by Steve), `livegame` capturing again.
+- First hand run during a game (Earnest, 2026-12-22 evening ET, `--for 120`, one game in
+  progress, all seven models): two passes of 0.53 s each (read 0.13 to 0.17 s, forecast and write
+  0.36 to 0.40 s), 165 rows for 27 players, peak memory 0.58 GB. Laptop, for comparison: about
+  1.0 s for a pass with one to three games, 0.7 to 0.8 GB. No game-day `watch` run overlapped, so
+  the two together are still unmeasured (watch: 6.6 GB for about 14 s; the Mini has 16 GB).
+- Not yet seen on the Mini: a full slate, a pass beside `watch`, a whole night under launchd.
+- Next: install the shadow plist, then `--check` the morning after.
+
 ## Prompt for the step 6 session
 
 Read docs/plan_ingame_live.md first (step 6 is the task), then docs/ingame_step5_summary.md,

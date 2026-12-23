@@ -727,6 +727,7 @@ uv run --group model python -m nbaprops.gameday appear --tidy-dir data/tidy_long
 uv run --group model python -m nbaprops.gamedayfit fit --design percut_six6           # tip-off model refitted on game-day inputs, four cuts (about 39 minutes, 6.4 GB; the any-time designs 14.9 and 12.1 GB, run alone); then `winner`, `prune --design D --cut C` (35 to 42 minutes a cut), `walk` (39 minutes), `ranges` (23 minutes), `ladder` (13 s, 2.1 GB, reads row files only; its ladder.md opens with a key)
 node --test site/query-worker/test/query.test.js      # question box: the lookup, the form check and the Worker's handler, no network (also run by pytest when node is installed)
 scripts/archive-to-icloud.sh [--dry-run] [--only raw|inplay|mini] [--force]   # laptop, after scripts/pull-from-mini.sh: dated archives of data/raw, data/inplay and data/mini into iCloud Drive/nba-props-archive (restore command in the script header)
+uv run python -m nbaprops.storyline --team "Golden State Warriors" --player "Stephen Curry" --build-dir data/mini/site_build   # season-to-date tables for a storyline data packet (game log, ratings and ranks, with/without, on/off, our coming ranges; reads data/mini/tidy_long, no request, nothing fitted or scored)
 uv run python -m nbaprops.injuries [--dry-run]        # ESPN injury report, one fetch
 uv run --group model --group torch python -m nbaprops.gamenet prepare --fold main   # learned game simulator: steps and rosters (17 s; also --fold dev)
 uv run --group model --group torch python -m nbaprops.gamenet fair --fold main      # in-game rosters that know only the game so far (main fold, seconds)
@@ -763,6 +764,12 @@ Add `--group model` to the pytest command to include the model tests. The torch 
 tests need `--group torch`, `--group databricks` and `--with optuna`, as in the first pytest line.
 
 ## Writing and content
+
+- `/storyline-data-packet` (`.claude/skills/storyline-data-packet/`, 2026-12-23; a port of the
+  skill in `boxscore-prophet` and `nfl-draft-model`): given a list of NBA storylines, a sourced
+  packet that looks back at the season so far (`nbaprops.storyline` on `data/mini/tidy_long`)
+  and ahead to the coming game or week (our ranges and chances). Chat output only. It never
+  grades our forecasts against 2026-27 results.
 
 - Content prose (Substack, X, notes) is drafted in `~/content/draft/`, never in this repo,
   and only when Steve asks.
