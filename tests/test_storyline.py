@@ -130,6 +130,13 @@ def test_the_command_reads_a_folder_and_names_the_teams_when_one_is_misspelt(tmp
     assert st.main(["--tidy-dir", str(tmp_path)]) == 0
     out = capsys.readouterr().out
     assert "3 regular-season games, 2026-11-01 to 2026-11-03" in out and "Ayes" in out
+    # an All-Star side filed under the regular season is not a team once real teams have 5 games
+    more = [games.assign(espn_game_id=games.espn_game_id + str(k)) for k in range(3)]
+    star = games.iloc[[0]].assign(espn_game_id="s", home_team="Team Stars", away_team="Team World")
+    pd.concat([*more, star]).to_parquet(tmp_path / "games.parquet")
+    loaded, _ = st.load(tmp_path)
+    assert len(loaded) == 9 and "Team Stars" not in set(loaded.home_team)
+    games.to_parquet(tmp_path / "games.parquet")
     assert st.main(["--tidy-dir", str(tmp_path), "--team", "Aye"]) == 1
     assert "Ayes, Bees, Cees" in capsys.readouterr().out
     assert st.main(["--tidy-dir", str(tmp_path), "--player", "Player A1"]) == 0

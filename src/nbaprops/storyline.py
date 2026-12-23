@@ -62,6 +62,7 @@ PLAYER_RANKED = ["mpg", "ppg", "rpg", "apg", "fg3m_pg", "stl_pg", "blk_pg", "ts"
                  "pts_per36", "reb_per36", "ast_per36", "plus_minus_pg"]  # fmt: skip
 ZONES = ["rim", "short_mid", "long_mid", "three"]
 CLOSE_MARGIN = 5  # a close game: decided by this many points or fewer
+MIN_TEAM_GAMES = 5  # fewer games than this in a season: an All-Star side, not a team
 
 
 # --------------------------------------------------------------------------- loading
@@ -75,6 +76,11 @@ def load(tidy_dir: Path, season: int | None = None, season_type: int | None = RE
     games = games[(games.season == season) & (games.status == "STATUS_FINAL")]
     if season_type is not None:
         games = games[games.season_type == season_type]
+    # ESPN files the All-Star games under the regular season: a team with a handful of games
+    # (Team Stars, Team World) is not a team, and its games are left out
+    counts = pd.concat([games.home_team, games.away_team]).value_counts()
+    real = set(counts[counts >= min(MIN_TEAM_GAMES, counts.max())].index)
+    games = games[games.home_team.isin(real) & games.away_team.isin(real)]
     games = games.sort_values("tip_utc", kind="stable").reset_index(drop=True)
     box = pd.read_parquet(tidy_dir / "box_scores.parquet")
     box = box[box.espn_game_id.isin(set(games.espn_game_id))].reset_index(drop=True)
