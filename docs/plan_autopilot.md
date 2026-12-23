@@ -19,6 +19,23 @@ In flight, not part of this plan: the in-game shadow run (Earnest's hand run on 
 clean; its plist install and the first night's `--check` are owed), and the NFL page's visit
 counter (live when the Mini pulls `boxscore-prophet`).
 
+### Ask Steve first: the shadow run's first night
+
+Before anything else in the session, ask Steve for Earnest's report on the in-game shadow run:
+whether `com.merritt.nba-props.ingameshadow.plist` is installed, and the output of
+
+    uv run --group model --group torch python -m nbaprops.ingameshadow --check
+    tail -50 data/logs/ingameshadow.log
+
+from the morning after its first full night. If he does not have it yet, carry on with items 1
+and 2 and ask again before the session ends. When it arrives, read it against the laptop
+figures in `docs/plan_ingame_live.md` ("Build step 4: the Mini"): reads per game, gaps between
+reads, seconds per pass, rows by model and kind, the share past minute 42, the share of
+`no_pregame` rows, and anything in the log that is not a normal pass. Two things were left
+unexplained by the hand run of 2026-12-22 and should be looked at there: 90 seconds of wall
+time for `--for 120`, and only 12 snapshots in two hours. Record what the night showed in that
+plan, under the same heading. No stored forecast is compared with a box score.
+
 ## The five items, in order
 
 ### 1. A daily health check (build now)
@@ -147,7 +164,9 @@ reporting; expectations written before a run, gating nothing.
 
 ## Prompt for the autopilot session
 
-Read docs/plan_autopilot.md first, then CLAUDE.md, and pull. Settle the questions under items
+Read docs/plan_autopilot.md first, then CLAUDE.md, and pull. Start by asking me for the in-game
+shadow run's first-night check output (the plan says what to ask for and what to do with it).
+Settle the questions under items
 1 and 2 from the code and tell me what you found and recommend (for item 1 I need to choose how
 the health check reaches me). Then propose a workflow for items 1 and 2 with its cost in agents
 and time and what you expect, and wait for my go-ahead. Tell me where items 3, 4 and 5 stand
