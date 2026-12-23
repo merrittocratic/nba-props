@@ -187,6 +187,36 @@ def test_rule_second_game_back_gets_a_row_first_game_back_does_not():
     assert table.loc[("A", "back")].played_last10 == 1
     assert table.loc[("A", "back")].in_rotation
     assert table.loc[("A", "back")].rule == "played the team's last game"
+    assert not table.returning.any()  # no starter or season column: nobody is marked
+
+
+def test_returning_marks_a_regular_who_is_left_out():
+    """Team A, 25 games of one season. "star" starts the first 14 and misses the last 11;
+    "bench" plays the same games off the bench; "reg" starts them all."""
+    games = pd.DataFrame(
+        {
+            "espn_game_id": [f"g{i}" for i in range(25)],
+            "tip_utc": [START + pd.Timedelta(days=i) for i in range(25)],
+            "season": 2025,
+        }
+    )
+    rows = []
+    for i in range(25):
+        rows.append((f"g{i}", "reg", "A", False, True))
+        rows.append((f"g{i}", "star", "A", i >= 14, True))
+        rows.append((f"g{i}", "bench", "A", i >= 14, False))
+    cols = ["espn_game_id", "espn_player_id", "team", "did_not_play", "starter"]
+    box = pd.DataFrame(rows, columns=cols)
+    box["minutes"] = 20.0
+    box["player_name"] = box["player_key"] = box.espn_player_id
+    table = upcoming.rotation_table(games, box).set_index(["team", "espn_player_id"])
+    assert table.loc[("A", "star")].starts_season == 14
+    assert table.loc[("A", "star")].returning and not table.loc[("A", "star")].in_rotation
+    assert not table.loc[("A", "bench")].returning  # no starts
+    assert not table.loc[("A", "reg")].returning  # in the rotation already
+    games.loc[games.index < 14, "season"] = 2024  # the starts were last season
+    table = upcoming.rotation_table(games, box).set_index(["team", "espn_player_id"])
+    assert table.loc[("A", "star")].starts_season == 0 and not table.loc[("A", "star")].returning
 
 
 def test_schedule_from_games_keeps_no_results():

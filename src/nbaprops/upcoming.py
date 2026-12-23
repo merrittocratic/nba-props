@@ -23,8 +23,9 @@ last ROTATION_WINDOW (10) games before DATE, or played the team's last game. On 
 first part alone left 8.5% of played player-games without a row; the two together leave 4.9%
 (F9). Everyone else who played for the team in its last 20 games is in the left-out table with
 the reason. A regular coming back from a long absence still has no row for his first game back:
-nothing known days ahead says he will play (F9 measured a starts-based rule with the injury
-report; it belongs to the game-day forecast, not here).
+nothing known days ahead says he will play. build(with_returning=True) adds a flagged row for
+him (10+ starts for the team this season); only the game-day forecast asks for it, and shows the
+row when the NBA injury report clears him (nbaprops.gamedaylive; catalog F9).
 
 Features. (league_pace_prior is not strictly frozen: its 365-day window slides with the
 game date, so it moves a little between a player's rows; it adds no game on or after DATE.)
@@ -97,6 +98,7 @@ from nbaprops.statmodel import LATE_GROUPS
 from nbaprops.tidy import team_name
 
 ROTATION_WINDOW, ROTATION_GAMES, LEFT_OUT_WINDOW = 10, 3, 20
+RETURN_STARTS = 10  # starts for the team this season that make a left-out player a regular
 PAUSE = 0.3  # seconds between ESPN requests
 SCHEDULE_COLUMNS = ["espn_game_id", "tip_utc", "season", "season_type", "home_team", "away_team"]
 SCHEDULE_FEATURES = [
@@ -199,7 +201,13 @@ def rotation_table(games: pd.DataFrame, box: pd.DataFrame) -> pd.DataFrame:
     In the rotation (Steve's choice of 2026-12-23, catalog F9, rules A and B): his latest game
     was for this team, and he played ROTATION_GAMES of the team's last ROTATION_WINDOW games or
     he played the team's last game (second and third games back, a new arrival). `rule` names
-    the first of the two that let him in."""
+    the first of the two that let him in.
+
+    `returning` marks a regular who is not in the rotation: his latest game was for this team
+    and he has started RETURN_STARTS or more of its games this season (the season of the latest
+    game in `games`; needs box.starter and games.season, else nobody is marked). He gets no row
+    by default. build(with_returning=True) gives him one, flagged, for the game-day forecast,
+    which shows it only when the injury report clears him (gamedaylive; catalog F9)."""
     tg = (
         box[["espn_game_id", "team"]]
         .drop_duplicates()
@@ -220,11 +228,20 @@ def rotation_table(games: pd.DataFrame, box: pd.DataFrame) -> pd.DataFrame:
         played_last10=("recency", lambda r: int((r <= ROTATION_WINDOW).sum())),
         played_last_game=("recency", lambda r: bool((r == 1).any())),
     )
+    out["starts_season"] = 0
+    if "starter" in played and "season" in games and len(games):
+        season = games.sort_values("tip_utc", kind="stable").season.iloc[-1]
+        now = set(games.espn_game_id[games.season == season])
+        started = played[played.starter.fillna(False).astype(bool) & played.espn_game_id.isin(now)]
+        starts = started.groupby(["team", "espn_player_id"]).size()
+        keys = pd.MultiIndex.from_frame(out[["team", "espn_player_id"]])
+        out["starts_season"] = starts.reindex(keys).fillna(0).astype(int).to_numpy()
     out["last_team"] = out.espn_player_id.map(last.team)
     out["last_game"] = out.espn_player_id.map(eastern_date(last.tip_utc).dt.date)
     mine = out.last_team == out.team
     often = out.played_last10 >= ROTATION_GAMES
     out["in_rotation"] = mine & (often | out.played_last_game)
+    out["returning"] = mine & ~out.in_rotation & (out.starts_season >= RETURN_STARTS)
     out["rule"] = np.select(
         [~out.in_rotation, often],
         ["", f"{ROTATION_GAMES} of the last {ROTATION_WINDOW}"],
@@ -348,8 +365,11 @@ def build(
     schedule: pd.DataFrame | None = None,
     inputs: tuple | None = None,
     schedule_source: str = "auto",
+    with_returning: bool = False,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """(upcoming rows, left-out table, the schedule used)."""
+    """(upcoming rows, left-out table, the schedule used). with_returning: also a row for each
+    returning regular (rotation_table), and a bool column `returning` on the rows; the caller
+    decides which of those rows to use. Off, the rows are the rotation's only, as before."""
     full = wide.load(tidy) if inputs is None else inputs
     if schedule is None:
         last_day = eastern_date(full[0].tip_utc).dt.date.max()
@@ -393,7 +413,14 @@ def build(
     table = rotation_table(history[0], history[1])
     teams = set(schedule.home_team) | set(schedule.away_team)
     table = table[table.team.isin(teams)]
-    rows = build_rows(tidy, history, schedule, table, as_of)
+    listed = (
+        table.assign(in_rotation=table.in_rotation | table.returning) if with_returning else table
+    )
+    rows = build_rows(tidy, history, schedule, listed, as_of)
+    if with_returning:
+        back = table[table.returning]
+        back = pd.MultiIndex.from_frame(back[["team", "espn_player_id"]])
+        rows["returning"] = pd.MultiIndex.from_frame(rows[["team", "espn_player_id"]]).isin(back)
     left = table[~table.in_rotation].assign(as_of=as_of)
     left = left[
         ["as_of", "team", "espn_player_id", "player_name", "played_last10", "played_last20",

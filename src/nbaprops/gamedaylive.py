@@ -30,6 +30,14 @@ the as-of day, and saves them (joblib) with the rows and the range settings. for
 fits. Starters chance and chance of appearing follow the walk-forward convention of the training
 rows (a season is scored by a fit on the seasons before it).
 
+Returning regulars (2026-12-23, catalog F9). upcoming's rotation rule gives no row to a regular
+back from an absence (10+ starts for the team this season, fewer than 3 of its last 10 games and
+not its last one). prepare builds a flagged row for each (upcoming.build(with_returning=True));
+forecast keeps such a row only when the report of the moment clears him (cleared_returning: his
+team has submitted and he is not listed Out or Doubtful), and drops the others before any
+feature is built. The output column `returning` marks the rows kept. The ahead forecast has no
+row for these players, so the page starts theirs from a blank row (sitepage.overlay).
+
 Leak protection, in the code: no row of a game on or after the as-of day reaches a training
 frame, the history, the starters or appearance tables; no target column of a scheduled game is
 read (the scheduled rows carry none, and the targets of their placeholder rows are blank); no
@@ -672,8 +680,10 @@ def prepare(args) -> int:
     with stage("load history"):
         games, box, plays, stints = load_inputs(tidy)
     with stage("upcoming rows"):
+        # with a flagged row for each returning regular: forecast uses one only when the report
+        # of the moment clears him (cleared_returning)
         rows, _left, schedule = upcoming.build(
-            tidy, as_of, 1, inputs=(games, box, plays, stints, None)
+            tidy, as_of, 1, inputs=(games, box, plays, stints, None), with_returning=True
         )
     if rows.empty:
         say(f"as-of {as_of}: no scheduled game; nothing to prepare")
@@ -755,6 +765,7 @@ def prepare(args) -> int:
         ]
     )
     info.update({"games": int(rows.espn_game_id.nunique()), "rows": int(len(rows)),
+                 "returning_rows": int(rows.returning.sum()),
                  "built_utc": pd.Timestamp.now("UTC").strftime("%Y-%m-%d %H:%M UTC"),
                  "elapsed_seconds": round(time.time() - t0, 1), "peak_memory_gb": peak_gb(),
                  "stages": STAGES, "tidy_dir": str(tidy)})  # fmt: skip
@@ -843,6 +854,8 @@ def make_table(
             out[f"{key}_{name}"] = np.round(q[s][:, i]).astype(int)
     for c in chances.columns:
         out[c] = chances[c].to_numpy(object if c.startswith("curve_") else float)
+    # a regular back from an absence, given a row because the report clears him
+    out["returning"] = f.returning.to_numpy(dtype=bool) if "returning" in f else False
     out["made_utc"] = made_utc
     return out.sort_values(["tip_utc", "espn_game_id", "team", "espn_player_id"],
                            kind="stable").reset_index(drop=True)  # fmt: skip
@@ -928,6 +941,47 @@ def forecast(args, live: pd.DataFrame | None = None, quiet: bool = False) -> int
         return _forecast_locked(args, out, as_of, now, rep, plan, sig, sched, t0, joblib)
 
 
+def cleared_returning(back: pd.DataFrame, rep: pd.DataFrame, now: pd.Timestamp) -> np.ndarray:
+    """True for each returning regular's row the latest report at or before `now` clears.
+
+    back: espn_game_id, team, espn_player_id, tip_utc of the flagged rows (upcoming.build's
+    `returning`: a regular with 10+ starts this season who is not in the rotation, so he has
+    been out). Cleared: his team has submitted its part of the report that carries the game,
+    and that report does not list him Out or Doubtful. So Questionable, Probable, Available
+    and "not listed" all pass; a team that has not submitted, or a game no report carries yet,
+    does not. Measured on 2024-25 (catalog F9, eda/returning_player_report_test.py): this test
+    gives a row to 55 to 64 of 70 first games back with about 40% of its rows sitting at the
+    evening and six-hour reports (29% at the last report), against 71% sitting when "not listed
+    Out" alone is asked. The report is chosen as the builder chooses it (sameday.choose_reports
+    with the cut at `now`), so the test and the features read the same report."""
+    if not len(back):
+        return np.zeros(0, dtype=bool)
+    keys = ["espn_game_id", "team"]
+    tgs = back[[*keys, "tip_utc"]].drop_duplicates(keys).reset_index(drop=True)
+    tgs["game_day"] = gamefeatures.eastern_date(tgs.tip_utc)
+    tgs["cut_utc"] = now
+    chosen = sameday.choose_reports(rep, tgs)
+    if len(chosen) and (chosen.report_ts_utc > now).any():
+        raise AssertionError("a report printed after now was chosen")
+    usable = chosen[~chosen.nys][[*keys, "report_stamp", "game_date"]]
+    outs = usable.merge(
+        rep.loc[rep.status.isin(sameday.OUT_STATES), ["report_stamp", "game_date", "team", "pid"]],
+        on=["report_stamp", "game_date", "team"],
+    )
+    submitted = set(map(tuple, usable[keys].astype(str).to_numpy()))
+    listed_out = set(
+        zip(outs.espn_game_id.astype(str), outs.team, outs.pid.astype(str), strict=True)
+    )
+    return np.array(
+        [
+            (str(r.espn_game_id), str(r.team)) in submitted
+            and (str(r.espn_game_id), r.team, str(r.espn_player_id)) not in listed_out
+            for r in back.itertuples()
+        ],
+        dtype=bool,
+    )
+
+
 def live_frame(b: LiveBuilder, cut: str, ids: set, season: int, starters_fit, appear_fit):
     """The game-day features of the scheduled games `ids` at one cut: the saved starters and
     appearance models give the chances (they were fitted on seasons before this one), then
@@ -955,6 +1009,17 @@ def _forecast_locked(args, out, as_of, now, rep, plan, sig, sched, t0, joblib) -
     tidy = Path(args.tidy_dir)
     rows = pd.read_parquet(out / "upcoming_rows.parquet")
     assert_no_targets(rows, "upcoming rows")
+    if "returning" not in rows:  # a rows file from before the flag
+        rows["returning"] = False
+    back = rows.returning.to_numpy(dtype=bool)
+    keep = ~back
+    keep[back] = cleared_returning(rows[back], rep, now)
+    say(
+        f"returning regulars: {int(back.sum())} rows, {int(keep[back].sum())} cleared by the report"
+    )
+    # a row the report does not clear is dropped before anything is built from the rows, so the
+    # other players' game-day features never see a player who is not expected to play
+    rows = rows[keep].reset_index(drop=True)
     seasons = [int(rows.season.max())]
     with stage("load history"):
         games, box, plays, stints = load_inputs(tidy)

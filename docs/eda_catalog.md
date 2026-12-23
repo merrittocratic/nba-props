@@ -2370,10 +2370,27 @@ Shared setup for F1 to F6:
   rows, about half sit: healthy and not used). At the last report the three tests are the same
   (Available: 38 of 39 play). The ahead model's minutes miss on the rows that played is 4.2 to
   4.5 under every test (4.72 for ordinary rows; groups of 25 to 70). 8 more first games back
-  were by players out for more than the team's last 20 games, outside the group. Not built: the
-  game-day forecast makes its rows at 05:00 (`gamedaylive prepare`), before most of these
-  reports, so a row that appears when the report clears a player needs a change there.
-  Decision: for Steve.
+  were by players out for more than the team's last 20 games, outside the group. 
+- **Built for the game-day forecast (Steve, 2026-12-23): "cleared or Questionable".**
+  `upcoming.rotation_table` marks the returning regular (`returning`: latest game for this team,
+  10+ starts for it this season, not in the rotation); `upcoming.build(with_returning=True)`
+  gives him a flagged row, and only `gamedaylive prepare` asks for it. Each forecast keeps a
+  flagged row only when the report of that moment clears him (`gamedaylive.cleared_returning`:
+  his team has submitted and he is not listed Out or Doubtful) and drops the others before any
+  feature is built; the output column `returning` marks the rows kept. The ahead forecast and
+  the weekly sheet are unchanged. Dry run on the laptop for 2026-12-03 with the saved fits
+  (inputs only, nothing scored): two returning regulars that day (Evan Mobley, Caleb Wilson);
+  their flagged rows change no cell of the other 80 rows' 841 pre-game features; both were
+  listed Out at 13:00 and 19:30 UTC, so no row was added and the forecast had the same 80
+  rows. With the report altered so that Mobley reads Questionable (a made-up input, to run the
+  path): 81 rows, his row 26 minutes (18 to 33) and 12.7 points, shown on the page built from
+  it; every other row's point forecast is unchanged to the last digit, while ranges move by 1
+  (one cell by 2) and chances by up to 0.03, which is the simulation's draw order shifting when
+  the row count changes. **Read with care:** his teammates' forecasts do not come down when he
+  returns (Cleveland's minutes add up to 282 with him against 257 without); the appearance
+  model gives him no chance (blank); about 40% of such rows will be players who sit (29% at the
+  last report); the measurement counted the six-hour report where the live job reads whatever
+  report is latest. Not run on the Mini.
 - **The numbers the choice was made on.** B recovers 929
   played player-games (misses 8.5% to 4.9%) at 534 extra rows of players who sat (63% appear), no
   first-game-back row; C recovers 1,231 (to 3.8%) at 1,267 extra sat rows, and 302 of the

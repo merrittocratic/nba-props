@@ -467,8 +467,13 @@ back still has no row days ahead, by Steve's decision: a starts-based rule with 
 gave rows that sat 71% of the time. On game day a positive test on the NBA report was measured
 (`eda/returning_player_report_test.py`: listed Probable, Available or Questionable, or not on a
 submitted report, keeps 55 to 64 of 70 such first games back with about 40% of its rows sitting;
-at the last report 70 of 70 with 29%), not built: `gamedaylive prepare` makes its rows at 05:00,
-before those reports. Players new to a team (320 rows) get none before their first game. Not yet
+at the last report 70 of 70 with 29%) and built (2026-12-23): `gamedaylive prepare` makes a
+flagged row for each returning regular (`upcoming.build(with_returning=True)`: 10+ starts for the
+team this season, not in the rotation), and each forecast keeps it only when the report of the
+moment clears him (`gamedaylive.cleared_returning`: team submitted, not listed Out or Doubtful;
+output column `returning`). Dry-run on the laptop for 2026-12-03 only (other rows' point forecasts
+unchanged; ranges move by the simulation's draw order when a row is added). His teammates'
+forecasts do not come down when he returns. Players new to a team (320 rows) get none before their first game. Not yet
 run on the Mini.
 
 The absence correction (2026-12-05, catalog F8): `nbaprops.absent.adjust_shift` lowers every

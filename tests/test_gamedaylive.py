@@ -558,6 +558,7 @@ def test_output_schema():
     assert list(t.listed_out) == [False, True, False]
     assert list(t.team_submitted) == [True, True, False]
     assert not t.duplicated(["espn_game_id", "espn_player_id"]).any()
+    assert t.columns[-2] == "returning" and not t.returning.any()
     assert all(str(c).isascii() for c in t.columns)
     gl.check_table(t, pd.DataFrame({"espn_game_id": ["g1"], "cut": ["six"]}))
     info = {"as_of": str(AS_OF), "built_utc": "x"}
@@ -647,3 +648,51 @@ def test_a_live_report_joins_the_view_with_one_id_type(tmp_path, monkeypatch):
     assert rep.merge(ids, on="pid").x.tolist() == [1, 2]
     only_live = gl.reports_for(None, ts, live)
     assert only_live.pid.dtype == view.pid.dtype and len(only_live) == 2
+
+
+def _report(rows):
+    cols = ["report_stamp", "report_ts_utc", "game_date", "team", "status", "pid", "reason_cat"]
+    day = pd.Timestamp(AS_OF)
+    out = pd.DataFrame(
+        [(stamp, MIDNIGHT + pd.Timedelta(hours=h), day, team, status, pid, "injury or illness")
+         for stamp, h, team, status, pid in rows], columns=cols)  # fmt: skip
+    return out
+
+
+def test_a_returning_regular_gets_a_row_only_when_the_report_clears_him():
+    back = pd.DataFrame(
+        {
+            "espn_game_id": ["g1"] * 4 + ["g2"],
+            "team": ["A", "A", "A", "B", "C"],
+            "espn_player_id": ["out", "quest", "unlisted", "late", "nogame"],
+            "tip_utc": [TIP] * 4 + [TIP + pd.Timedelta(days=1)],  # g2 is tomorrow
+        }
+    )
+    rep = _report(
+        [
+            ("s1", 10, "A", "Out", "out"),
+            ("s1", 10, "A", "Questionable", "quest"),
+            ("s1", 10, "B", "Not Yet Submitted", "None"),
+            # a later report: B has submitted and lists nobody of ours; A's man is upgraded
+            ("s2", 15, "A", "Probable", "out"),
+            ("s2", 15, "A", "Questionable", "quest"),
+            ("s2", 15, "B", "Out", "someone else"),
+        ]
+    )
+    early = MIDNIGHT + pd.Timedelta(hours=11)
+    seen = rep[rep.report_ts_utc <= early]
+    # listed Out: no; Questionable: yes; not listed on a submitted report: yes; team not yet
+    # submitted: no; a game whose day no report carries yet: no
+    assert gl.cleared_returning(back, seen, early).tolist() == [False, True, True, False, False]
+    late = MIDNIGHT + pd.Timedelta(hours=16)
+    assert gl.cleared_returning(back, rep, late).tolist() == [True, True, True, True, False]
+    assert gl.cleared_returning(back.iloc[:0], rep, late).tolist() == []
+
+
+def test_a_report_after_now_never_clears_a_returning_regular():
+    back = pd.DataFrame(
+        {"espn_game_id": ["g1"], "team": ["A"], "espn_player_id": ["x"], "tip_utc": [TIP]}
+    )
+    rep = _report([("s2", 15, "A", "Available", "x")])
+    early = MIDNIGHT + pd.Timedelta(hours=11)
+    assert gl.cleared_returning(back, rep, early).tolist() == [False]
