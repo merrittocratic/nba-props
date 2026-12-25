@@ -181,6 +181,36 @@ def test_site_window_and_morning_rule(tmp_path):
     assert run(d, late)[0]["site_build"].level == health.FAIL
 
 
+def test_site_warning_about_the_gameday_forecast_is_expected_on_a_day_with_no_game(tmp_path):
+    d = build(tmp_path)
+    today = str(NOW.astimezone(health.ET).date())
+    unused = "game-day forecast not used: it was not made today (Eastern)"
+
+    def site(warnings):
+        (d / "site_build" / "site_info.json").write_text(
+            json.dumps(
+                {
+                    "built_utc": (NOW - timedelta(minutes=30)).strftime("%Y-%m-%d %H:%M UTC"),
+                    "warnings": warnings,
+                }
+            )
+        )
+
+    site([unused])
+    assert run(d)[0]["site_build"].level == health.WARN  # a game day: still a warning
+    (d / "gameday_live" / "prepared.json").write_text(json.dumps({"as_of": today, "games": 0}))
+    assert run(d)[0]["site_build"].level == health.OK
+    site([unused, "something else"])  # any other warning still shows
+    c = run(d)[0]["site_build"]
+    assert c.level == health.WARN and "something else" in c.message and "not used" not in c.message
+    # prepared for another day says nothing about today
+    (d / "gameday_live" / "prepared.json").write_text(
+        json.dumps({"as_of": "2026-12-01", "games": 0})
+    )
+    site([unused])
+    assert run(d)[0]["site_build"].level == health.WARN
+
+
 def test_gameday_checks(tmp_path):
     d = build(tmp_path)
     (d / "gameday_live" / "prepared.json").write_text(json.dumps({"as_of": "2026-12-22"}))

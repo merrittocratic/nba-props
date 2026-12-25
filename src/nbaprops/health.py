@@ -73,7 +73,8 @@ CHECKS: list[tuple[str, str, str, str]] = [
         "site_build",
         "site_build/site_info.json",
         "built_utc recent: within the limit between the site window's bounds, else since 06:00 "
-        "(asked from 06:15 local, before that since yesterday 06:00); warnings listed (WARN)",
+        "(asked from 06:15 local, before that since yesterday 06:00); warnings listed (WARN), "
+        "except the unused game-day forecast on a day `prepare` found no game",
         f"{HOURS_SITE:g} hours in {SITE_WINDOW[0]}-{SITE_WINDOW[1]} local",
     ),
     (
@@ -360,6 +361,15 @@ def check_daily_forecast(data: Path, now: datetime) -> Check:
     return _mk("daily_forecast", OK, value, "forecast is today's and not stale")
 
 
+SITE_NO_GAMEDAY = "game-day forecast not used"  # the start of sitepage's warning
+
+
+def no_game_today(data: Path, now: datetime) -> bool:
+    """True when `prepare` ran for today (ET) and found no scheduled game."""
+    p, _ = read_json(data / "gameday_live" / "prepared.json")
+    return bool(p) and p.get("as_of") == str(now.astimezone(ET).date()) and p.get("games") == 0
+
+
 def check_site(data: Path, now: datetime) -> Check:
     d, why = read_json(data / "site_build" / "site_info.json")
     if d is None:
@@ -368,6 +378,10 @@ def check_site(data: Path, now: datetime) -> Check:
     if built is None:
         return _mk("site_build", FAIL, "no built_utc", "site_info.json has no readable built_utc")
     warnings = d.get("warnings") or []
+    if no_game_today(data, now):
+        # on a day with no game `prepare` makes no game-day forecast, so the page not using
+        # one is expected and not a fault
+        warnings = [w for w in warnings if not str(w).startswith(SITE_NO_GAMEDAY)]
     loc = now.astimezone(ET)
     lo, hi = local_at(now, SITE_WINDOW[0]), local_at(now, SITE_WINDOW[1])
     age = now - built
