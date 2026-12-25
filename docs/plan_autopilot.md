@@ -40,6 +40,12 @@ plan, under the same heading. No stored forecast is compared with a box score.
 
 ### 1. A daily health check (build now)
 
+**Status (2026-12-23): done.** Built and pushed (`57e0e7d`), run by hand on the Mini and its
+plist installed there by Steve the same day (he reported the hand run as all good; the output
+was not seen from the laptop). It writes `data/health/status.json`; Earnest relays it on a WARN
+or FAIL and on Monday morning. Item 2 is also done: the rotation rule (`59d7caa`) and the
+game-day row for a returning regular (`0b4c3e1`), catalog F9.
+
 **The gap.** Nothing tells Steve when a job breaks. A failed refresh, a stale forecast or a
 site that stopped publishing is found by looking at the page.
 

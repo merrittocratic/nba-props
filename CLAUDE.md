@@ -667,14 +667,16 @@ tracking data. The possessions table and its sequence model are done
   (403, not worked around). It is the candidate source for the game-day forecast's confirmed-five
   fit; nothing uses it yet.
 - **Health check** (2026-12-23; `nbaprops.health`, plist
-  `deploy/launchd/com.merritt.nba-props.health.plist`, 06:30 and 20:30 local; **built, not installed
-  on the Mini yet**): 15 checks of the jobs' own status files, the manifest, the logs, Odds API
+  `deploy/launchd/com.merritt.nba-props.health.plist`, 06:30 and 20:30 local; **installed on the
+  Mini on 2026-12-23** by Steve after a hand run there, which he reported as all good; its output
+  was not seen from the laptop): 15 checks of the jobs' own status files, the manifest, the logs, Odds API
   credits, free disk and launchd (rules and thresholds in one table at the top of the module; base
   dependencies, no request). Writes `data/health/status.json` and `status.txt`; `relay` is true on
   a WARN or FAIL and on Monday morning, and Earnest relays the text then (README, "Health check").
   The light pull brings `data/health`. Dry run on the laptop copy of 2026-12-23: 0 FAIL, 1 WARN
   (the shadow run handled 2 of 307 live snapshots on 2026-12-22; its plist first fired the next
-  morning). The launchd check has not been run on the Mini. `docs/plan_autopilot.md` has the rest.
+  morning). The first status file reaches the laptop with the next morning pull. `docs/plan_autopilot.md` has
+  the rest.
 - **Early points trial** (2026-12-11 to 2026-12-27, `snapshots.early_kind`): points-only checks
   at US books every 2 hours from 48 to 30 hours before tip, free when no line exists, to learn
   how early any book posts. It ends by itself; read the result from the Mini's manifest after.

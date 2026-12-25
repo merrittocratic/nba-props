@@ -371,6 +371,26 @@ starters).
   the two together are still unmeasured (watch: 6.6 GB for about 14 s; the Mini has 16 GB).
 - Not yet seen on the Mini: a full slate, a pass beside `watch`, a whole night under launchd.
 - Next: install the shadow plist, then `--check` the morning after.
+- First night under launchd (2026-12-23, 15 games; read on the laptop on 2026-12-25 from a copy
+  of `data/ingame_shadow`, the logs and the manifest; `--check` and the logs only, no forecast set
+  beside a box score). The plist was loaded on the morning of 12-23 and the first pass ran at
+  19:17 ET. Every game has reads from the first two or three minutes to the last minute (one game
+  into overtime), 91 to 114 reads a game, median gap 60 s (the feed's own pace). Of 1,544 live
+  snapshots stored that night about 1,518 were handled; the rest were overtaken by a newer
+  snapshot of the same game before a pass (the job forecasts the newest only). 448 passes, 0 bad;
+  median 0.69 s, the 8 passes with 10 or 11 games 1.44 s median and 1.69 s at most; peak memory
+  0.90 GB. A snapshot was forecast a median 26 s after its fetch (90th percentile 30 s, max 61 s).
+  `watch` ran at 19:48 ET beside it (15 games, 14.6 s, 6.73 GB) with no effect on pass times.
+  14 MB stored a game, 230 MB in all for 17 games.
+- What was not clean that night: (1) four minutes with nothing, 19:51 to 19:54 ET: the Mini's
+  requests to ESPN timed out (`livegame.log`, four errors; `startfive` thinned out too), so there
+  were no snapshots to forecast; the shadow job itself did not fail. (2) One snapshot of game
+  401910177 had no players yet (two warnings, `KeyError: 'players'`); the next snapshot was read.
+  (3) 12% of player-reads (5,059 of 41,165) have no pre-game row and so no forecast: 49 of 389
+  dressed players at the last read, 1 to 9 a game. That is above the 13 of 177 seen on the laptop
+  and is the `daily` roster question (catalog F9's rule change reached the Mini after that
+  morning's forecast). (4) The longest gap in each game is half-time (8 to 18 minutes), as
+  expected; other gaps of 3 to 5 minutes are stoppages with no new snapshot.
 
 ## Prompt for the step 6 session
 
